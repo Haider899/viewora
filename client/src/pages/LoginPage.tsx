@@ -76,7 +76,7 @@ export const LoginPage: React.FC<LoginProps> = ({ navigate }) => {
       if (res.success) {
         setResetMsg(
           res.data?.message ||
-            'If an account exists for that email, a 6-digit verification code has been sent to your email address.'
+          'If an account exists for that email, a 6-digit verification code has been sent to your email address.'
         );
         setResetMode('confirm');
       } else {
@@ -194,15 +194,26 @@ export const LoginPage: React.FC<LoginProps> = ({ navigate }) => {
           >
             <div>
               <label className="block text-sm font-bold text-slate-700 mb-2">
-                Staff Email <span className="text-rose-600">*</span>
+                Staff Email or Username <span className="text-rose-600">*</span>
               </label>
               <input
-                type="email"
-                placeholder="admin@u-ads.com"
+                type="text"
+                autoComplete="username"
+                placeholder="admin@u-ads.com or agent email"
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="w-full h-12 bg-slate-50 border border-slate-200 rounded-xl px-4 text-sm text-slate-900 placeholder-slate-400 focus:border-orange-500"
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  setFieldErrors((f) => ({ ...f, email: undefined }));
+                }}
+                className={`w-full h-12 bg-slate-50 border rounded-xl px-4 text-sm text-slate-900 placeholder-slate-400 ${fieldErrors.email ? 'border-rose-400 bg-rose-50/30' : 'border-slate-200 focus:border-orange-500'
+                  }`}
               />
+              {fieldErrors.email && (
+                <p className="mt-1 text-xs text-rose-600 flex items-center gap-1">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                  {fieldErrors.email}
+                </p>
+              )}
             </div>
             <div>
               <label className="block text-sm font-bold text-slate-700 mb-2">
@@ -213,8 +224,12 @@ export const LoginPage: React.FC<LoginProps> = ({ navigate }) => {
                   type={showPassword ? 'text' : 'password'}
                   placeholder="Enter your password"
                   value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="w-full h-12 bg-slate-50 border border-slate-200 rounded-xl pl-4 pr-11 text-sm text-slate-900 placeholder-slate-400 focus:border-orange-500"
+                  onChange={(e) => {
+                    setPassword(e.target.value);
+                    setFieldErrors((f) => ({ ...f, password: undefined }));
+                  }}
+                  className={`w-full h-12 bg-slate-50 border rounded-xl pl-4 pr-11 text-sm text-slate-900 placeholder-slate-400 ${fieldErrors.password ? 'border-rose-400 bg-rose-50/30' : 'border-slate-200 focus:border-orange-500'
+                    }`}
                 />
                 <button
                   type="button"
@@ -224,6 +239,12 @@ export const LoginPage: React.FC<LoginProps> = ({ navigate }) => {
                   {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
                 </button>
               </div>
+              {fieldErrors.password && (
+                <p className="mt-1 text-xs text-rose-600 flex items-center gap-1">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                  {fieldErrors.password}
+                </p>
+              )}
             </div>
             {errorMsg && (
               <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-sm flex items-start gap-2">
@@ -278,9 +299,8 @@ export const LoginPage: React.FC<LoginProps> = ({ navigate }) => {
                       setLang(item.code);
                       setLangOpen(false);
                     }}
-                    className={`w-full px-3 py-1.5 text-left text-xs flex items-center justify-between hover:bg-orange-50 cursor-pointer ${
-                      lang === item.code ? 'font-extrabold text-orange-600 bg-orange-50/50' : 'text-slate-700 font-medium'
-                    }`}
+                    className={`w-full px-3 py-1.5 text-left text-xs flex items-center justify-between hover:bg-orange-50 cursor-pointer ${lang === item.code ? 'font-extrabold text-orange-600 bg-orange-50/50' : 'text-slate-700 font-medium'
+                      }`}
                   >
                     <span>{item.native}</span>
                     <span className="text-[10px] text-slate-400">{item.code}</span>
@@ -366,9 +386,8 @@ export const LoginPage: React.FC<LoginProps> = ({ navigate }) => {
                     setEmail(e.target.value);
                     setFieldErrors((f) => ({ ...f, email: undefined }));
                   }}
-                  className={`w-full h-11 bg-slate-50/70 border rounded-xl pl-10 pr-4 text-xs text-slate-900 placeholder-slate-400 ${
-                    fieldErrors.email ? 'border-rose-400 bg-rose-50/30' : 'border-slate-200 focus:border-orange-500'
-                  }`}
+                  className={`w-full h-11 bg-slate-50/70 border rounded-xl pl-10 pr-4 text-xs text-slate-900 placeholder-slate-400 ${fieldErrors.email ? 'border-rose-400 bg-rose-50/30' : 'border-slate-200 focus:border-orange-500'
+                    }`}
                 />
               </div>
               {fieldErrors.email && (
@@ -390,9 +409,8 @@ export const LoginPage: React.FC<LoginProps> = ({ navigate }) => {
                     setPassword(e.target.value);
                     setFieldErrors((f) => ({ ...f, password: undefined }));
                   }}
-                  className={`w-full h-11 bg-slate-50/70 border rounded-xl pl-10 pr-10 text-xs text-slate-900 placeholder-slate-400 ${
-                    fieldErrors.password ? 'border-rose-400 bg-rose-50/30' : 'border-slate-200 focus:border-orange-500'
-                  }`}
+                  className={`w-full h-11 bg-slate-50/70 border rounded-xl pl-10 pr-10 text-xs text-slate-900 placeholder-slate-400 ${fieldErrors.password ? 'border-rose-400 bg-rose-50/30' : 'border-slate-200 focus:border-orange-500'
+                    }`}
                 />
                 <button
                   type="button"

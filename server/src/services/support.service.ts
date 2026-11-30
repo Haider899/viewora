@@ -133,8 +133,8 @@ export class SupportService {
       if (!user) return null;
 
       let referralRank = 'New';
-      if (qualifiedReferrals >= 501) referralRank = 'Rank 5';
-      else if (qualifiedReferrals >= 101) referralRank = 'Rank 4';
+      if (qualifiedReferrals >= 501) referralRank = 'Ambassador';
+      else if (qualifiedReferrals >= 101) referralRank = 'Emerald';
       else if (qualifiedReferrals >= 11) referralRank = 'Diamond';
       else if (qualifiedReferrals >= 6) referralRank = 'Platinum';
       else if (qualifiedReferrals >= 1) referralRank = 'Gold';
@@ -368,6 +368,7 @@ Ask a question below or select **Talk to a human** to connect with a specialist.
 
     // Check if user requested human escalation
     const isEscalation = SupportBotService.isEscalationRequest(params.message);
+    const ticketNum = `TKT-${convo.id.replace(/-/g, '').slice(0, 8).toUpperCase()}`;
 
     if (convo.status === 'BOT' || isEscalation) {
       const accountCtx = await this.buildAccountContext(params.userId || convo.userId);
@@ -382,8 +383,39 @@ Ask a question below or select **Talk to a human** to connect with a specialist.
         data: {
           conversationId: params.conversationId,
           senderType: 'BOT',
-          senderName: 'U-Ads AI Assistant',
+          senderName: 'U-Ads Support Assistant',
           message: botResult.answer,
+        },
+      });
+    } else if (convo.status === 'WAITING_FOR_AGENT' || convo.status === 'ESCALATED_TO_ADMIN') {
+      // Round 7 Part 5 #1: Escalated tickets must NEVER go silent before an agent joins!
+      const onlineCutoff = new Date(Date.now() - 5 * 60 * 1000);
+      const liveOnlineCount = await prisma.user.count({
+        where: {
+          role: 'SUPPORT_AGENT',
+          status: 'ACTIVE',
+          agentAvailability: 'ONLINE',
+          lastSeenAt: { gte: onlineCutoff },
+        },
+      });
+
+      const accountCtx = await this.buildAccountContext(params.userId || convo.userId);
+      const botResult = SupportBotService.matchFaq(params.message, accountCtx);
+      const agentNote =
+        liveOnlineCount > 0
+          ? `Your ticket (${ticketNum}) is in our live agent queue — a specialist will join shortly (usually within 5–10 minutes).`
+          : `Your ticket (${ticketNum}) has been logged for our support team. No live agent is online right now; expected reply time is within 15–30 minutes.`;
+
+      const replyText = botResult.matchedFaqId
+        ? `${botResult.answer}\n\n---\n${agentNote}`
+        : `Thank you for your message. ${agentNote}\n\nWhile you wait, feel free to ask quick questions about your balance, deposits, withdrawals, or packages.`;
+
+      botMessage = await prisma.supportMessage.create({
+        data: {
+          conversationId: params.conversationId,
+          senderType: 'BOT',
+          senderName: 'U-Ads Support Assistant',
+          message: replyText,
         },
       });
     }

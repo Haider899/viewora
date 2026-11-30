@@ -35,6 +35,8 @@ model User {
   lastLoginIp           String?
   lastSeenAt            DateTime?
   savedPayoutMethod     String?
+  savedCountry          String?
+  savedBankName         String?
   savedAccountTitle     String?
   savedAccountNumber    String?
   preferredTheme        String?   // "orange" | "green" | null (inherits admin default theme)
@@ -91,17 +93,21 @@ model UserVerification {
 // PACKAGE MANAGEMENT
 // -------------------------------------------------------------
 model Package {
-  id              String            @id @default(uuid())
-  name            String            @unique // Starter, Basic, Premium, VIP
-  priceCents      Int               // Price in USD cents ($20 = 2000)
-  currency        String            @default("USD") // USD or PKR
-  videoLimit      Int               // Video limit (2, 6, 15, 60)
-  description     String?
-  badge           String?           // Popular, Best Value, etc.
-  features        String            // JSON encoded array of string features
-  isActive        Boolean           @default(true)
-  createdAt       DateTime          @default(now())
-  updatedAt       DateTime          @updatedAt
+  id                String            @id @default(uuid())
+  name              String            @unique // Starter, Basic, Premium, VIP
+  priceCents        Int               // Price in USD cents ($20 = 2000)
+  currency          String            @default("USD") // USD or PKR
+  videoLimit        Int               // Video limit (2, 5, 8, 10, 15...)
+  description       String?
+  badge             String?           // Popular, Best Value, etc.
+  validityLabel     String?           // Editable card validity e.g. "Lifetime"
+  levelLabel        String?           // Editable card level e.g. "LEVEL 1"
+  customRewardCents Int?              // Optional custom reward per ad override in cents
+  referralRateLabel String?           // Editable referral commission text e.g. "5%–15%"
+  features          String            // JSON encoded array of string features
+  isActive          Boolean           @default(true)
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
 
   purchases       PackagePurchase[]
 }
@@ -253,7 +259,8 @@ model PaymentMethod {
   id              String            @id @default(uuid())
   code            String            @unique // EASYPAISA, JAZZCASH, CRYPTO_USDT, BANK_TRANSFER
   name            String
-  currency        String            // PKR or USD
+  currency        String            // USD, PKR, INR, BDT, QAR, OMR, BHD, AED, SAR, KWD
+  exchangeRate    Float             @default(1) // Local currency units per 1 USD (e.g. 278 for PKR, 1 for USD)
   instructions    String            // Account numbers, QR instructions, wallet addresses
   accountTitle    String?
   accountNumber   String?
@@ -298,8 +305,10 @@ model WithdrawalRequest {
   user            User            @relation(fields: [userId], references: [id], onDelete: Cascade)
   amountCents     Int
   currency        String          // USD or PKR
-  payoutMethod    String          // CRYPTO_USDT, BINANCE, USD_BANK_WIRE
+  payoutMethod    String          // CRYPTO_USDT, BINANCE, USD_BANK_WIRE, LOCAL_BANK
   sourceWallet    String          @default("USER_VIDEO_REWARDS") // USER_VIDEO_REWARDS, USER_REFERRAL, USER_OTHER_REWARDS
+  country         String?         // For local bank withdrawals e.g. Pakistan, India, UAE...
+  bankName        String?         // For local bank withdrawals e.g. Meezan Bank
   accountTitle    String
   accountNumber   String
   status          String          @default("PENDING") // PENDING, UNDER_REVIEW, APPROVED, PROCESSING, COMPLETED, REJECTED, CANCELLED
@@ -344,6 +353,7 @@ model ReferralCommission {
   cycleKey            String?       // 24h cycle key (e.g. 2026-11-27-H20) for idempotent daily settlement
   sourceEarningsCents Int?          // Referral's total ad earnings in that 24h cycle
   positionNumber      Int?          // Sponsor referral position (1, 2, 3, 4, 5...)
+  depthLevel          Int           @default(1) // 1 = Direct Sponsor, 2 = Level 2 Upline, 3 = Level 3 Upline...
   commissionCents     Int
   currency            String
   ratePercent         Float         // e.g. 5.0%, 7.0%, 10.0%, 12.0%, 15.0%
@@ -564,6 +574,7 @@ model DailyRewardClaim {
 // -------------------------------------------------------------
 model LiveActivityPopup {
   id          String   @id @default(uuid())
+  userName    String?  // Optional custom display name (auto-masked to first 3 chars + ***)
   eventType   String   // e.g. "Withdrawal Approved", "Withdrawal Successful", "Package Upgraded"
   amountText  String   // e.g. "$50", "$120"
   timeText    String   // e.g. "2 minutes ago", "5 minutes ago"

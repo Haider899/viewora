@@ -357,6 +357,16 @@ router.patch('/support/agents/:id/status', requireRole(UserRole.SUPER_ADMIN), as
   } catch (err) { next(err); }
 });
 
+router.post('/support/agents/:id/reset-password', requireRole(UserRole.SUPER_ADMIN), async (req, res, next) => {
+  try {
+    const nextPassword = req.body.newPassword || req.body.password;
+    const result = await AdminService.resetSupportAgentPassword(req.user!.userId, req.params.id, nextPassword);
+    res.json({ success: true, data: result, message: `Password reset for ${result.fullName}.` });
+  } catch (err: any) {
+    res.status(err.statusCode || 400).json({ success: false, error: { message: err.message || 'Password reset failed.' } });
+  }
+});
+
 router.put('/support/agent-status', requireRole(UserRole.SUPER_ADMIN, UserRole.SUPPORT_AGENT), async (req, res, next) => {
   try {
     const { status } = req.body;
@@ -573,6 +583,13 @@ router.post('/live-popups', requireRole(UserRole.SUPER_ADMIN, UserRole.CONTENT_A
   try {
     const item = await AdminService.createLivePopup(req.user!.userId, req.body);
     res.status(201).json({ success: true, data: item, message: 'Live activity popup added.' });
+  } catch (err) { next(err); }
+});
+
+router.put('/live-popups/settings', requireRole(UserRole.SUPER_ADMIN, UserRole.CONTENT_ADMIN), async (req, res, next) => {
+  try {
+    const settings = await AdminService.updateLivePopupSettings(req.user!.userId, req.body);
+    res.json({ success: true, data: settings, message: 'Live activity popup settings saved.' });
   } catch (err) { next(err); }
 });
 

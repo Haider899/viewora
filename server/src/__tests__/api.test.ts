@@ -15,6 +15,9 @@ describe('U-Ads API & RBAC Integration Tests', () => {
   let starterPackageId = '';
 
   it('authenticates seeded users and yields valid JWT session tokens', async () => {
+    // Ensure clean default REFERRAL_CONFIG for deterministic test runs
+    await prisma.systemSetting.deleteMany({ where: { key: 'REFERRAL_CONFIG' } });
+
     // 1. Register fresh isolated test user
     const testEmail = `test-${Date.now()}@u-ads.com`;
     const userRes = await request(app)
@@ -774,5 +777,259 @@ describe('U-Ads API & RBAC Integration Tests', () => {
     const noIpGroups = groupsArr.filter((g: any) => g.ipAddress === 'No IP Recorded Yet');
     expect(noIpGroups.length).toBeLessThanOrEqual(1);
     expect(sId).toBeTruthy();
+  });
+
+  it('32. Round 7 + Client SS1–S10: Depth Commission, Daily OFF, Multi-Currency, Local Bank, Package S8/S9, Popups S4/S5, KPIs, Support & Agent Reset', async () => {
+    // 1. Multi-currency payment channel (PKR @ 278) returned to members (S2)
+    const pkrRes = await request(app)
+      .post('/api/v1/admin/payment-methods')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        code: `PK_MEEZAN_${Date.now()}`,
+        name: 'Meezan Bank (PKR)',
+        currency: 'PKR',
+        exchangeRate: 278,
+        accountTitle: 'U-Ads Pakistan',
+        accountNumber: 'PK36MEZN0002130101234567',
+        instructions: 'Send exact PKR equivalent ($1 = 278 PKR).',
+        minAmountCents: 2000,
+        maxAmountCents: 5000000,
+        isActive: true,
+      });
+    expect(pkrRes.status).toBe(201);
+    expect(pkrRes.body.data.currency).toBe('PKR');
+    expect(Number(pkrRes.body.data.exchangeRate)).toBe(278);
+
+    const pubMethods = await request(app).get('/api/v1/payments/methods');
+    expect(pubMethods.status).toBe(200);
+    expect(pubMethods.body.data.some((m: any) => m.currency === 'PKR' && Number(m.exchangeRate) === 278)).toBe(true);
+
+    // 2. Package S8 & S9: videoLimit=15 shows exact 15 ads + customRewardCents + custom featuresList
+    const pkgRes = await request(app)
+      .post('/api/v1/admin/packages')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        name: `VIP Custom ${Date.now()}`,
+        priceCents: 1000000,
+        currency: 'USD',
+        videoLimit: 15,
+        badge: 'VIP',
+        levelLabel: 'VIP ELITE',
+        validityLabel: 'Lifetime',
+        customRewardCents: 150,
+        referralRateLabel: '10%–20%',
+        description: 'Custom 15-video VIP package',
+        features: ['Unlocks 15 daily video ads', 'Custom $1.50 per verified ad', 'Priority VIP payouts'],
+        isActive: true,
+      });
+    expect(pkgRes.status).toBe(201);
+
+    const listPkgs = await request(app).get('/api/v1/packages');
+    expect(listPkgs.status).toBe(200);
+    const createdPkg = listPkgs.body.data.find((p: any) => p.id === pkgRes.body.data.id);
+    expect(createdPkg).toBeTruthy();
+    expect(createdPkg.unlockedAdsCount).toBe(15);
+    expect(createdPkg.perVideoRewardCents).toBe(150);
+    expect(createdPkg.validityLabel).toBe('Lifetime');
+    expect(createdPkg.levelLabel).toBe('VIP ELITE');
+    expect(createdPkg.referralRateRange).toBe('10%–20%');
+    expect(createdPkg.featuresList).toEqual([
+      'Unlocks 15 daily video ads',
+      'Custom $1.50 per verified ad',
+      'Priority VIP payouts',
+    ]);
+
+    // 3. Live Popups S4 (userName) & S5 (intervalSeconds = 1)
+    const popupSettingsRes = await request(app)
+      .put('/api/v1/admin/live-popups/settings')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ enabled: true, intervalSeconds: 1, durationSeconds: 4 });
+    expect(popupSettingsRes.status).toBe(200);
+    expect(popupSettingsRes.body.data.intervalSeconds).toBe(1);
+
+    const popupCreateRes = await request(app)
+      .post('/api/v1/admin/live-popups')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        userName: 'Ahmad',
+        eventType: 'Withdrawal Approved',
+        amountText: '$120',
+        timeText: '1 minute ago',
+        isActive: true,
+      });
+    expect(popupCreateRes.status).toBe(201);
+    expect(popupCreateRes.body.data.userName).toBe('Ahmad');
+
+    // 4. Depth Commission (L1=20%, L2=5%, L3=0% disabled) + Daily OFF switch (Round 7 Part 1)
+    const origCfgRes = await request(app)
+      .get('/api/v1/admin/referral-config')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(origCfgRes.status).toBe(200);
+    const origCfg = {
+      ...origCfgRes.body.data,
+      firstTransactionEnabled: true,
+      dailyCommissionEnabled: true,
+      depthCommissionEnabled: false,
+      dailyDirectRatePercent: null,
+    };
+
+    try {
+      const updateDepthCfg = await request(app)
+        .put('/api/v1/admin/referral-config')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          ...origCfg,
+          dailyCommissionEnabled: false,
+          depthCommissionEnabled: true,
+          depthLevels: 3,
+          depthRates: [20, 5, 0],
+        });
+      expect(updateDepthCfg.status).toBe(200);
+
+      // Create 4-level chain: L3 -> L2 -> L1 -> Buyer ($20 Starter)
+      const ts = Date.now();
+      const uL3 = await request(app).post('/api/v1/auth/register').send({
+        email: `depth-l3-${ts}@u-ads.com`,
+        password: 'UAdsSecure2026!',
+        fullName: 'Depth L3',
+      });
+      const uL2 = await request(app).post('/api/v1/auth/register').send({
+        email: `depth-l2-${ts}@u-ads.com`,
+        password: 'UAdsSecure2026!',
+        fullName: 'Depth L2',
+        referralCode: uL3.body.data.user.referralCode,
+      });
+      const uL1 = await request(app).post('/api/v1/auth/register').send({
+        email: `depth-l1-${ts}@u-ads.com`,
+        password: 'UAdsSecure2026!',
+        fullName: 'Depth L1',
+        referralCode: uL2.body.data.user.referralCode,
+      });
+      const uBuyer = await request(app).post('/api/v1/auth/register').send({
+        email: `depth-buyer-${ts}@u-ads.com`,
+        password: 'UAdsSecure2026!',
+        fullName: 'Depth Buyer',
+        referralCode: uL1.body.data.user.referralCode,
+      });
+      await prisma.walletAccount.updateMany({
+        where: { userId: uBuyer.body.data.user.id, accountType: 'USER_AVAILABLE', currency: 'USD' },
+        data: { balanceCents: 2000 },
+      });
+      const depthBuy = await request(app)
+        .post('/api/v1/packages/purchase')
+        .set('Authorization', `Bearer ${uBuyer.body.data.token}`)
+        .send({ packageId: starterPackageId, paymentSource: 'SUBSCRIPTION_CREDIT' });
+      expect(depthBuy.status).toBe(200);
+
+      const sumL1 = await request(app)
+        .get('/api/v1/referrals/summary')
+        .set('Authorization', `Bearer ${uL1.body.data.token}`);
+      const sumL2 = await request(app)
+        .get('/api/v1/referrals/summary')
+        .set('Authorization', `Bearer ${uL2.body.data.token}`);
+      const sumL3 = await request(app)
+        .get('/api/v1/referrals/summary')
+        .set('Authorization', `Bearer ${uL3.body.data.token}`);
+      expect(sumL1.body.data.totalCommissionCents).toBe(400); // 20% of $20 = $4.00
+      expect(sumL2.body.data.totalCommissionCents).toBe(100); // 5% of $20 = $1.00
+      expect(sumL3.body.data.totalCommissionCents).toBe(0);   // 0% disables L3!
+      // Daily OFF switch verified!
+      expect(sumL1.body.data.dailyCommissionMode).toBe(false);
+      expect(sumL1.body.data.todayPendingCommissionCents).toBe(0);
+      // Part 7: Next rank is strictly above current rank
+      expect(sumL1.body.data.rankProgress.nextRank).not.toBe(sumL1.body.data.rankProgress.currentRank);
+
+      // 5. Local Bank Withdrawal saves country & bankName (S2)
+      await prisma.walletAccount.updateMany({
+        where: { userId: uL1.body.data.user.id, accountType: 'USER_VIDEO_REWARDS', currency: 'USD' },
+        data: { balanceCents: 3000 },
+      });
+      const localWdr = await request(app)
+        .post('/api/v1/withdrawals/request')
+        .set('Authorization', `Bearer ${uL1.body.data.token}`)
+        .send({
+          amountCents: 1500,
+          currency: 'USD',
+          payoutMethod: 'LOCAL_BANK',
+          country: 'Pakistan',
+          bankName: 'Meezan Bank',
+          accountTitle: 'Depth L1 Holder',
+          accountNumber: 'PK36MEZN0002130109999999',
+          sourceWallet: 'USER_VIDEO_REWARDS',
+        });
+      expect(localWdr.status).toBe(201);
+      expect(localWdr.body.data.country).toBe('Pakistan');
+      expect(localWdr.body.data.bankName).toBe('Meezan Bank');
+
+      // 6. Support Bot: Specific Halal answer + Non-silent escalated ticket (Part 5 #1 & #2)
+      const convoRes = await request(app)
+        .post('/api/v1/support/conversations')
+        .set('Authorization', `Bearer ${uL1.body.data.token}`)
+        .send({});
+      expect(convoRes.status).toBe(200);
+      const convoId = convoRes.body.data.id;
+
+      const halalAsk = await request(app)
+        .post(`/api/v1/support/conversations/${convoId}/messages`)
+        .set('Authorization', `Bearer ${uL1.body.data.token}`)
+        .send({ message: 'Is U-Ads halal?' });
+      expect([200, 201]).toContain(halalAsk.status);
+      expect(halalAsk.body.data.botMessage?.message).toMatch(/95%/i);
+      expect(halalAsk.body.data.botMessage?.message.length).toBeLessThan(650);
+
+      await request(app)
+        .post(`/api/v1/support/conversations/${convoId}/escalate`)
+        .set('Authorization', `Bearer ${uL1.body.data.token}`);
+      const afterEscMsg = await request(app)
+        .post(`/api/v1/support/conversations/${convoId}/messages`)
+        .set('Authorization', `Bearer ${uL1.body.data.token}`)
+        .send({ message: 'Hello, anyone there?' });
+      expect([200, 201]).toContain(afterEscMsg.status);
+      expect(afterEscMsg.body.data.botMessage?.message).toBeTruthy();
+
+      // 7. Support Agent Password Reset (Part 5 #3)
+      const agentEmail = `agent-reset-${ts}@u-ads.com`;
+      const newAgentRes = await request(app)
+        .post('/api/v1/admin/support/agents')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ fullName: 'Reset Test Agent', email: agentEmail, password: 'OldPassword123!' });
+      expect(newAgentRes.status).toBe(201);
+      const resetRes = await request(app)
+        .post(`/api/v1/admin/support/agents/${newAgentRes.body.data.id}/reset-password`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ password: 'NewPassword456!' });
+      expect(resetRes.status).toBe(200);
+      const agentLoginRes = await request(app)
+        .post('/api/v1/auth/login')
+        .send({ email: agentEmail, password: 'NewPassword456!' });
+      expect(agentLoginRes.status).toBe(200);
+
+      // 8. Admin KPIs with Date Range returns all SS1 & S10 fields
+      const todayStr = new Date().toISOString().slice(0, 10);
+      const kpiRes = await request(app)
+        .get(`/api/v1/admin/kpis?from=${todayStr}&to=${todayStr}`)
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(kpiRes.status).toBe(200);
+      const k = kpiRes.body.data;
+      expect(typeof k.periodUsers).toBe('number');
+      expect(typeof k.periodDepositsCents).toBe('number');
+      expect(typeof k.periodWithdrawalsPaidCents).toBe('number');
+      expect(typeof k.totalReferralAmountCents).toBe('number');
+      expect(typeof k.periodReferralAmountCents).toBe('number');
+      expect(typeof k.totalExtraBonusesCents).toBe('number');
+      expect(typeof k.periodExtraBonusesCents).toBe('number');
+      expect(typeof k.qualifiedReferralsCount).toBe('number');
+      expect(typeof k.totalSupportContactedUsers).toBe('number');
+      expect(typeof k.periodSupportContactedUsers).toBe('number');
+      expect(k.totalReferralAmountCents).toBeGreaterThanOrEqual(500);
+      expect(k.totalSupportContactedUsers).toBeGreaterThanOrEqual(1);
+      expect(k.dateRange?.from).toBe(todayStr);
+    } finally {
+      // Always restore classic referral config!
+      await request(app)
+        .put('/api/v1/admin/referral-config')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send(origCfg);
+    }
   });
 });

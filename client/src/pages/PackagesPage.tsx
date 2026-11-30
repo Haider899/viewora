@@ -1,9 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import api from '../services/api.js';
 import { useAuth } from '../context/AuthContext.js';
+import { useTheme } from '../context/ThemeContext.js';
 import { Package, PackagePurchase } from '../types/index.js';
 import { useToast } from '../components/ToastProvider.js';
-import { HALAL_AD_SHARE_STATEMENT } from '../components/CompanyInfoModal.js';
 import { formatUSD } from '../utils/formatters.js';
 import {
   Check,
@@ -28,6 +28,7 @@ export const PackagesPage: React.FC<PackagesProps> = ({
   onAutoSelectHandled,
 }) => {
   const { user, wallet, walletLoaded, refreshWallet, refreshUser } = useAuth();
+  const { packagesBannerTitle, packagesBannerSubtitle, halalSectionTitle, halalSectionBody } = useTheme();
   const { showToast } = useToast();
 
   const [packages, setPackages] = useState<Package[]>([]);
@@ -44,8 +45,9 @@ export const PackagesPage: React.FC<PackagesProps> = ({
   } | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const fetchPackagesData = async () => {
-    setLoading(true);
+  // S6: Never re-trigger loading skeletons on background user polling (prevents page scrolling back to top!)
+  const fetchPackagesData = async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const [pkgRes, activeRes] = await Promise.all([
         api.getPackages(),
@@ -56,13 +58,13 @@ export const PackagesPage: React.FC<PackagesProps> = ({
     } catch (err) {
       console.error('Failed to load packages:', err);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchPackagesData();
-  }, [user]);
+    fetchPackagesData(packages.length > 0);
+  }, [user?.id]);
 
   // Rule 9: When arriving directly from clicking a locked ad, open THAT exact package's checkout modal immediately!
   useEffect(() => {
@@ -136,7 +138,7 @@ export const PackagesPage: React.FC<PackagesProps> = ({
             : `${selectedPackage.name} plan activated!`,
           'success'
         );
-        await Promise.all([refreshWallet(), refreshUser(), fetchPackagesData()]);
+        await Promise.all([refreshWallet(), refreshUser(), fetchPackagesData(true)]);
       } else {
         setErrorMsg(res.error?.message || 'Unable to activate plan.');
       }
@@ -149,12 +151,12 @@ export const PackagesPage: React.FC<PackagesProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Header Banner */}
+      {/* Header Banner (S7: Admin CMS Editable!) */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="space-y-1">
-          <h2 className="text-xl font-extrabold text-slate-900">Lifetime Packages (USD)</h2>
+          <h2 className="text-xl font-extrabold text-slate-900">{packagesBannerTitle}</h2>
           <p className="text-xs text-slate-500">
-            Pay once and stay a member for life. Upgrading charges only the price difference between your current plan and the new tier.
+            {packagesBannerSubtitle}
           </p>
         </div>
         {activePurchase && (
@@ -197,14 +199,14 @@ export const PackagesPage: React.FC<PackagesProps> = ({
         </div>
       )}
 
-      {/* Halal 95% Advertiser Revenue Share Banner (Part 1 Rule 2) */}
+      {/* Halal 95% Advertiser Revenue Share Banner (S7: Admin CMS Editable!) */}
       <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-br from-[#FFF3E6] to-amber-50/40 border border-orange-200/80 space-y-2">
         <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-orange-700">
           <ShieldCheck className="w-4 h-4 text-orange-600" />
-          <span>How Your Earnings Work (Halal 95% Ad-Revenue Share)</span>
+          <span>{halalSectionTitle}</span>
         </div>
         <p className="text-xs text-slate-700 leading-relaxed font-medium">
-          {HALAL_AD_SHARE_STATEMENT}
+          {halalSectionBody}
         </p>
       </div>
 
@@ -225,6 +227,17 @@ export const PackagesPage: React.FC<PackagesProps> = ({
             const isRecommended = pkg.name === 'Premium';
             const adsCount = pkg.unlockedAdsCount ?? pkg.videoLimit;
             const perAdCents = pkg.perVideoRewardCents ?? 50;
+            const validityText = pkg.validityLabel || 'Lifetime';
+            const levelText = pkg.levelLabel || (pkg.levelKey || 'LEVEL_1').replace('_', ' ');
+            const featureBullets =
+              Array.isArray(pkg.featuresList) && pkg.featuresList.length > 0
+                ? pkg.featuresList
+                : [
+                    `Unlocks ${adsCount} ads (${levelText} & below)`,
+                    `Earn ${formatUSD(perAdCents)} per verified ad watch (8 PM – 7:59 PM cycle)`,
+                    `${validityText} membership — watch ads and keep earning`,
+                    `95% halal advertiser revenue share`,
+                  ];
 
             return (
               <div
@@ -239,16 +252,16 @@ export const PackagesPage: React.FC<PackagesProps> = ({
               >
                 {isRecommended && !isCurrent && (
                   <div className="absolute -top-3 left-1/2 -translate-x-1/2 px-3 py-0.5 rounded-full bg-orange-600 text-white text-[10px] font-bold uppercase tracking-wider shadow-xs whitespace-nowrap">
-                    Recommended
+                    {pkg.badge || 'Recommended'}
                   </div>
                 )}
 
                 <div className="space-y-4">
-                  <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-start justify-between gap-2 min-h-[44px]">
                     <div>
                       <h3 className="text-lg font-extrabold text-slate-900">{pkg.name}</h3>
                       <span className="text-[10px] font-bold uppercase tracking-wider text-orange-600">
-                        {(pkg.levelKey || 'LEVEL_1').replace('_', ' ')} · Lifetime
+                        {levelText} · {validityText}
                       </span>
                     </div>
                     {isCurrent && (
@@ -258,7 +271,8 @@ export const PackagesPage: React.FC<PackagesProps> = ({
                     )}
                   </div>
 
-                  <div>
+                  {/* Round 7 Part 8 #3: Fixed min-height & single-line upgrade badge so all 4 cards align evenly */}
+                  <div className="min-h-[64px] flex flex-col justify-start">
                     <div className="flex items-baseline gap-1.5">
                       <span className="text-3xl font-black text-slate-900 tabular-nums">
                         {formatUSD(pkg.priceCents)}
@@ -266,18 +280,18 @@ export const PackagesPage: React.FC<PackagesProps> = ({
                       <span className="text-xs font-semibold text-slate-400">one-time</span>
                     </div>
                     {isUpgrade && (
-                      <div className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-bold tabular-nums">
-                        <Sparkles className="w-3 h-3" />
-                        Upgrade cost: {formatUSD(upgradeDiffCents)} (difference only)
+                      <div className="mt-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10.5px] font-bold tabular-nums whitespace-nowrap w-fit">
+                        <Sparkles className="w-3 h-3 shrink-0" />
+                        <span>Upgrade: {formatUSD(upgradeDiffCents)} (diff only)</span>
                       </div>
                     )}
                   </div>
 
-                  {/* Complete Dynamic Package Benefits Table (Part 5 #6 & #7) */}
+                  {/* Complete Dynamic Package Benefits Table (S8 & S9: 100% Admin Editable!) */}
                   <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2 text-xs">
                     <div className="flex items-center justify-between">
                       <span className="text-slate-500">Validity</span>
-                      <span className="font-extrabold text-emerald-700">Lifetime</span>
+                      <span className="font-extrabold text-emerald-700">{validityText}</span>
                     </div>
                     <div className="flex items-center justify-between">
                       <span className="text-slate-500">Daily Ads Access</span>
@@ -298,12 +312,7 @@ export const PackagesPage: React.FC<PackagesProps> = ({
                   </div>
 
                   <ul className="space-y-1.5 pt-0.5">
-                    {[
-                      `Unlocks ${adsCount} ads (${(pkg.levelKey || 'LEVEL_1').replace('_', ' ')} & below)`,
-                      `Earn ${formatUSD(perAdCents)} per verified ad watch (8 PM – 7:59 PM cycle)`,
-                      `Lifetime membership — watch ads and keep earning`,
-                      `95% halal advertiser revenue share`,
-                    ].map((feat, i) => (
+                    {featureBullets.map((feat, i) => (
                       <li key={i} className="flex items-start gap-2 text-[11px] text-slate-600 leading-snug">
                         <Check className="w-3.5 h-3.5 text-orange-500 shrink-0 mt-0.5" />
                         <span>{feat}</span>

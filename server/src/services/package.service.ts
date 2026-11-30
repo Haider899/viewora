@@ -60,17 +60,13 @@ export class PackageService {
       const levelKey = AccountLevelService.mapPackageToLevel(pkg.name, packages);
       const pkgRank = levelRank[levelKey] ?? idx + 1;
       const lvlPct = Number(levelPcts[levelKey] ?? 100);
-      const perVideoRewardCents = Math.max(
+      const computedRewardCents = Math.max(
         1,
         Math.round((baseRewardCents * (globalPct / 100)) * (lvlPct / 100))
       );
-
-      // Count actual published catalog videos unlocked at or below this package's level
-      const unlockedAdsCount = publishedVideos.filter((v) => {
-        if (v.isLocked) return false;
-        const vRank = levelRank[v.minAccountLevel || 'LEVEL_1'] ?? 1;
-        return vRank <= pkgRank;
-      }).length;
+      const customReward = (pkg as any).customRewardCents;
+      const perVideoRewardCents =
+        typeof customReward === 'number' && customReward > 0 ? customReward : computedRewardCents;
 
       const isCurrentPlan = Boolean(activePurchase && activePurchase.packageId === pkg.id);
       const isOwnedOrLower = Boolean(activePurchase && pkg.priceCents <= currentPriceCents);
@@ -79,14 +75,23 @@ export class PackageService {
 
       const pos1Rate = refConfig?.commissionRates?.pos1 ?? 5;
       const pos5Rate = refConfig?.commissionRates?.pos5 ?? 15;
+      let parsedFeatures: string[] = [];
+      try {
+        const arr = JSON.parse(pkg.features || '[]');
+        if (Array.isArray(arr)) parsedFeatures = arr.filter((x) => typeof x === 'string' && x.trim().length > 0);
+      } catch {}
 
       return {
         ...pkg,
         levelKey,
+        levelLabel: (pkg as any).levelLabel || levelKey.replace('_', ' '),
+        validityLabel: (pkg as any).validityLabel || 'Lifetime',
         isLifetime: true,
         perVideoRewardCents,
-        unlockedAdsCount: unlockedAdsCount > 0 ? unlockedAdsCount : pkg.videoLimit,
-        referralRateRange: `${pos1Rate}%–${pos5Rate}%`,
+        // S9: Honor the Admin's exact configured videoLimit (e.g. 15 ads shows 15 ads, never capped at 10!)
+        unlockedAdsCount: pkg.videoLimit,
+        referralRateRange: (pkg as any).referralRateLabel || `${pos1Rate}%–${pos5Rate}%`,
+        featuresList: parsedFeatures,
         isCurrentPlan,
         isOwnedOrLower,
         isUpgrade,
@@ -356,13 +361,17 @@ export class PackageService {
     };
   }
 
-  // Admin package CRUD management
+  // Admin package CRUD management (S8 & S9: Full A-to-Z editable package card fields)
   static async createPackage(adminId: string, data: {
     name: string;
     priceCents: number;
     videoLimit: number;
     description?: string;
     badge?: string;
+    validityLabel?: string;
+    levelLabel?: string;
+    customRewardCents?: number | null;
+    referralRateLabel?: string;
     features?: string[];
     isActive?: boolean;
   }) {
@@ -374,6 +383,13 @@ export class PackageService {
         videoLimit: data.videoLimit,
         description: data.description || '',
         badge: data.badge || null,
+        validityLabel: data.validityLabel?.trim() || 'Lifetime',
+        levelLabel: data.levelLabel?.trim() || null,
+        customRewardCents:
+          data.customRewardCents !== undefined && data.customRewardCents !== null && Number(data.customRewardCents) > 0
+            ? Math.round(Number(data.customRewardCents))
+            : null,
+        referralRateLabel: data.referralRateLabel?.trim() || null,
         features: JSON.stringify(data.features || []),
         isActive: data.isActive !== undefined ? data.isActive : true,
       },
@@ -398,12 +414,22 @@ export class PackageService {
     videoLimit: number;
     description: string;
     badge: string;
+    validityLabel: string;
+    levelLabel: string;
+    customRewardCents: number | null;
+    referralRateLabel: string;
     features: string[];
     isActive: boolean;
   }>) {
     const updateData: any = { ...data, currency: 'USD' };
     if (Array.isArray(data.features)) {
       updateData.features = JSON.stringify(data.features);
+    }
+    if ('customRewardCents' in data) {
+      updateData.customRewardCents =
+        data.customRewardCents !== null && data.customRewardCents !== undefined && Number(data.customRewardCents) > 0
+          ? Math.round(Number(data.customRewardCents))
+          : null;
     }
 
     const updated = await prisma.package.update({

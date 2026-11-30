@@ -62,13 +62,12 @@ export const DepositPage: React.FC<DepositProps> = ({ navigate }) => {
       ]);
 
       if (methodsRes.success && Array.isArray(methodsRes.data)) {
-        const usdMethods = methodsRes.data.filter(
-          (m: PaymentMethod) => m.currency === 'USD' && m.isActive
-        );
-        setMethods(usdMethods);
-        if (usdMethods.length > 0) {
+        // S2: Show ALL active payment channels (USD + Local Currencies PKR/INR/BDT/QAR/OMR/BHD/AED/SAR/KWD)
+        const activeMethods = methodsRes.data.filter((m: PaymentMethod) => m.isActive);
+        setMethods(activeMethods);
+        if (activeMethods.length > 0) {
           setSelectedMethod((prev) =>
-            prev && usdMethods.some((m: PaymentMethod) => m.id === prev.id) ? prev : usdMethods[0]
+            prev && activeMethods.some((m: PaymentMethod) => m.id === prev.id) ? prev : activeMethods[0]
           );
         } else {
           setSelectedMethod(null);
@@ -222,12 +221,12 @@ export const DepositPage: React.FC<DepositProps> = ({ navigate }) => {
         )}
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Step 1: Select Channel & Recipient Details */}
         <div className="lg:col-span-5 space-y-5">
           <div className="flex items-center justify-between">
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-              Step 1 · Choose USD Channel
+              Step 1 · Choose Payment Channel
             </h3>
             <button
               type="button"
@@ -276,9 +275,17 @@ export const DepositPage: React.FC<DepositProps> = ({ navigate }) => {
                     }`}
                   >
                     <div className="space-y-0.5">
-                      <div className="text-sm font-bold text-slate-900">{method.name}</div>
+                      <div className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                        <span>{method.name}</span>
+                        <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
+                          {method.currency || 'USD'}
+                        </span>
+                      </div>
                       <div className="text-[11px] text-slate-500 tabular-nums">
                         {formatUSD(method.minAmountCents)} min · {formatUSD(method.maxAmountCents)} max
+                        {method.currency && method.currency !== 'USD' && method.exchangeRate
+                          ? ` · 1 USD = ${method.exchangeRate} ${method.currency}`
+                          : ''}
                       </div>
                     </div>
                     <div
@@ -372,6 +379,30 @@ export const DepositPage: React.FC<DepositProps> = ({ navigate }) => {
                   <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                   {fieldErrors.amount}
                 </p>
+              )}
+              {/* S2: Local Currency Live Conversion Calculator */}
+              {selectedMethod && selectedMethod.currency && selectedMethod.currency !== 'USD' && (selectedMethod.exchangeRate || 1) > 0 && (
+                <div className="mt-2 p-3 rounded-xl bg-orange-50/70 border border-orange-200 text-xs flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-slate-700 font-semibold">
+                    Exchange Rate: <strong>1 USD = {selectedMethod.exchangeRate} {selectedMethod.currency}</strong>
+                  </span>
+                  {(() => {
+                    const usdVal = Number(amountInput.replace(/[$,\s]/g, ''));
+                    if (Number.isFinite(usdVal) && usdVal > 0) {
+                      const localVal = usdVal * (selectedMethod.exchangeRate || 1);
+                      return (
+                        <span className="font-extrabold text-orange-700 tabular-nums">
+                          Send: {localVal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {selectedMethod.currency}
+                        </span>
+                      );
+                    }
+                    return (
+                      <span className="text-[11px] text-slate-500">
+                        Enter USD amount to calculate {selectedMethod.currency}
+                      </span>
+                    );
+                  })()}
+                </div>
               )}
             </div>
 
@@ -502,69 +533,69 @@ export const DepositPage: React.FC<DepositProps> = ({ navigate }) => {
               <span>{submitting ? 'Submitting…' : 'Submit Deposit for Verification'}</span>
             </button>
           </form>
-
-          {/* Deposit History */}
-          <div className="card-white p-5 space-y-4">
-            <h3 className="text-sm font-bold text-slate-900">Your Deposit History</h3>
-            {deposits.length === 0 ? (
-              <p className="text-xs text-slate-500 py-4 text-center">
-                No deposit requests yet. Submit your first transfer above to activate or upgrade your lifetime package.
-              </p>
-            ) : (
-              <div className="space-y-2.5">
-                {deposits.map((dep) => (
-                  <div
-                    key={dep.id}
-                    className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2 text-xs"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <div className="font-extrabold text-slate-900 text-sm tabular-nums">
-                          {formatUSD(dep.amountCents)}
-                        </div>
-                        <div className="text-[11px] text-slate-500 mt-0.5">
-                          <span className="font-mono">{dep.transactionRef}</span> · {formatDateTime(dep.createdAt)}
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2 shrink-0">
-                        {dep.proofImageUrl && (
-                          <button
-                            type="button"
-                            onClick={() => setViewingSlipUrl(dep.proofImageUrl || null)}
-                            className="btn-secondary !h-8 !px-2.5 text-[11px]"
-                          >
-                            <Eye className="w-3.5 h-3.5 text-slate-500" />
-                            <span>View slip</span>
-                          </button>
-                        )}
-                        <span
-                          className={`text-[11px] font-bold px-2.5 py-1 rounded-full border ${
-                            dep.status === 'APPROVED'
-                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                              : dep.status === 'REJECTED'
-                              ? 'bg-rose-50 text-rose-700 border-rose-200'
-                              : 'bg-amber-50 text-amber-700 border-amber-200'
-                          }`}
-                        >
-                          {dep.status === 'PENDING'
-                            ? 'Pending'
-                            : dep.status === 'APPROVED'
-                            ? 'Completed'
-                            : 'Rejected'}
-                        </span>
-                      </div>
-                    </div>
-                    {dep.rejectionReason && (
-                      <div className="text-xs text-rose-700 pt-1.5 border-t border-slate-200">
-                        Reason: {dep.rejectionReason}
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
         </div>
+      </div>
+
+      {/* Round 7 Part 8 #6: Full-width Deposit History below 2-column grid so there is zero empty whitespace */}
+      <div className="card-white p-5 space-y-4">
+        <h3 className="text-sm font-bold text-slate-900">Your Deposit History</h3>
+        {deposits.length === 0 ? (
+          <p className="text-xs text-slate-500 py-4 text-center">
+            No deposit requests yet. Submit your first transfer above to activate or upgrade your lifetime package.
+          </p>
+        ) : (
+          <div className="space-y-2.5">
+            {deposits.map((dep) => (
+              <div
+                key={dep.id}
+                className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2 text-xs"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="font-extrabold text-slate-900 text-sm tabular-nums">
+                      {formatUSD(dep.amountCents)}
+                    </div>
+                    <div className="text-[11px] text-slate-500 mt-0.5">
+                      <span className="font-mono">{dep.transactionRef}</span> · {formatDateTime(dep.createdAt)}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {dep.proofImageUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setViewingSlipUrl(dep.proofImageUrl || null)}
+                        className="btn-secondary !h-8 !px-2.5 text-[11px]"
+                      >
+                        <Eye className="w-3.5 h-3.5 text-slate-500" />
+                        <span>View slip</span>
+                      </button>
+                    )}
+                    <span
+                      className={`text-[11px] font-bold px-2.5 py-1 rounded-full border ${
+                        dep.status === 'APPROVED'
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          : dep.status === 'REJECTED'
+                          ? 'bg-rose-50 text-rose-700 border-rose-200'
+                          : 'bg-amber-50 text-amber-700 border-amber-200'
+                      }`}
+                    >
+                      {dep.status === 'PENDING'
+                        ? 'Pending'
+                        : dep.status === 'APPROVED'
+                        ? 'Completed'
+                        : 'Rejected'}
+                    </span>
+                  </div>
+                </div>
+                {dep.rejectionReason && (
+                  <div className="text-xs text-rose-700 pt-1.5 border-t border-slate-200">
+                    Reason: {dep.rejectionReason}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* View Slip Modal */}

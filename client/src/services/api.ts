@@ -130,6 +130,10 @@ class ApiClient {
       authBottomBannerImageUrl?: string;
       authBottomBannerLink?: string;
       authBottomBannerOnSignup?: boolean;
+      packagesBannerTitle?: string;
+      packagesBannerSubtitle?: string;
+      halalSectionTitle?: string;
+      halalSectionBody?: string;
     }>('/theme-config');
   }
 
@@ -277,6 +281,8 @@ class ApiClient {
     amountCents: number;
     currency: string;
     payoutMethod: string;
+    country?: string;
+    bankName?: string;
     accountTitle: string;
     accountNumber: string;
     sourceWallet?: string;
@@ -326,8 +332,12 @@ class ApiClient {
   }
 
   // ─── Admin – KPIs & Users ────────────────────────────────────────────────
-  async getAdminKpis() {
-    return this.request<any>('/admin/kpis');
+  async getAdminKpis(params?: { from?: string; to?: string }) {
+    const query = new URLSearchParams();
+    if (params?.from) query.append('from', params.from);
+    if (params?.to) query.append('to', params.to);
+    const qs = query.toString() ? `?${query.toString()}` : '';
+    return this.request<any>(`/admin/kpis${qs}`);
   }
 
   async getAdminUsers(params?: { search?: string; role?: string; status?: string; page?: number }) {
@@ -386,7 +396,7 @@ class ApiClient {
     return this.request<{ settings: { enabled: boolean; intervalSeconds: number; durationSeconds: number }; items: any[] }>('/admin/live-popups');
   }
 
-  async createLivePopup(data: { eventType: string; amountText: string; timeText: string; isActive?: boolean }) {
+  async createLivePopup(data: { userName?: string; eventType: string; amountText: string; timeText: string; isActive?: boolean }) {
     return this.request<any>('/admin/live-popups', {
       method: 'POST',
       body: JSON.stringify(data),
@@ -395,11 +405,18 @@ class ApiClient {
 
   async updateLivePopup(
     id: string,
-    data: Partial<{ eventType: string; amountText: string; timeText: string; isActive: boolean; orderIndex: number }>
+    data: Partial<{ userName: string | null; eventType: string; amountText: string; timeText: string; isActive: boolean; orderIndex: number }>
   ) {
     return this.request<any>(`/admin/live-popups/${id}`, {
       method: 'PUT',
       body: JSON.stringify(data),
+    });
+  }
+
+  async resetSupportAgentPassword(agentId: string, newPassword: string) {
+    return this.request<any>(`/admin/support/agents/${agentId}/reset-password`, {
+      method: 'POST',
+      body: JSON.stringify({ newPassword }),
     });
   }
 

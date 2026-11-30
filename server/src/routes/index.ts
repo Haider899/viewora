@@ -65,6 +65,14 @@ router.get('/theme-config', async (req, res, next) => {
         authBottomBannerImageUrl: lc.authBottomBannerImageUrl || '',
         authBottomBannerLink: lc.authBottomBannerLink || '',
         authBottomBannerOnSignup: lc.authBottomBannerOnSignup !== false,
+        packagesBannerTitle: lc.packagesBannerTitle || 'Lifetime Packages (USD)',
+        packagesBannerSubtitle:
+          lc.packagesBannerSubtitle ||
+          'Pay once and stay a member for life. Upgrading charges only the price difference between your current plan and the new tier.',
+        halalSectionTitle: lc.halalSectionTitle || 'How Your Earnings Work (Halal 95% Ad-Revenue Share)',
+        halalSectionBody:
+          lc.halalSectionBody ||
+          'You earn money by watching ads. Advertisers pay U-Ads to show their ads to our members. 95% of the money advertisers pay is shared with the members who watch those ads — that is where your earnings come from, and that is what makes them halal. The bigger your package, the bigger your share of every ad you watch. Your package is a lifetime subscription: watch ads, and keep earning.',
       },
     });
   } catch (err) {

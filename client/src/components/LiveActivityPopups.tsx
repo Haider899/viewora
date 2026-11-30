@@ -148,8 +148,9 @@ export const LiveActivityPopups: React.FC<LiveActivityPopupsProps> = ({ hasBotto
 
     let cancelled = false;
     let timerId: ReturnType<typeof setTimeout> | null = null;
-    const durationMs = Math.max(4500, (settings.durationSeconds || 6) * 1000);
-    const baseGapMs = Math.max(1200, (settings.intervalSeconds || 6) * 1000 - durationMs);
+    // S5: Strictly honor Admin's Display Duration & Interval settings (even 1 second!)
+    const durationMs = Math.max(2000, (settings.durationSeconds || 5) * 1000);
+    const intervalMs = Math.max(500, (settings.intervalSeconds || 6) * 1000);
 
     const scheduleNext = (delayMs: number) => {
       timerId = setTimeout(() => {
@@ -179,15 +180,13 @@ export const LiveActivityPopups: React.FC<LiveActivityPopupsProps> = ({ hasBotto
           timeText,
         });
 
-        // Random realistic interval between bubbles (never cutting off mid-flight)
-        const randomJitterMs = Math.floor(Math.random() * 2400) + 600;
-        scheduleNext(durationMs + baseGapMs + randomJitterMs);
+        // Honor exact Admin interval between bubbles (plus display duration so bubble completes smoothly)
+        scheduleNext(durationMs + intervalMs);
       }, delayMs);
     };
 
-    // First bubble enters smoothly shortly after page load
-    const initialDelay = 1200 + Math.floor(Math.random() * 1200);
-    scheduleNext(initialDelay);
+    // First bubble enters smoothly right after initial interval
+    scheduleNext(Math.min(1200, intervalMs));
 
     return () => {
       cancelled = true;
@@ -197,15 +196,15 @@ export const LiveActivityPopups: React.FC<LiveActivityPopupsProps> = ({ hasBotto
 
   if (dismissedAll || !settings.enabled || !activePopup) return null;
 
-  const durationSec = Math.max(4.5, settings.durationSeconds || 6);
+  const durationSec = Math.max(2, settings.durationSeconds || 5);
 
   return (
     <div
       className={`fixed ${
         hasBottomNav
-          ? 'left-3 sm:left-5 md:left-[88px] xl:left-[256px] bottom-20 md:bottom-6'
+          ? 'right-3 sm:right-5 bottom-20 md:bottom-5'
           : 'left-3 sm:left-5 bottom-4 sm:bottom-6'
-      } z-40 pointer-events-none max-w-[285px] sm:max-w-[320px]`}
+      } z-30 pointer-events-none max-w-[255px] sm:max-w-[275px]`}
       aria-live="polite"
     >
       <div

@@ -86,6 +86,8 @@ export function formatPayoutMethod(code?: string | null): string {
       return 'Binance Pay / UID';
     case 'USD_BANK_WIRE':
       return 'USD Bank Wire';
+    case 'LOCAL_BANK':
+      return 'Local Bank Account';
     case 'CRYPTO_BTC':
       return 'Crypto — Bitcoin';
     default:
@@ -164,7 +166,7 @@ export function getTxMeta(type: string): TxMeta {
     case 'WITHDRAWAL_SETTLE':
       return { label: 'Withdrawal Completed', tone: 'success', category: 'withdrawal' };
     case 'WITHDRAWAL_RELEASE':
-      return { label: 'Withdrawal Rejected', tone: 'error', category: 'withdrawal' };
+      return { label: 'Withdrawal Returned', tone: 'error', category: 'withdrawal' };
     case 'ADMIN_ADJUSTMENT':
       return { label: 'Account Adjustment', tone: 'neutral', category: 'adjustment' };
     default:
@@ -313,8 +315,7 @@ export function groupLedgerEntries(entries: LedgerEntryItem[]): HumanActivityRow
       isInternalTransfer:
         isTransfer &&
         (txType === 'VIDEO_REWARD_CONVERT' ||
-          txType === 'REFERRAL_CONVERT' ||
-          txType === 'WITHDRAWAL_RELEASE'),
+          txType === 'REFERRAL_CONVERT'),
       legs,
     };
   });

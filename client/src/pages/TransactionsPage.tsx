@@ -192,7 +192,7 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({ navigate }) 
             <option value="USER_VIDEO_REWARDS">Video Ad Rewards</option>
             <option value="USER_REFERRAL">Referral Wallet</option>
             <option value="USER_OTHER_REWARDS">Bonuses Wallet</option>
-            <option value="USER_AVAILABLE">Subscription Credit</option>
+            <option value="USER_AVAILABLE">Credit Balance</option>
           </select>
 
           <select
@@ -320,8 +320,10 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({ navigate }) 
                       <div className="text-right">
                         <div
                           className={`text-sm font-extrabold tabular-nums ${
-                            row.isInternalTransfer
-                              ? 'text-slate-800'
+                            row.transactionType === 'WITHDRAWAL_RELEASE' || row.isInternalTransfer
+                              ? 'text-slate-700'
+                              : row.transactionType === 'WITHDRAWAL_HOLD'
+                              ? 'text-amber-700'
                               : isCredit
                               ? 'text-emerald-600'
                               : isDebit
@@ -333,8 +335,14 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({ navigate }) 
                             ? formatUSD(row.amountCents)
                             : formatUSD(row.signedCents, true)}
                         </div>
-                        <div className="text-[10px] text-slate-400 font-medium">
-                          {row.legs.length > 1 ? 'Double-entry' : 'Verified'}
+                        <div className="text-[10px] text-slate-500 font-medium">
+                          {row.transactionType === 'WITHDRAWAL_RELEASE'
+                            ? 'Returned to wallet'
+                            : row.transactionType === 'WITHDRAWAL_HOLD'
+                            ? 'Held pending review'
+                            : row.legs.length > 1
+                            ? 'Double-entry'
+                            : 'Verified'}
                         </div>
                       </div>
                       {isExpanded ? (

@@ -248,11 +248,11 @@ export const VideoCatalogPage: React.FC<VideoCatalogProps> = ({ navigate }) => {
                     </div>
                   </div>
 
-                  <div className="p-4 flex-1 flex flex-col justify-between gap-4 bg-slate-800 text-slate-200">
-                    <div className="space-y-1">
-                      <div className="text-[11px] font-semibold text-slate-400">{video.category}</div>
-                      <h3 className="text-sm font-bold text-slate-100 line-clamp-1">{video.title}</h3>
-                      <p className="text-xs text-slate-400 line-clamp-2 leading-relaxed">
+                  <div className="p-4 flex-1 flex flex-col justify-between gap-4 bg-slate-900 text-slate-100">
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] font-bold text-slate-300">{video.category}</div>
+                      <h3 className="text-sm font-bold text-white leading-snug line-clamp-2">{video.title}</h3>
+                      <p className="text-xs text-slate-300 line-clamp-2 leading-relaxed">
                         {video.description}
                       </p>
                     </div>
@@ -262,7 +262,7 @@ export const VideoCatalogPage: React.FC<VideoCatalogProps> = ({ navigate }) => {
                         e.stopPropagation();
                         navigate('packages', { autoSelectTier: video.minPackageTier });
                       }}
-                      className="w-full h-10 rounded-xl bg-slate-700 hover:bg-orange-600 text-white text-xs font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                      className="w-full h-10 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-xs font-bold flex items-center justify-center gap-2 shadow-sm transition-colors cursor-pointer"
                     >
                       <Lock className="w-3.5 h-3.5" />
                       <span>Upgrade to {video.minPackageTier} Plan</span>

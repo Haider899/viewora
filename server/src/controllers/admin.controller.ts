@@ -29,7 +29,9 @@ export const updateSettingSchema = z.object({
 export class AdminController {
   static async getKpis(req: Request, res: Response, next: NextFunction) {
     try {
-      const kpis = await AdminService.getDashboardKpis();
+      const from = req.query.from as string | undefined;
+      const to = req.query.to as string | undefined;
+      const kpis = await AdminService.getDashboardKpis(from, to);
       res.json({
         success: true,
         data: kpis,

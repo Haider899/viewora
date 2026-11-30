@@ -4,10 +4,23 @@ import { NotificationService } from './notification.service.js';
 import { AccountLevelService } from './accountLevel.service.js';
 import { AccountType, Currency, DepositStatus, EntryType, LedgerTransactionType } from '../types/index.js';
 
+export const SUPPORTED_CHANNEL_CURRENCIES: Record<string, { label: string; country: string; defaultRate: number }> = {
+  USD: { label: 'USD — US Dollar', country: 'Global', defaultRate: 1 },
+  PKR: { label: 'PKR — Pakistani Rupee', country: 'Pakistan', defaultRate: 278 },
+  INR: { label: 'INR — Indian Rupee', country: 'India', defaultRate: 84.5 },
+  BDT: { label: 'BDT — Bangladeshi Taka', country: 'Bangladesh', defaultRate: 119.5 },
+  QAR: { label: 'QAR — Qatari Riyal', country: 'Qatar', defaultRate: 3.64 },
+  OMR: { label: 'OMR — Omani Rial', country: 'Oman', defaultRate: 0.385 },
+  BHD: { label: 'BHD — Bahraini Dinar', country: 'Bahrain', defaultRate: 0.376 },
+  AED: { label: 'AED — UAE Dirham', country: 'UAE', defaultRate: 3.6725 },
+  SAR: { label: 'SAR — Saudi Riyal', country: 'Saudi Arabia', defaultRate: 3.75 },
+  KWD: { label: 'KWD — Kuwaiti Dinar', country: 'Kuwait', defaultRate: 0.307 },
+};
+
 export class PaymentService {
   static async getActivePaymentMethods() {
     return await prisma.paymentMethod.findMany({
-      where: { isActive: true, currency: 'USD' },
+      where: { isActive: true },
       orderBy: { createdAt: 'asc' },
     });
   }
@@ -254,10 +267,9 @@ export class PaymentService {
     return result;
   }
 
-  // Admin Payment Channel Management (Create, List, Edit, Delete)
+  // Admin Payment Channel Management (Create, List, Edit, Delete — S2 Multi-Currency Support)
   static async getAllPaymentMethods() {
     return await prisma.paymentMethod.findMany({
-      where: { currency: 'USD' },
       orderBy: { createdAt: 'asc' },
     });
   }
@@ -267,6 +279,8 @@ export class PaymentService {
     data: {
       name: string;
       code?: string;
+      currency?: string;
+      exchangeRate?: number;
       accountTitle: string;
       accountNumber: string;
       instructions: string;
@@ -276,6 +290,13 @@ export class PaymentService {
       qrCodeUrl?: string;
     }
   ) {
+    const cur = (data.currency || 'USD').toUpperCase();
+    const validCur = SUPPORTED_CHANNEL_CURRENCIES[cur] ? cur : 'USD';
+    const rate =
+      Number.isFinite(Number(data.exchangeRate)) && Number(data.exchangeRate) > 0
+        ? Number(data.exchangeRate)
+        : SUPPORTED_CHANNEL_CURRENCIES[validCur].defaultRate;
+
     const code =
       (data.code || data.name.replace(/[^a-zA-Z0-9]+/g, '_').toUpperCase()) +
       '_' +
@@ -285,10 +306,11 @@ export class PaymentService {
       data: {
         code,
         name: data.name.trim(),
-        currency: 'USD',
+        currency: validCur,
+        exchangeRate: rate,
         accountTitle: data.accountTitle.trim(),
         accountNumber: data.accountNumber.trim(),
-        instructions: data.instructions.trim() || 'Send exact USD amount and upload your receipt and reference.',
+        instructions: data.instructions.trim() || `Send exact equivalent amount in ${validCur} and upload your receipt and reference.`,
         minAmountCents: data.minAmountCents ?? 2000,
         maxAmountCents: data.maxAmountCents ?? 5000000,
         isActive: data.isActive !== undefined ? data.isActive : true,
@@ -302,7 +324,7 @@ export class PaymentService {
         action: 'CREATE_PAYMENT_METHOD',
         resourceType: 'PaymentMethod',
         resourceId: created.id,
-        details: JSON.stringify({ name: created.name, currency: 'USD', accountNumber: created.accountNumber }),
+        details: JSON.stringify({ name: created.name, currency: validCur, exchangeRate: rate, accountNumber: created.accountNumber }),
       },
     });
 
@@ -314,6 +336,8 @@ export class PaymentService {
     id: string,
     data: {
       name?: string;
+      currency?: string;
+      exchangeRate?: number;
       accountTitle?: string;
       accountNumber?: string;
       instructions?: string;
@@ -323,10 +347,18 @@ export class PaymentService {
       qrCodeUrl?: string;
     }
   ) {
+    const nextCur = data.currency ? data.currency.toUpperCase() : undefined;
+    const validCur = nextCur && SUPPORTED_CHANNEL_CURRENCIES[nextCur] ? nextCur : undefined;
+    const nextRate =
+      data.exchangeRate !== undefined && Number.isFinite(Number(data.exchangeRate)) && Number(data.exchangeRate) > 0
+        ? Number(data.exchangeRate)
+        : undefined;
+
     const updated = await prisma.paymentMethod.update({
       where: { id },
       data: {
-        currency: 'USD',
+        ...(validCur !== undefined && { currency: validCur }),
+        ...(nextRate !== undefined && { exchangeRate: nextRate }),
         ...(data.name !== undefined && { name: data.name }),
         ...(data.accountTitle !== undefined && { accountTitle: data.accountTitle }),
         ...(data.accountNumber !== undefined && { accountNumber: data.accountNumber }),

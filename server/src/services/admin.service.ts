@@ -17,46 +17,145 @@ import {
 } from '../types/index.js';
 
 export class AdminService {
-  static async getDashboardKpis() {
+  static async getDashboardKpis(fromStr?: string, toStr?: string) {
+    // S10: Date-range filter (defaults to Today in UTC/PKT window so Admin sees All-Time + Today/Range side-by-side)
+    const now = new Date();
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const todayIso = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+    const resolvedFrom = fromStr && /^\d{4}-\d{2}-\d{2}$/.test(fromStr) ? fromStr : todayIso;
+    const resolvedTo = toStr && /^\d{4}-\d{2}-\d{2}$/.test(toStr) ? toStr : todayIso;
+
+    const rangeStart = new Date(`${resolvedFrom}T00:00:00.000Z`);
+    const rangeEnd = new Date(`${resolvedTo}T23:59:59.999Z`);
+    const onlineCutoff = new Date(Date.now() - 5 * 60 * 1000);
+
     const [
       totalUsers,
+      periodUsers,
       activeUsers,
       suspendedUsers,
       pendingDeposits,
       approvedDeposits,
+      periodApprovedDeposits,
       pendingWithdrawals,
       completedWithdrawals,
+      periodCompletedWithdrawals,
       totalVideos,
       totalViews,
+      periodViews,
       totalRewardClaims,
       rewardClaimsAgg,
+      totalRefCommAgg,
+      periodRefCommAgg,
+      totalMilestoneAgg,
+      periodMilestoneAgg,
+      totalManualBonusAgg,
+      periodManualBonusAgg,
       totalReferralsCount,
       qualifiedReferralsCount,
+      periodQualifiedReferralsCount,
       activeSupportAgentsCount,
       onlineSupportAgentsCount,
       waitingSupportChatsCount,
+      allSupportConvos,
+      periodSupportConvos,
       ledgerAudit,
     ] = await Promise.all([
       prisma.user.count(),
+      prisma.user.count({ where: { createdAt: { gte: rangeStart, lte: rangeEnd } } }),
       prisma.user.count({ where: { status: 'ACTIVE' } }),
       prisma.user.count({ where: { status: 'SUSPENDED' } }),
       prisma.depositRequest.findMany({ where: { status: DepositStatus.PENDING } }),
       prisma.depositRequest.findMany({ where: { status: DepositStatus.APPROVED } }),
+      prisma.depositRequest.findMany({
+        where: {
+          status: DepositStatus.APPROVED,
+          OR: [
+            { reviewedAt: { gte: rangeStart, lte: rangeEnd } },
+            { reviewedAt: null, createdAt: { gte: rangeStart, lte: rangeEnd } },
+          ],
+        },
+      }),
       prisma.withdrawalRequest.findMany({
         where: { status: { in: [WithdrawalStatus.PENDING, WithdrawalStatus.UNDER_REVIEW, WithdrawalStatus.APPROVED, WithdrawalStatus.PROCESSING] } },
       }),
       prisma.withdrawalRequest.findMany({
         where: { status: { in: [WithdrawalStatus.COMPLETED, WithdrawalStatus.PAID] } },
       }),
+      prisma.withdrawalRequest.findMany({
+        where: {
+          status: { in: [WithdrawalStatus.COMPLETED, WithdrawalStatus.PAID] },
+          OR: [
+            { completedAt: { gte: rangeStart, lte: rangeEnd } },
+            { completedAt: null, updatedAt: { gte: rangeStart, lte: rangeEnd } },
+          ],
+        },
+      }),
       prisma.video.count(),
-      prisma.videoSession.count({ where: { completed: true } }),
+      prisma.rewardClaim.count(),
+      prisma.rewardClaim.count({ where: { claimedAt: { gte: rangeStart, lte: rangeEnd } } }),
       prisma.rewardClaim.count(),
       prisma.rewardClaim.aggregate({ _sum: { amountCents: true } }),
+      prisma.referralCommission.aggregate({ _sum: { commissionCents: true } }),
+      prisma.referralCommission.aggregate({
+        where: { createdAt: { gte: rangeStart, lte: rangeEnd } },
+        _sum: { commissionCents: true },
+      }),
+      prisma.referralMilestoneClaim.aggregate({ _sum: { rewardAmountCents: true } }),
+      prisma.referralMilestoneClaim.aggregate({
+        where: { claimedAt: { gte: rangeStart, lte: rangeEnd } },
+        _sum: { rewardAmountCents: true },
+      }),
+      prisma.ledgerEntry.aggregate({
+        where: {
+          entryType: 'CREDIT',
+          account: { accountType: 'USER_OTHER_REWARDS' },
+        },
+        _sum: { amountCents: true },
+      }),
+      prisma.ledgerEntry.aggregate({
+        where: {
+          entryType: 'CREDIT',
+          account: { accountType: 'USER_OTHER_REWARDS' },
+          createdAt: { gte: rangeStart, lte: rangeEnd },
+        },
+        _sum: { amountCents: true },
+      }),
       prisma.user.count({ where: { referredById: { not: null } } }),
-      prisma.user.count({ where: { referredById: { not: null }, isQualifiedReferral: true } }),
+      prisma.user.count({
+        where: {
+          referredById: { not: null },
+          OR: [{ isQualifiedReferral: true }, { packagePurchases: { some: { status: 'ACTIVE' } } }],
+        },
+      }),
+      prisma.user.count({
+        where: {
+          referredById: { not: null },
+          createdAt: { gte: rangeStart, lte: rangeEnd },
+          OR: [{ isQualifiedReferral: true }, { packagePurchases: { some: { status: 'ACTIVE' } } }],
+        },
+      }),
       prisma.user.count({ where: { role: 'SUPPORT_AGENT', status: 'ACTIVE' } }),
-      prisma.user.count({ where: { role: 'SUPPORT_AGENT', status: 'ACTIVE', agentAvailability: 'ONLINE' } }),
+      // Round 7 Part 5 #4: Real agent online presence (signed in & active within last 5 minutes)
+      prisma.user.count({
+        where: {
+          role: 'SUPPORT_AGENT',
+          status: 'ACTIVE',
+          agentAvailability: 'ONLINE',
+          lastSeenAt: { gte: onlineCutoff },
+        },
+      }),
       prisma.supportConversation.count({ where: { status: { in: ['WAITING_FOR_AGENT', 'ESCALATED_TO_ADMIN'] } } }),
+      prisma.supportConversation.findMany({ select: { userId: true, guestEmail: true, id: true } }),
+      prisma.supportConversation.findMany({
+        where: {
+          OR: [
+            { createdAt: { gte: rangeStart, lte: rangeEnd } },
+            { lastMessageAt: { gte: rangeStart, lte: rangeEnd } },
+          ],
+        },
+        select: { userId: true, guestEmail: true, id: true },
+      }),
       LedgerService.auditLedgerIntegrity(),
     ]);
 
@@ -68,30 +167,59 @@ export class AdminService {
       return { USD: usd, PKR: 0 };
     };
 
+    const countDistinctSupportUsers = (convos: Array<{ userId: string | null; guestEmail: string | null; id: string }>) =>
+      new Set(convos.map((c) => c.userId || c.guestEmail || c.id)).size;
+
+    const totalReferralAmountCents = totalRefCommAgg._sum.commissionCents || 0;
+    const periodReferralAmountCents = periodRefCommAgg._sum.commissionCents || 0;
+    const totalExtraBonusesCents =
+      (totalMilestoneAgg._sum.rewardAmountCents || 0) + (totalManualBonusAgg._sum.amountCents || 0);
+    const periodExtraBonusesCents =
+      (periodMilestoneAgg._sum.rewardAmountCents || 0) + (periodManualBonusAgg._sum.amountCents || 0);
+
     return {
+      dateRange: {
+        from: resolvedFrom,
+        to: resolvedTo,
+        isToday: resolvedFrom === todayIso && resolvedTo === todayIso,
+      },
       totalUsers,
+      periodUsers,
       activeUsers,
       suspendedUsers,
       pendingDepositsCount: pendingDeposits.length,
       pendingDepositsCents: sumUSD(pendingDeposits),
       verifiedDepositsCents: sumUSD(approvedDeposits),
+      periodDepositsCount: periodApprovedDeposits.length,
+      periodDepositsCents: sumUSD(periodApprovedDeposits).USD,
       pendingWithdrawalsCount: pendingWithdrawals.length,
       pendingWithdrawalsCents: sumUSD(pendingWithdrawals),
       completedPayoutsCents: sumUSD(completedWithdrawals),
+      periodWithdrawalsPaidCount: periodCompletedWithdrawals.length,
+      periodWithdrawalsPaidCents: sumUSD(periodCompletedWithdrawals).USD,
       totalVideosCount: totalVideos,
       totalViewsCount: totalViews,
       totalVideoCompletions: totalViews,
+      periodVideoCompletions: periodViews,
       totalRewardClaimsCount: totalRewardClaims,
       totalEligibleRewardsCents: rewardClaimsAgg._sum.amountCents || 0,
-      totalReferrals: totalReferralsCount,
-      totalReferralsCount,
+      totalReferralAmountCents,
+      periodReferralAmountCents,
+      totalExtraBonusesCents,
+      periodExtraBonusesCents,
+      totalReferrals: qualifiedReferralsCount,
+      allAttributedReferralsCount: totalReferralsCount,
+      totalReferralsCount: qualifiedReferralsCount,
       qualifiedReferralsCount,
+      periodQualifiedReferralsCount,
       activeSupportAgents: activeSupportAgentsCount,
       activeSupportAgentsCount,
       onlineSupportAgents: onlineSupportAgentsCount,
       onlineSupportAgentsCount,
       waitingSupportChats: waitingSupportChatsCount,
       waitingSupportChatsCount,
+      totalSupportContactedUsers: countDistinctSupportUsers(allSupportConvos),
+      periodSupportContactedUsers: countDistinctSupportUsers(periodSupportConvos),
       ledgerIntegrity: ledgerAudit.isValid,
       ledgerAnomaliesCount: ledgerAudit.anomalies.length,
     };
@@ -498,13 +626,19 @@ export class AdminService {
           ? Number((resolutionMins.reduce((s, v) => s + v, 0) / resolutionMins.length).toFixed(1))
           : null;
 
+      const isReallyOnline =
+        a.status === 'ACTIVE' &&
+        a.agentAvailability === 'ONLINE' &&
+        Boolean(a.lastSeenAt && Date.now() - a.lastSeenAt.getTime() <= 5 * 60 * 1000);
+
       return {
         id: a.id,
         memberCode: a.memberCode,
         fullName: a.fullName,
         email: a.email,
         status: a.status,
-        agentAvailability: a.agentAvailability,
+        agentAvailability: isReallyOnline ? 'ONLINE' : a.agentAvailability === 'BUSY' ? 'BUSY' : 'OFFLINE',
+        isOnline: isReallyOnline,
         lastSeenAt: a.lastSeenAt,
         createdAt: a.createdAt,
         performance: {
@@ -517,6 +651,31 @@ export class AdminService {
         },
       };
     });
+  }
+
+  static async resetSupportAgentPassword(adminId: string, agentId: string, newPassword: string) {
+    if (!newPassword || newPassword.trim().length < 6) {
+      throw { statusCode: 400, code: 'WEAK_PASSWORD', message: 'New password must be at least 6 characters.' };
+    }
+    const agent = await prisma.user.findUnique({ where: { id: agentId } });
+    if (!agent || agent.role !== 'SUPPORT_AGENT') {
+      throw { statusCode: 404, code: 'NOT_FOUND', message: 'Support agent not found.' };
+    }
+    const passwordHash = await bcrypt.hash(newPassword.trim(), 10);
+    await prisma.user.update({
+      where: { id: agentId },
+      data: { passwordHash, status: 'ACTIVE' },
+    });
+    await prisma.auditLog.create({
+      data: {
+        userId: adminId,
+        action: 'RESET_SUPPORT_AGENT_PASSWORD',
+        resourceType: 'User',
+        resourceId: agentId,
+        details: JSON.stringify({ email: agent.email, fullName: agent.fullName }),
+      },
+    });
+    return { id: agent.id, email: agent.email, fullName: agent.fullName };
   }
 
   static async toggleSupportAgentStatus(adminId: string, agentId: string, status: 'ACTIVE' | 'SUSPENDED') {
@@ -1027,6 +1186,8 @@ export class AdminService {
             'BONUS_SETTINGS',
             'NOTIFICATION_SETTINGS',
             'LANDING_CONTENT',
+            'LIVE_POPUP_SETTINGS',
+            'DEFAULT_THEME',
           ],
         },
       },
@@ -1441,11 +1602,12 @@ export class AdminService {
 
   static async createLivePopup(
     adminId: string,
-    data: { eventType: string; amountText: string; timeText: string; isActive?: boolean }
+    data: { userName?: string; eventType: string; amountText: string; timeText: string; isActive?: boolean }
   ) {
     const count = await prisma.liveActivityPopup.count();
     const created = await prisma.liveActivityPopup.create({
       data: {
+        userName: data.userName?.trim() || null,
         eventType: data.eventType.trim(),
         amountText: data.amountText.trim(),
         timeText: data.timeText.trim(),
@@ -1468,11 +1630,12 @@ export class AdminService {
   static async updateLivePopup(
     adminId: string,
     id: string,
-    data: Partial<{ eventType: string; amountText: string; timeText: string; isActive: boolean; orderIndex: number }>
+    data: Partial<{ userName: string | null; eventType: string; amountText: string; timeText: string; isActive: boolean; orderIndex: number }>
   ) {
     const updated = await prisma.liveActivityPopup.update({
       where: { id },
       data: {
+        ...(data.userName !== undefined ? { userName: data.userName ? data.userName.trim() : null } : {}),
         ...(data.eventType !== undefined ? { eventType: data.eventType.trim() } : {}),
         ...(data.amountText !== undefined ? { amountText: data.amountText.trim() } : {}),
         ...(data.timeText !== undefined ? { timeText: data.timeText.trim() } : {}),
@@ -1513,7 +1676,7 @@ export class AdminService {
     const current = (await this.getLivePopups(false)).settings;
     const merged = {
       enabled: data.enabled !== undefined ? Boolean(data.enabled) : current.enabled,
-      intervalSeconds: Math.max(2, Math.min(60, Number(data.intervalSeconds ?? current.intervalSeconds) || 6)),
+      intervalSeconds: Math.max(1, Math.min(60, Number(data.intervalSeconds ?? current.intervalSeconds) || 6)),
       durationSeconds: Math.max(2, Math.min(20, Number(data.durationSeconds ?? current.durationSeconds) || 5)),
     };
     await prisma.systemSetting.upsert({

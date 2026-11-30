@@ -5,8 +5,12 @@ import { CompanyDocumentService } from './companyDocument.service.js';
 export const DEFAULT_REFERRAL_CONFIG = {
   minQualifyingUSD: 20,
   maxCommissionReferrals: 0, // 0 = unlimited; Admin can cap e.g. 2 or 3 referrals that earn commission
-  firstTransactionEnabled: true, // Part 3: Independent switch for One-Time First-Transaction Commission
-  dailyCommissionEnabled: true,  // Part 3: Independent switch for Daily 24h Ad-Earnings Commission
+  firstTransactionEnabled: true, // Independent switch for One-Time First-Transaction Commission
+  dailyCommissionEnabled: true,  // Independent switch for Daily 24h Ad-Earnings Commission
+  depthCommissionEnabled: false, // Round 7 Part 1: When ON, First-Transaction uses Depth Table (L1/L2/L3...); when OFF, uses Position Table
+  depthLevels: 3,                // Number of depth levels paid on first deposit/package (1..5)
+  depthRates: [20, 5, 2],        // % per depth level [Level 1 Direct, Level 2 Upline, Level 3 Upline]; 0 disables that level
+  dailyDirectRatePercent: null as number | null, // Optional flat % for direct sponsor's daily ad earnings (null = use position table, 0 = OFF)
   commissionRates: {
     pos1: 5,
     pos2: 7,
@@ -23,8 +27,8 @@ export const DEFAULT_REFERRAL_CONFIG = {
     { key: 'GOLD', name: 'Gold', minQualified: 1, maxQualified: 5, milestoneAt: 5, milestoneRewardUSD: 20 },
     { key: 'PLATINUM', name: 'Platinum', minQualified: 6, maxQualified: 10, milestoneAt: 10, milestoneRewardUSD: 100 },
     { key: 'DIAMOND', name: 'Diamond', minQualified: 11, maxQualified: 100, milestoneAt: 100, milestoneRewardUSD: 500 },
-    { key: 'RANK_4', name: 'Rank 4', minQualified: 101, maxQualified: 500, milestoneAt: 500, milestoneRewardUSD: 1000 },
-    { key: 'RANK_5', name: 'Rank 5', minQualified: 501, maxQualified: 10000, milestoneAt: 1000, milestoneRewardUSD: 2500 },
+    { key: 'RANK_4', name: 'Emerald', minQualified: 101, maxQualified: 500, milestoneAt: 500, milestoneRewardUSD: 1000 },
+    { key: 'RANK_5', name: 'Ambassador', minQualified: 501, maxQualified: 10000, milestoneAt: 1000, milestoneRewardUSD: 2500 },
   ],
 };
 
@@ -118,6 +122,12 @@ export const DEFAULT_LANDING_CONTENT = {
   authBottomBannerImageUrl: '',
   authBottomBannerLink: '',
   authBottomBannerOnSignup: true,
+  packagesBannerTitle: 'Lifetime Packages (USD)',
+  packagesBannerSubtitle:
+    'Pay once and stay a member for life. Upgrading charges only the price difference between your current plan and the new tier.',
+  halalSectionTitle: 'How Your Earnings Work (Halal 95% Ad-Revenue Share)',
+  halalSectionBody:
+    'You earn money by watching ads. Advertisers pay U-Ads to show their ads to our members. 95% of the money advertisers pay is shared with the members who watch those ads — that is where your earnings come from, and that is what makes them halal. The bigger your package, the bigger your share of every ad you watch. Your package is a lifetime subscription: watch ads, and keep earning.',
   videoPreviewHeading: 'Featured Ad Campaigns',
   videoPreviewSubtitle:
     'Explore active ad campaigns in the catalog. Unlock higher daily ad limits and per-ad rewards as your package level advances.',
@@ -677,6 +687,26 @@ export class BootstrapService {
           if (typeof parsed.dailyCommissionEnabled !== 'boolean') {
             parsed.dailyCommissionEnabled = true;
             dirty = true;
+          }
+          if (typeof parsed.depthCommissionEnabled !== 'boolean') {
+            parsed.depthCommissionEnabled = false;
+            dirty = true;
+          }
+          if (!Array.isArray(parsed.depthRates)) {
+            parsed.depthLevels = 3;
+            parsed.depthRates = [20, 5, 2];
+            dirty = true;
+          }
+          if (Array.isArray(parsed.ranks)) {
+            for (const r of parsed.ranks) {
+              if (r.name === 'Rank 4') {
+                r.name = 'Emerald';
+                dirty = true;
+              } else if (r.name === 'Rank 5') {
+                r.name = 'Ambassador';
+                dirty = true;
+              }
+            }
           }
           if (dirty) {
             await prisma.systemSetting.update({

@@ -91,8 +91,8 @@ export const ReferralsPage: React.FC<ReferralsProps> = () => {
       { key: 'GOLD', name: 'Gold', minQualified: 1, maxQualified: 5, milestoneAt: 5, milestoneRewardUSD: 20 },
       { key: 'PLATINUM', name: 'Platinum', minQualified: 6, maxQualified: 10, milestoneAt: 10, milestoneRewardUSD: 100 },
       { key: 'DIAMOND', name: 'Diamond', minQualified: 11, maxQualified: 100, milestoneAt: 100, milestoneRewardUSD: 500 },
-      { key: 'RANK_4', name: 'Rank 4', minQualified: 101, maxQualified: 500, milestoneAt: 500, milestoneRewardUSD: 1000 },
-      { key: 'RANK_5', name: 'Rank 5', minQualified: 501, maxQualified: 10000, milestoneAt: 1000, milestoneRewardUSD: 2500 },
+      { key: 'RANK_4', name: 'Emerald', minQualified: 101, maxQualified: 500, milestoneAt: 500, milestoneRewardUSD: 1000 },
+      { key: 'RANK_5', name: 'Ambassador', minQualified: 501, maxQualified: 10000, milestoneAt: 1000, milestoneRewardUSD: 2500 },
     ];
   })();
 
@@ -103,21 +103,24 @@ export const ReferralsPage: React.FC<ReferralsProps> = () => {
     (rankProgress?.milestoneClaims || []).map((c: any) => String(c.rankName || '').toUpperCase())
   );
 
-  // Compute single consistent current rank & next milestone directly from admin config
-  const currentRankObj =
-    [...documentedRanks]
-      .reverse()
-      .find((r: any) => qualifiedCount >= (r.minQualified ?? 0)) || documentedRanks[0];
-
-  const nextMilestoneRank = documentedRanks.find(
-    (r: any) =>
-      (r.milestoneAt ?? 0) > 0 &&
-      (r.milestoneRewardUSD ?? 0) > 0 &&
-      !claimedRankKeys.has(String(r.key || r.name || '').toUpperCase())
+  // Round 7 Part 7: Compute current rank & ALWAYS pick the NEXT rank STRICTLY ABOVE current rank (never Diamond -> Diamond!)
+  const sortedRanks = [...documentedRanks].sort(
+    (a: any, b: any) => Number(a.minQualified ?? 0) - Number(b.minQualified ?? 0)
   );
+  let currentRankIdx = 0;
+  for (let i = 0; i < sortedRanks.length; i++) {
+    if (qualifiedCount >= Number(sortedRanks[i].minQualified ?? 0)) {
+      currentRankIdx = i;
+    }
+  }
+  const currentRankObj = sortedRanks[currentRankIdx] || sortedRanks[0];
+  const nextMilestoneRank =
+    currentRankIdx + 1 < sortedRanks.length ? sortedRanks[currentRankIdx + 1] : null;
 
-  const nextTargetCount = nextMilestoneRank?.milestoneAt ?? currentRankObj?.milestoneAt ?? 5;
-  const remainingCount = Math.max(0, nextTargetCount - qualifiedCount);
+  const nextTargetCount = nextMilestoneRank
+    ? Number(nextMilestoneRank.minQualified ?? nextMilestoneRank.milestoneAt ?? 5)
+    : Number(currentRankObj?.milestoneAt || currentRankObj?.maxQualified || qualifiedCount || 5);
+  const remainingCount = nextMilestoneRank ? Math.max(0, nextTargetCount - qualifiedCount) : 0;
   const progressPercent = nextMilestoneRank
     ? Math.min(99, Math.round((qualifiedCount / Math.max(1, nextTargetCount)) * 100))
     : 100;

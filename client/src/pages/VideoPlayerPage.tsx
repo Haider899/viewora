@@ -40,6 +40,7 @@ export const VideoPlayerPage: React.FC<VideoPlayerProps> = ({ videoId, navigate 
   const [hasClaimed, setHasClaimed] = useState(false);
   const [alreadyClaimedBeforeWatch, setAlreadyClaimedBeforeWatch] = useState(false);
   const [creditedThisSession, setCreditedThisSession] = useState(false);
+  const [instantVideoBalanceCents, setInstantVideoBalanceCents] = useState<number | null>(null);
   const [claiming, setClaiming] = useState(false);
   const [claimSuccessMsg, setClaimSuccessMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -156,15 +157,18 @@ export const VideoPlayerPage: React.FC<VideoPlayerProps> = ({ videoId, navigate 
 
       const res = await api.claimVideoReward(videoId, sessionToken);
       if (res.success) {
-        setHasClaimed(true);
-        setCreditedThisSession(true);
         const creditedCents = res.data?.amountCents ?? video?.rewardAmountCents ?? 0;
         const rewardFormatted = formatUSD(creditedCents);
+        // Round 7 Part 10: Update displayed Video Ad Rewards balance immediately so it NEVER flashes $0.00!
+        const updatedCents = (wallet?.USD?.videoRewardsCents ?? 0) + creditedCents;
+        setInstantVideoBalanceCents(updatedCents);
+        setHasClaimed(true);
+        setCreditedThisSession(true);
         setClaimSuccessMsg(
           `${rewardFormatted} has been automatically credited to your Video Ad Rewards.`
         );
-        await refreshWallet();
         showToast(`+${rewardFormatted} credited to Video Ad Rewards!`, 'success');
+        await refreshWallet();
       } else {
         const errCode = res.error?.code || '';
         const errMessage = res.error?.message || '';
@@ -296,7 +300,11 @@ export const VideoPlayerPage: React.FC<VideoPlayerProps> = ({ videoId, navigate 
     : null;
 
   const rewardFormatted = formatUSD(video?.rewardAmountCents ?? 0);
-  const videoWalletFormatted = formatUSD(wallet?.USD?.videoRewardsCents ?? 0);
+  const effectiveVideoCents = Math.max(
+    wallet?.USD?.videoRewardsCents ?? 0,
+    instantVideoBalanceCents ?? 0
+  );
+  const videoWalletFormatted = formatUSD(effectiveVideoCents);
 
   return (
     <div className="space-y-6">

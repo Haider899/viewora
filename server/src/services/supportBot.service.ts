@@ -51,21 +51,46 @@ If more than 30 minutes have passed, attach your receipt here and select **Talk 
     quickPrompts: ['How do I deposit USD?', 'How do video rewards work?', 'Talk to a human'],
   },
   {
+    id: 'halal_revenue_share',
+    category: 'Platform & Earnings',
+    question: 'Are U-Ads earnings halal and where does the money come from?',
+    keywords: ['halal', 'haram', 'legit', 'source', 'advertiser', 'revenue share', '95%', 'where does'],
+    answer: `**Halal 95% Ad-Revenue Share**
+Advertisers pay U-Ads to display their campaigns to real members. **95% of advertiser revenue is shared with members** who watch those ads to completion — making earnings transparent, ad-backed, and halal.`,
+    quickPrompts: ['Are packages lifetime?', 'What are the plans?', 'Talk to a human'],
+  },
+  {
+    id: 'lifetime_subscription',
+    category: 'Packages & Tiers',
+    question: 'Are U-Ads packages a lifetime subscription?',
+    keywords: ['lifetime', 'expire', 'expiry', 'validity', 'renew', 'monthly', 'forever', 'how long'],
+    answer: `**One-Time Lifetime Subscription**
+Every U-Ads package is a **one-time lifetime membership** — there are no monthly renewals or expiry dates. Watch your unlocked daily ads and keep earning for life.`,
+    quickPrompts: ['How do package upgrades work?', 'What are the plans?', 'Talk to a human'],
+  },
+  {
+    id: 'package_upgrade',
+    category: 'Packages & Tiers',
+    question: 'How do package upgrades work?',
+    keywords: ['upgrade', 'difference', 'higher tier', 'switch plan', 'pay from earnings'],
+    answer: `**Upgrade Anytime — Pay Only the Difference**
+When moving to a higher package, you pay **only the price difference** between your current plan and the new tier. You can pay using your **Credit Balance**, your **Withdrawable Earnings**, or **Both Combined**.`,
+    quickPrompts: ['What are the plans?', 'How do video rewards work?', 'Talk to a human'],
+  },
+  {
     id: 'packages_pricing',
     category: 'Packages & Tiers',
     question: 'What are the U-Ads access packages and limits?',
-    keywords: ['package', 'packages', 'tier', 'starter', 'basic', 'premium', 'vip', 'price', 'pricing', 'kharidna', 'buy package', 'plans', 'halal', 'upgrade', 'invest'],
-    answer: `**Why Members Love U-Ads Lifetime Packages**
-• **Halal Advertiser Revenue Share:** Advertisers pay U-Ads to show their ads to our members — **95% of advertiser revenue is shared with members** who watch those ads, which is why earnings are transparent and halal.
-• **One-Time Lifetime Subscription:** Pay once and stay a member for life! Watch ads daily and keep earning.
-• **Higher Tiers = More Daily Ads & Bigger Per-Ad Rewards:**
-  - **Starter:** 2 daily ads
-  - **Basic:** 5 daily ads
-  - **Premium:** 8 daily ads
-  - **VIP:** 10 daily ads
-• **Smart Upgrades & Earnings Payment:** Upgrade anytime by paying **only the price difference** — and you can even pay from your **withdrawable earnings**, subscription credit, or both combined!
-• **Clear & Honest Policy:** All earnings (Ad Rewards, Daily Referral Commissions, and Bonuses) are withdrawable; subscription deposit payments activate your lifetime package and are non-withdrawable.`,
-    quickPrompts: ['How do video rewards work?', 'How do referral commissions work?', 'Talk to a human'],
+    keywords: ['package', 'packages', 'tier', 'starter', 'basic', 'premium', 'vip', 'price', 'pricing', 'buy package', 'plans', 'invest'],
+    answer: `**U-Ads Lifetime Packages**
+Higher tiers unlock more daily ads and bigger per-ad rewards:
+• **Starter:** 2 daily ads
+• **Basic:** 5 daily ads
+• **Premium:** 8 daily ads
+• **VIP:** 10 daily ads
+
+Open **Packages** from your menu to view live pricing, per-ad rewards, and instant upgrade options.`,
+    quickPrompts: ['Are packages lifetime?', 'How do package upgrades work?', 'Talk to a human'],
   },
   {
     id: 'video_rewards_claim',

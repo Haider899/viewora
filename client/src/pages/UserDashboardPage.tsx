@@ -627,7 +627,9 @@ export const UserDashboardPage: React.FC = () => {
                                 </span>
                                 {!dm.isRead && <span className="w-2 h-2 rounded-full bg-orange-500 shrink-0" />}
                               </div>
-                              <p className="text-[11px] text-slate-600 line-clamp-2">{dm.message}</p>
+                              <p className="text-[11px] text-slate-600 whitespace-pre-wrap break-words leading-snug">
+                                {dm.message}
+                              </p>
                               <div className="text-[10px] text-slate-400">
                                 {dm.attachmentUrl ? '📎 Screenshot attached · ' : ''}
                                 {formatRelativeTime(dm.createdAt)}
@@ -659,7 +661,7 @@ export const UserDashboardPage: React.FC = () => {
                               <span className="text-xs font-bold text-slate-900 truncate">{n.title}</span>
                               {!n.isRead && <span className="w-2 h-2 rounded-full bg-emerald-600 shrink-0" />}
                             </div>
-                            <p className="text-[11px] text-slate-600 line-clamp-2 leading-snug">
+                            <p className="text-[11px] text-slate-600 whitespace-pre-wrap break-words leading-snug">
                               {n.message || n.body || 'Account activity update'}
                             </p>
                             <div className="text-[10px] text-slate-400">

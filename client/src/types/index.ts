@@ -34,6 +34,8 @@ export interface User {
     referralCode?: string;
   } | null;
   savedPayoutMethod?: string | null;
+  savedCountry?: string | null;
+  savedBankName?: string | null;
   savedAccountTitle?: string | null;
   savedAccountNumber?: string | null;
   preferredTheme?: 'orange' | 'green' | null;
@@ -82,6 +84,11 @@ export interface Package {
   features: string; // JSON array string
   isActive: boolean;
   levelKey?: string;
+  levelLabel?: string;
+  validityLabel?: string;
+  customRewardCents?: number | null;
+  referralRateLabel?: string;
+  featuresList?: string[];
   isLifetime?: boolean;
   perVideoRewardCents?: number;
   unlockedAdsCount?: number;
@@ -166,6 +173,7 @@ export interface WalletSummary {
 
 export interface LiveActivityPopupItem {
   id: string;
+  userName?: string | null;
   eventType: string;
   amountText: string;
   timeText: string;
@@ -303,6 +311,7 @@ export interface PaymentMethod {
   code: string;
   name: string;
   currency: string;
+  exchangeRate?: number;
   instructions: string;
   accountTitle?: string;
   accountNumber?: string;
@@ -335,6 +344,8 @@ export interface WithdrawalRequest {
   amountCents: number;
   currency: string;
   payoutMethod: string;
+  country?: string | null;
+  bankName?: string | null;
   accountTitle: string;
   accountNumber: string;
   sourceWallet?: string;
@@ -388,23 +399,36 @@ export interface ApiResponse<T = any> {
 
 export interface AdminKpiData {
   totalUsers: number;
+  periodUsers?: number;
   activeUsers: number;
   suspendedUsers: number;
   pendingDepositsCount: number;
   pendingDepositsCents: { USD: number };
   verifiedDepositsCents: { USD: number };
+  periodDepositsCents?: number;
   pendingWithdrawalsCount: number;
   pendingWithdrawalsCents: { USD: number };
   completedPayoutsCents: { USD: number };
+  periodWithdrawalsPaidCents?: number;
+  totalReferralAmountCents?: number;
+  periodReferralAmountCents?: number;
   totalVideosCount: number;
   totalVideoCompletions: number;
+  periodVideoCompletions?: number;
   totalEligibleRewardsCents: number;
   totalReferrals: number;
+  qualifiedReferralsCount?: number;
+  periodQualifiedReferralsCount?: number;
+  totalExtraBonusesCents?: number;
+  periodExtraBonusesCents?: number;
   activeSupportAgents: number;
   onlineSupportAgents: number;
   waitingSupportChats: number;
+  totalSupportContactedUsers?: number;
+  periodSupportContactedUsers?: number;
   totalViewsCount: number;
   ledgerIntegrity: boolean;
+  dateRange?: { from: string; to: string };
 }
 
 export interface SupportMessage {

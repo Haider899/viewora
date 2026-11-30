@@ -14,11 +14,18 @@ interface ThemeContextValue {
   authBottomBannerImageUrl: string;
   authBottomBannerLink: string;
   authBottomBannerOnSignup: boolean;
+  packagesBannerTitle: string;
+  packagesBannerSubtitle: string;
+  halalSectionTitle: string;
+  halalSectionBody: string;
   setMemberTheme: (next: WebsiteTheme) => Promise<void>;
   refreshThemeConfig: () => Promise<void>;
 }
 
 const STORAGE_KEY = 'uads_member_theme';
+
+const DEFAULT_HALAL_BODY =
+  'You earn money by watching ads. Advertisers pay U-Ads to show their ads to our members. 95% of the money advertisers pay is shared with the members who watch those ads — that is where your earnings come from, and that is what makes them halal. The bigger your package, the bigger your share of every ad you watch. Your package is a lifetime subscription: watch ads, and keep earning.';
 
 const ThemeContext = createContext<ThemeContextValue>({
   theme: 'orange',
@@ -30,6 +37,11 @@ const ThemeContext = createContext<ThemeContextValue>({
   authBottomBannerImageUrl: '',
   authBottomBannerLink: '',
   authBottomBannerOnSignup: true,
+  packagesBannerTitle: 'Lifetime Packages (USD)',
+  packagesBannerSubtitle:
+    'Pay once and stay a member for life. Upgrading charges only the price difference between your current plan and the new tier.',
+  halalSectionTitle: 'How Your Earnings Work (Halal 95% Ad-Revenue Share)',
+  halalSectionBody: DEFAULT_HALAL_BODY,
   setMemberTheme: async () => {},
   refreshThemeConfig: async () => {},
 });
@@ -50,6 +62,14 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [authBottomBannerImageUrl, setAuthBottomBannerImageUrl] = useState<string>('');
   const [authBottomBannerLink, setAuthBottomBannerLink] = useState<string>('');
   const [authBottomBannerOnSignup, setAuthBottomBannerOnSignup] = useState<boolean>(true);
+  const [packagesBannerTitle, setPackagesBannerTitle] = useState<string>('Lifetime Packages (USD)');
+  const [packagesBannerSubtitle, setPackagesBannerSubtitle] = useState<string>(
+    'Pay once and stay a member for life. Upgrading charges only the price difference between your current plan and the new tier.'
+  );
+  const [halalSectionTitle, setHalalSectionTitle] = useState<string>(
+    'How Your Earnings Work (Halal 95% Ad-Revenue Share)'
+  );
+  const [halalSectionBody, setHalalSectionBody] = useState<string>(DEFAULT_HALAL_BODY);
   const [localChoice, setLocalChoice] = useState<WebsiteTheme | null>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
@@ -72,6 +92,10 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setAuthBottomBannerImageUrl(res.data.authBottomBannerImageUrl || '');
         setAuthBottomBannerLink(res.data.authBottomBannerLink || '');
         setAuthBottomBannerOnSignup(res.data.authBottomBannerOnSignup !== false);
+        if (res.data.packagesBannerTitle) setPackagesBannerTitle(res.data.packagesBannerTitle);
+        if (res.data.packagesBannerSubtitle) setPackagesBannerSubtitle(res.data.packagesBannerSubtitle);
+        if (res.data.halalSectionTitle) setHalalSectionTitle(res.data.halalSectionTitle);
+        if (res.data.halalSectionBody) setHalalSectionBody(res.data.halalSectionBody);
       }
     } catch {
       // silent fallback
@@ -130,6 +154,10 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         authBottomBannerImageUrl,
         authBottomBannerLink,
         authBottomBannerOnSignup,
+        packagesBannerTitle,
+        packagesBannerSubtitle,
+        halalSectionTitle,
+        halalSectionBody,
         setMemberTheme,
         refreshThemeConfig,
       }}

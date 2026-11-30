@@ -31,14 +31,28 @@ type SourceWalletKey =
 
 const MIN_WITHDRAWAL_USD = 10;
 
+const LOCAL_BANK_COUNTRIES = [
+  'Pakistan',
+  'India',
+  'Bangladesh',
+  'Qatar',
+  'Oman',
+  'Bahrain',
+  'UAE',
+  'Saudi Arabia',
+  'Kuwait',
+];
+
 export const WithdrawalPage: React.FC<WithdrawalProps> = () => {
   const { user, wallet, refreshWallet, refreshUser } = useAuth();
   const { showToast } = useToast();
 
   // Part 1 Rule 3 & Part 3 #3: ONLY earned wallets can be withdrawn (NEVER deposited subscription money!)
   const [sourceWallet, setSourceWallet] = useState<SourceWalletKey>('USER_VIDEO_REWARDS');
-  // Part 3 #8: Auto-fill saved payout details so member never has to retype
+  // Part 3 #8 & S2: Auto-fill saved payout details (including Local Bank Country & Bank Name)
   const [payoutMethod, setPayoutMethod] = useState(user?.savedPayoutMethod || 'CRYPTO_USDT');
+  const [country, setCountry] = useState(user?.savedCountry || 'Pakistan');
+  const [bankName, setBankName] = useState(user?.savedBankName || '');
   const [amountInput, setAmountInput] = useState('');
   const [accountTitle, setAccountTitle] = useState(user?.savedAccountTitle || user?.fullName || '');
   const [accountNumber, setAccountNumber] = useState(user?.savedAccountNumber || '');
@@ -48,7 +62,7 @@ export const WithdrawalPage: React.FC<WithdrawalProps> = () => {
   const [submitting, setSubmitting] = useState(false);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [fieldErrors, setFieldErrors] = useState<{ amount?: string; title?: string; number?: string }>({});
+  const [fieldErrors, setFieldErrors] = useState<{ amount?: string; title?: string; number?: string; bank?: string }>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const fetchWithdrawalData = async (isManual = false) => {
@@ -78,9 +92,11 @@ export const WithdrawalPage: React.FC<WithdrawalProps> = () => {
 
   useEffect(() => {
     if (user?.savedPayoutMethod) setPayoutMethod(user.savedPayoutMethod);
+    if (user?.savedCountry) setCountry(user.savedCountry);
+    if (user?.savedBankName) setBankName(user.savedBankName);
     if (user?.savedAccountTitle) setAccountTitle(user.savedAccountTitle);
     if (user?.savedAccountNumber) setAccountNumber(user.savedAccountNumber);
-  }, [user?.savedPayoutMethod, user?.savedAccountTitle, user?.savedAccountNumber]);
+  }, [user?.savedPayoutMethod, user?.savedCountry, user?.savedBankName, user?.savedAccountTitle, user?.savedAccountNumber]);
 
   const walletBalances: Record<SourceWalletKey, { label: string; cents: number }> = {
     USER_VIDEO_REWARDS: { label: 'Video Ad Rewards', cents: wallet?.USD?.videoRewardsCents ?? 0 },
@@ -90,17 +106,20 @@ export const WithdrawalPage: React.FC<WithdrawalProps> = () => {
 
   const availableBalanceCents = walletBalances[sourceWallet].cents;
 
+  // Round 7 Part 6: Status MUST follow admin's real decision (Approved shows Approved, Paid shows Completed!)
   const getStatusBadge = (status: string) => {
     switch (status) {
       case 'PAID':
       case 'COMPLETED':
         return { label: 'Completed', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' };
+      case 'APPROVED':
+        return { label: 'Approved', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' };
       case 'REJECTED':
       case 'FAILED':
       case 'CANCELLED':
         return { label: status === 'CANCELLED' ? 'Cancelled' : 'Rejected', cls: 'bg-rose-50 text-rose-700 border-rose-200' };
-      case 'APPROVED':
       case 'PROCESSING':
+        return { label: 'Processing', cls: 'bg-amber-50 text-amber-700 border-amber-200' };
       case 'UNDER_REVIEW':
         return { label: 'In Review', cls: 'bg-amber-50 text-amber-700 border-amber-200' };
       default:
@@ -120,7 +139,7 @@ export const WithdrawalPage: React.FC<WithdrawalProps> = () => {
     setErrorMsg(null);
     setSuccessMsg(null);
 
-    const errs: { amount?: string; title?: string; number?: string } = {};
+    const errs: { amount?: string; title?: string; number?: string; bank?: string } = {};
     const parsedAmount = parseFloat(amountInput);
 
     if (isNaN(parsedAmount) || parsedAmount <= 0) {
@@ -133,6 +152,9 @@ export const WithdrawalPage: React.FC<WithdrawalProps> = () => {
       )}).`;
     }
 
+    if (payoutMethod === 'LOCAL_BANK' && !bankName.trim()) {
+      errs.bank = 'Enter your bank name (e.g. Meezan Bank, HDFC, Emirates NBD).';
+    }
     if (!accountTitle.trim()) {
       errs.title = 'Enter the recipient account holder name.';
     }
@@ -142,6 +164,8 @@ export const WithdrawalPage: React.FC<WithdrawalProps> = () => {
           ? 'Enter your USDT TRC-20 wallet address.'
           : payoutMethod === 'BINANCE'
           ? 'Enter your Binance Pay ID, UID, or registered email.'
+          : payoutMethod === 'LOCAL_BANK'
+          ? 'Enter your local bank IBAN or account number.'
           : 'Enter your bank account / IBAN and SWIFT details.';
     }
 
@@ -158,6 +182,8 @@ export const WithdrawalPage: React.FC<WithdrawalProps> = () => {
         amountCents,
         currency: 'USD',
         payoutMethod,
+        country: payoutMethod === 'LOCAL_BANK' ? country : undefined,
+        bankName: payoutMethod === 'LOCAL_BANK' ? bankName.trim() : undefined,
         accountTitle: accountTitle.trim(),
         accountNumber: accountNumber.trim(),
         sourceWallet,
@@ -227,7 +253,7 @@ export const WithdrawalPage: React.FC<WithdrawalProps> = () => {
             </p>
           </div>
 
-          {/* Payout Method (USDT TRC-20, Binance, USD Bank Wire — Part 3 #8) */}
+          {/* Payout Method (USDT TRC-20, Binance, USD Bank Wire, Local Bank — S2) */}
           <div>
             <label className="block text-xs font-bold text-slate-700 mb-1.5">
               Payout Channel <span className="text-rose-600">*</span>
@@ -239,9 +265,55 @@ export const WithdrawalPage: React.FC<WithdrawalProps> = () => {
             >
               <option value="CRYPTO_USDT">Crypto — USDT TRC-20</option>
               <option value="BINANCE">Binance (Binance Pay / UID)</option>
+              <option value="LOCAL_BANK">Local Bank Account (PK / IN / BD / GCC)</option>
               <option value="USD_BANK_WIRE">USD Bank Wire</option>
             </select>
           </div>
+
+          {/* S2: Country & Bank Name fields when Local Bank Account is selected */}
+          {payoutMethod === 'LOCAL_BANK' && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  Country <span className="text-rose-600">*</span>
+                </label>
+                <select
+                  value={country}
+                  onChange={(e) => setCountry(e.target.value)}
+                  className="w-full h-10 bg-white border border-slate-200 rounded-[10px] px-3 text-xs font-semibold text-slate-900 focus:border-orange-500"
+                >
+                  {LOCAL_BANK_COUNTRIES.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  Bank Name <span className="text-rose-600">*</span>
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g. Meezan Bank / HBL / HDFC"
+                  value={bankName}
+                  onChange={(e) => {
+                    setBankName(e.target.value);
+                    setFieldErrors((f) => ({ ...f, bank: undefined }));
+                  }}
+                  className={`w-full h-10 rounded-[10px] px-3 text-xs bg-white border text-slate-900 ${
+                    fieldErrors.bank ? 'border-rose-400 bg-rose-50/30' : 'border-slate-200 focus:border-orange-500'
+                  }`}
+                />
+                {fieldErrors.bank && (
+                  <p className="mt-1 text-[11px] text-rose-600">{fieldErrors.bank}</p>
+                )}
+              </div>
+              <p className="sm:col-span-2 text-[11px] text-slate-500">
+                Your balance is calculated in USD. Once approved, administration sends the equivalent amount directly to your local bank account.
+              </p>
+            </div>
+          )}
 
           {/* Amount */}
           <div>
@@ -315,6 +387,8 @@ export const WithdrawalPage: React.FC<WithdrawalProps> = () => {
                 ? 'USDT TRC-20 Wallet Address'
                 : payoutMethod === 'BINANCE'
                 ? 'Binance Pay ID / UID / Email'
+                : payoutMethod === 'LOCAL_BANK'
+                ? 'IBAN / Local Bank Account Number'
                 : 'Bank Account / IBAN & SWIFT'}{' '}
               <span className="text-rose-600">*</span>
             </label>
@@ -325,6 +399,8 @@ export const WithdrawalPage: React.FC<WithdrawalProps> = () => {
                   ? 'Paste your TRC-20 wallet address'
                   : payoutMethod === 'BINANCE'
                   ? 'Enter your Binance Pay ID, UID, or Binance email'
+                  : payoutMethod === 'LOCAL_BANK'
+                  ? 'Enter your IBAN or bank account number'
                   : 'Enter your IBAN / account number and SWIFT code'
               }
               value={accountNumber}
@@ -436,7 +512,11 @@ export const WithdrawalPage: React.FC<WithdrawalProps> = () => {
                     </div>
 
                     <div className="flex flex-wrap items-center justify-between gap-2 text-slate-600">
-                      <span className="font-semibold">{formatPayoutMethod(w.payoutMethod)}</span>
+                      <span className="font-semibold">
+                        {formatPayoutMethod(w.payoutMethod)}
+                        {w.country ? ` · ${w.country}` : ''}
+                        {w.bankName ? ` (${w.bankName})` : ''}
+                      </span>
                       <span className="text-slate-400">{formatDateTime(w.createdAt)}</span>
                     </div>
 

@@ -73,6 +73,23 @@ interface AdminDashboardProps {
   navigate?: (route: string) => void;
 }
 
+const CHANNEL_CURRENCY_OPTIONS: Array<{
+  code: string;
+  label: string;
+  defaultRate: number;
+}> = [
+  { code: 'USD', label: 'USD — US Dollar ($)', defaultRate: 1 },
+  { code: 'PKR', label: 'PKR — Pakistani Rupee (Pakistan)', defaultRate: 278 },
+  { code: 'INR', label: 'INR — Indian Rupee (India)', defaultRate: 84.5 },
+  { code: 'BDT', label: 'BDT — Bangladeshi Taka (Bangladesh)', defaultRate: 119.5 },
+  { code: 'QAR', label: 'QAR — Qatari Riyal (Qatar)', defaultRate: 3.64 },
+  { code: 'OMR', label: 'OMR — Omani Rial (Oman)', defaultRate: 0.385 },
+  { code: 'BHD', label: 'BHD — Bahraini Dinar (Bahrain)', defaultRate: 0.376 },
+  { code: 'AED', label: 'AED — UAE Dirham (UAE)', defaultRate: 3.6725 },
+  { code: 'SAR', label: 'SAR — Saudi Riyal (Saudi Arabia)', defaultRate: 3.75 },
+  { code: 'KWD', label: 'KWD — Kuwaiti Dinar (Kuwait)', defaultRate: 0.307 },
+];
+
 export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
   const { user, logout } = useAuth();
   const { showToast } = useToast();
@@ -87,7 +104,6 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
     | 'packages'
     | 'referrals'
     | 'bonuses'
-    | 'levels'
     | 'videos'
     | 'documents'
     | 'support'
@@ -96,8 +112,13 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
     | 'settings'
   >(isSupportAgentOnly ? 'support' : 'kpis');
   const [soundAlertsEnabled, setSoundAlertsEnabled] = useState(true);
-  const [chimeIntervalSec, setChimeIntervalSec] = useState<number>(3);
+  const [chimeIntervalSec] = useState<number>(3);
   const [receiptZoomed, setReceiptZoomed] = useState(false);
+
+  const todayISO = new Date().toISOString().slice(0, 10);
+  const [kpiFrom, setKpiFrom] = useState<string>(todayISO);
+  const [kpiTo, setKpiTo] = useState<string>(todayISO);
+  const [withdrawalFilter, setWithdrawalFilter] = useState<'ALL' | 'PENDING'>('ALL');
 
   // Per-chat mute + 10-second ringing state (Part 6 #3)
   const [mutedConvoIds, setMutedConvoIds] = useState<string[]>(() => {
@@ -318,10 +339,13 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
   const [savingLevel, setSavingLevel] = useState(false);
   const [triggeringBonusBatch, setTriggeringBonusBatch] = useState(false);
 
-  const loadKpis = async () => {
+  const loadKpis = async (fromOverride?: string, toOverride?: string) => {
     setLoadingKpis(true);
     try {
-      const res = await api.getAdminKpis();
+      const res = await api.getAdminKpis({
+        from: fromOverride !== undefined ? fromOverride : kpiFrom,
+        to: toOverride !== undefined ? toOverride : kpiTo,
+      });
       if (res.success && res.data) {
         setKpis(res.data);
       }
@@ -1161,8 +1185,6 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
       }).catch(() => {});
     } else if (activeTab === 'documents') {
       loadDocuments();
-    } else if (activeTab === 'levels') {
-      loadLevels();
     }
   }, [activeTab, isSupportAgentOnly]);
 
@@ -1280,10 +1302,16 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
     setActionSuccess(null);
     setActionError(null);
     try {
+      const selectedCurrency = (editingGateway.currency || 'USD').toUpperCase();
+      const parsedRate =
+        selectedCurrency === 'USD'
+          ? 1
+          : Math.max(0.0001, parseFloat(String(editingGateway.exchangeRate ?? 1)) || 1);
       const payload = {
-        code: (editingGateway.code || `USD_${Date.now()}`).toUpperCase().replace(/\s+/g, '_'),
+        code: (editingGateway.code || `${selectedCurrency}_${Date.now()}`).toUpperCase().replace(/\s+/g, '_'),
         name: editingGateway.name,
-        currency: 'USD',
+        currency: selectedCurrency,
+        exchangeRate: parsedRate,
         accountTitle: editingGateway.accountTitle,
         accountNumber: editingGateway.accountNumber,
         instructions: editingGateway.instructions,
@@ -1298,7 +1326,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
         setActionSuccess(
           editingGateway.id
             ? `Payment channel "${editingGateway.name}" updated successfully!`
-            : `New USD payment channel "${editingGateway.name}" created!`
+            : `New ${selectedCurrency} payment channel "${editingGateway.name}" created!`
         );
         setEditingGateway(null);
         await loadGateways();
@@ -1648,7 +1676,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
         { id: 'deposits', label: 'Deposits', icon: <CreditCard className="w-4 h-4" />, badge: pendingDepositsCount },
         { id: 'withdrawals', label: 'Withdrawals', icon: <ArrowUpRight className="w-4 h-4" />, badge: pendingWithdrawalsCount },
         { id: 'wallets', label: 'Wallet Adjustments', icon: <Wallet className="w-4 h-4" /> },
-        { id: 'gateways', label: 'USD Channels', icon: <CreditCard className="w-4 h-4" /> },
+        { id: 'gateways', label: 'Payment Channels', icon: <CreditCard className="w-4 h-4" /> },
       ],
     },
     {
@@ -1656,7 +1684,6 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
       items: [
         { id: 'users', label: 'Users', icon: <Users className="w-4 h-4" /> },
         { id: 'packages', label: 'Packages', icon: <Layers className="w-4 h-4" /> },
-        { id: 'levels', label: 'Account Levels', icon: <Sparkles className="w-4 h-4" /> },
         { id: 'referrals', label: 'Referrals & Ranks', icon: <Users className="w-4 h-4" /> },
         { id: 'bonuses', label: 'Bonuses', icon: <Gift className="w-4 h-4" /> },
         { id: 'videos', label: 'Videos', icon: <PlaySquare className="w-4 h-4" /> },
@@ -1790,35 +1817,20 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                 </select>
               )}
 
-              {/* Configurable 2-5s Chime Interval + Mute Toggle (F17) */}
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => setSoundAlertsEnabled(!soundAlertsEnabled)}
-                  title={soundAlertsEnabled ? 'Mute Support Alert Chime' : 'Enable Support Alert Chime'}
-                  className={`h-9 px-2.5 rounded-[10px] border text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors ${
-                    soundAlertsEnabled
-                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                      : 'bg-slate-50 text-slate-500 border-slate-200'
-                  }`}
-                >
-                  {soundAlertsEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
-                  <span className="hidden sm:inline">{soundAlertsEnabled ? 'Alerts' : 'Muted'}</span>
-                </button>
-                {soundAlertsEnabled && (
-                  <select
-                    value={chimeIntervalSec}
-                    onChange={(e) => setChimeIntervalSec(parseInt(e.target.value, 10) || 3)}
-                    title="Repeat ring interval (2–5 seconds)"
-                    className="h-9 px-2 rounded-[10px] bg-emerald-50 border border-emerald-200 text-xs font-bold text-emerald-800 cursor-pointer"
-                  >
-                    <option value={2}>2s</option>
-                    <option value={3}>3s</option>
-                    <option value={4}>4s</option>
-                    <option value={5}>5s</option>
-                  </select>
-                )}
-              </div>
+              {/* Support Alert Mute Toggle (Round 7 Part 9 #6: removed unlabelled 3s dropdown) */}
+              <button
+                type="button"
+                onClick={() => setSoundAlertsEnabled(!soundAlertsEnabled)}
+                title={soundAlertsEnabled ? 'Mute Support Alert Chime' : 'Enable Support Alert Chime'}
+                className={`h-9 px-2.5 rounded-[10px] border text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                  soundAlertsEnabled
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    : 'bg-slate-50 text-slate-500 border-slate-200'
+                }`}
+              >
+                {soundAlertsEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+                <span className="hidden sm:inline">{soundAlertsEnabled ? 'Alerts' : 'Muted'}</span>
+              </button>
 
               <div className="hidden sm:block text-right pl-1">
                 <div className="text-xs font-bold text-slate-900">{user?.fullName}</div>
@@ -1956,97 +1968,212 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
               </span>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-              {!kpis ? (
-                [1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
-                  <div key={n} className="p-6 rounded-3xl bg-white border border-slate-200/90 shadow-xs space-y-3">
-                    <div className="h-3.5 w-28 rounded skeleton-shimmer" />
-                    <div className="h-8 w-24 rounded-lg skeleton-shimmer" />
-                    <div className="h-3 w-36 rounded skeleton-shimmer" />
-                  </div>
-                ))
-              ) : (
-                <>
-                  <div className="p-6 rounded-3xl bg-white border border-slate-200/90 shadow-xs space-y-2">
-                    <span className="block text-xs text-slate-500 font-semibold">Total Registered Users</span>
-                    <div className="text-3xl font-extrabold text-slate-900 tabular-nums">{kpis.totalUsers ?? 0}</div>
-                    <span className="block text-[11px] text-emerald-600 font-medium">
-                      {`${kpis.activeUsers ?? 0} Active · ${kpis.suspendedUsers ?? 0} Suspended`}
-                    </span>
-                  </div>
-
-                  <div className="p-6 rounded-3xl bg-white border border-slate-200/90 shadow-xs space-y-2">
-                    <span className="block text-xs text-slate-500 font-semibold">Pending Deposits</span>
-                    <div className="text-3xl font-extrabold text-amber-600 tabular-nums">
-                      {kpis.pendingDepositsCount ?? 0}
-                    </div>
-                    <span className="block text-[11px] text-slate-500 tabular-nums">
-                      {`USD: $${((kpis.pendingDepositsCents?.USD ?? 0) / 100).toFixed(2)}`}
-                    </span>
-                  </div>
-
-                  <div className="p-6 rounded-3xl bg-white border border-slate-200/90 shadow-xs space-y-2">
-                    <span className="block text-xs text-slate-500 font-semibold">Verified USD Deposits</span>
-                    <div className="text-3xl font-extrabold text-emerald-700 tabular-nums">
-                      {`$${((kpis.verifiedDepositsCents?.USD ?? 0) / 100).toFixed(2)}`}
-                    </div>
-                    <span className="block text-[11px] text-emerald-600 font-medium">
-                      Approved USD treasury inflow
-                    </span>
-                  </div>
-
-                  <div className="p-6 rounded-3xl bg-white border border-slate-200/90 shadow-xs space-y-2">
-                    <span className="block text-xs text-slate-500 font-semibold">Pending Withdrawals</span>
-                    <div className="text-3xl font-extrabold text-rose-600 tabular-nums">
-                      {kpis.pendingWithdrawalsCount ?? 0}
-                    </div>
-                    <span className="block text-[11px] text-slate-500 tabular-nums">
-                      {`Hold: $${((kpis.pendingWithdrawalsCents?.USD ?? 0) / 100).toFixed(2)} · Paid: $${((kpis.completedPayoutsCents?.USD ?? 0) / 100).toFixed(2)}`}
-                    </span>
-                  </div>
-
-                  <div className="p-6 rounded-3xl bg-white border border-slate-200/90 shadow-xs space-y-2">
-                    <span className="block text-xs text-slate-500 font-semibold">Total Video Completions</span>
-                    <div className="text-3xl font-extrabold text-teal-700 tabular-nums">
-                      {kpis.totalVideoCompletions ?? kpis.totalViewsCount ?? 0}
-                    </div>
-                    <span className="block text-[11px] text-slate-500">
-                      {`Across ${kpis.totalVideosCount ?? 0} catalog videos`}
-                    </span>
-                  </div>
-
-                  <div className="p-6 rounded-3xl bg-white border border-slate-200/90 shadow-xs space-y-2">
-                    <span className="block text-xs text-slate-500 font-semibold">Total Eligible Rewards</span>
-                    <div className="text-3xl font-extrabold text-indigo-700 tabular-nums">
-                      {`$${((kpis.totalEligibleRewardsCents ?? 0) / 100).toFixed(2)}`}
-                    </div>
-                    <span className="block text-[11px] text-slate-500">
-                      Video, referral &amp; bonus payouts
-                    </span>
-                  </div>
-
-                  <div className="p-6 rounded-3xl bg-white border border-slate-200/90 shadow-xs space-y-2">
-                    <span className="block text-xs text-slate-500 font-semibold">Total Referrals</span>
-                    <div className="text-3xl font-extrabold text-purple-700 tabular-nums">
-                      {kpis.totalReferrals ?? 0}
-                    </div>
-                    <span className="block text-[11px] text-slate-500">
-                      Attributed direct referrals
-                    </span>
-                  </div>
-
-                  <div className="p-6 rounded-3xl bg-white border border-slate-200/90 shadow-xs space-y-2">
-                    <span className="block text-xs text-slate-500 font-semibold">Live Support Agents</span>
-                    <div className="text-3xl font-extrabold text-slate-900 tabular-nums">
-                      {`${kpis.onlineSupportAgents ?? 0} / ${kpis.activeSupportAgents ?? 0}`}
-                    </div>
-                    <span className="block text-[11px] text-amber-600 font-medium">
-                      {`${kpis.waitingSupportChats ?? waitingSupportCount} waiting chats`}
-                    </span>
-                  </div>
-                </>
-              )}
+            {/* S10: Date Range Filter Bar (Defaults to Today — filters all Today/Period metrics!) */}
+            <div className="p-4 rounded-2xl bg-white border border-slate-200/90 shadow-xs flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="text-xs font-extrabold text-slate-900">
+                  Activity Period Filter{' '}
+                  <span className="text-[11px] font-semibold text-emerald-700">
+                    ({kpiFrom === todayISO && kpiTo === todayISO ? 'Today' : `${kpiFrom} → ${kpiTo}`})
+                  </span>
+                </div>
+                <div className="text-[11px] text-slate-500">
+                  Select any date range to compare period activity alongside all-time platform totals.
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] font-bold text-slate-500">From</span>
+                  <input
+                    type="date"
+                    value={kpiFrom}
+                    onChange={(e) => setKpiFrom(e.target.value)}
+                    className="h-9 px-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-800"
+                  />
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] font-bold text-slate-500">To</span>
+                  <input
+                    type="date"
+                    value={kpiTo}
+                    onChange={(e) => setKpiTo(e.target.value)}
+                    className="h-9 px-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-800"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => loadKpis(kpiFrom, kpiTo)}
+                  disabled={loadingKpis}
+                  className="h-9 px-3.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer"
+                >
+                  {loadingKpis ? 'Loading…' : 'Apply'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const today = new Date().toISOString().slice(0, 10);
+                    setKpiFrom(today);
+                    setKpiTo(today);
+                    loadKpis(today, today);
+                  }}
+                  className="h-9 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
+                >
+                  Today
+                </button>
+              </div>
             </div>
+
+            {(() => {
+              const periodLabel = kpiFrom === todayISO && kpiTo === todayISO ? 'Today' : 'Selected Range';
+              const fmtUSD = (cents?: number) =>
+                `$${((cents ?? 0) / 100).toLocaleString('en-US', {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 2,
+                })}`;
+              return (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                  {!kpis ? (
+                    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => (
+                      <div key={n} className="p-5 rounded-3xl bg-white border border-slate-200/90 shadow-xs space-y-3">
+                        <div className="h-3.5 w-28 rounded skeleton-shimmer" />
+                        <div className="h-8 w-24 rounded-lg skeleton-shimmer" />
+                        <div className="h-3 w-36 rounded skeleton-shimmer" />
+                      </div>
+                    ))
+                  ) : (
+                    <>
+                      {/* 1. Registered Users */}
+                      <div className="p-5 rounded-3xl bg-white border border-slate-200/90 shadow-xs space-y-1.5">
+                        <span className="block text-xs text-slate-500 font-semibold">Registered Users</span>
+                        <div className="text-3xl font-extrabold text-slate-900 tabular-nums">{kpis.totalUsers ?? 0}</div>
+                        <div className="flex items-center justify-between text-[11px] pt-1 border-t border-slate-100">
+                          <span className="font-bold text-emerald-700">{periodLabel}: +{kpis.periodUsers ?? 0}</span>
+                          <span className="text-slate-500">{kpis.activeUsers ?? 0} Active · {kpis.suspendedUsers ?? 0} Susp.</span>
+                        </div>
+                      </div>
+
+                      {/* 2. Pending Deposits */}
+                      <div className="p-5 rounded-3xl bg-white border border-slate-200/90 shadow-xs space-y-1.5">
+                        <span className="block text-xs text-slate-500 font-semibold">Pending Deposits</span>
+                        <div className="text-3xl font-extrabold text-amber-600 tabular-nums">
+                          {kpis.pendingDepositsCount ?? 0}
+                        </div>
+                        <div className="text-[11px] text-slate-600 tabular-nums pt-1 border-t border-slate-100">
+                          Pending USD: <strong>{fmtUSD(kpis.pendingDepositsCents?.USD)}</strong>
+                        </div>
+                      </div>
+
+                      {/* 3. Verified USD Deposits (Total + Today/Range) */}
+                      <div className="p-5 rounded-3xl bg-white border border-slate-200/90 shadow-xs space-y-1.5">
+                        <span className="block text-xs text-slate-500 font-semibold">Verified USD Deposits</span>
+                        <div className="text-3xl font-extrabold text-emerald-700 tabular-nums">
+                          {fmtUSD(kpis.verifiedDepositsCents?.USD)}
+                        </div>
+                        <div className="text-[11px] text-emerald-700 font-bold tabular-nums pt-1 border-t border-slate-100">
+                          {periodLabel}: {fmtUSD(kpis.periodDepositsCents)}
+                        </div>
+                      </div>
+
+                      {/* 4. Withdrawals (Pending + Paid Total + Paid Today/Range) */}
+                      <div className="p-5 rounded-3xl bg-white border border-slate-200/90 shadow-xs space-y-1.5">
+                        <span className="block text-xs text-slate-500 font-semibold">Pending &amp; Paid Withdrawals</span>
+                        <div className="flex items-baseline gap-2">
+                          <span className="text-3xl font-extrabold text-rose-600 tabular-nums">
+                            {kpis.pendingWithdrawalsCount ?? 0}
+                          </span>
+                          <span className="text-xs font-bold text-slate-500">
+                            pending ({fmtUSD(kpis.pendingWithdrawalsCents?.USD)})
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-slate-600 tabular-nums pt-1 border-t border-slate-100">
+                          Paid Total: <strong className="text-slate-900">{fmtUSD(kpis.completedPayoutsCents?.USD)}</strong> ·{' '}
+                          <span className="text-emerald-700 font-bold">{periodLabel}: {fmtUSD(kpis.periodWithdrawalsPaidCents)}</span>
+                        </div>
+                      </div>
+
+                      {/* 5. Total & Today Referral Amount (SS1 + S10) */}
+                      <div className="p-5 rounded-3xl bg-white border border-slate-200/90 shadow-xs space-y-1.5">
+                        <span className="block text-xs text-slate-500 font-semibold">Total Referral Amount</span>
+                        <div className="text-3xl font-extrabold text-indigo-700 tabular-nums">
+                          {fmtUSD(kpis.totalReferralAmountCents)}
+                        </div>
+                        <div className="text-[11px] text-indigo-700 font-bold tabular-nums pt-1 border-t border-slate-100">
+                          {periodLabel}: {fmtUSD(kpis.periodReferralAmountCents)}
+                        </div>
+                      </div>
+
+                      {/* 6. Video Completions (Total + Today/Range) */}
+                      <div className="p-5 rounded-3xl bg-white border border-slate-200/90 shadow-xs space-y-1.5">
+                        <span className="block text-xs text-slate-500 font-semibold">Video Completions</span>
+                        <div className="text-3xl font-extrabold text-teal-700 tabular-nums">
+                          {kpis.totalVideoCompletions ?? kpis.totalViewsCount ?? 0}
+                        </div>
+                        <div className="flex items-center justify-between text-[11px] pt-1 border-t border-slate-100">
+                          <span className="font-bold text-teal-700">{periodLabel}: {kpis.periodVideoCompletions ?? 0}</span>
+                          <span className="text-slate-500">{kpis.totalVideosCount ?? 0} videos</span>
+                        </div>
+                      </div>
+
+                      {/* 7. Qualified Referrals — Deposit/Package Only (S10) */}
+                      <div className="p-5 rounded-3xl bg-white border border-slate-200/90 shadow-xs space-y-1.5">
+                        <span className="block text-xs text-slate-500 font-semibold">Qualified Referrals (Deposited)</span>
+                        <div className="text-3xl font-extrabold text-purple-700 tabular-nums">
+                          {kpis.qualifiedReferralsCount ?? kpis.totalReferrals ?? 0}
+                        </div>
+                        <div className="flex items-center justify-between text-[11px] pt-1 border-t border-slate-100">
+                          <span className="font-bold text-purple-700">{periodLabel}: +{kpis.periodQualifiedReferralsCount ?? 0}</span>
+                          <span className="text-slate-400">All signups: {kpis.totalReferrals ?? 0}</span>
+                        </div>
+                      </div>
+
+                      {/* 8. Extra Bonuses (Total + Today/Range) */}
+                      <div className="p-5 rounded-3xl bg-white border border-slate-200/90 shadow-xs space-y-1.5">
+                        <span className="block text-xs text-slate-500 font-semibold">Extra Bonuses</span>
+                        <div className="text-3xl font-extrabold text-emerald-700 tabular-nums">
+                          {fmtUSD(kpis.totalExtraBonusesCents)}
+                        </div>
+                        <div className="text-[11px] text-emerald-700 font-bold tabular-nums pt-1 border-t border-slate-100">
+                          {periodLabel}: {fmtUSD(kpis.periodExtraBonusesCents)}
+                        </div>
+                      </div>
+
+                      {/* 9. Live Support Agents (Real Online Presence) */}
+                      <div className="p-5 rounded-3xl bg-white border border-slate-200/90 shadow-xs space-y-1.5">
+                        <span className="block text-xs text-slate-500 font-semibold">Live Support Agents</span>
+                        <div className="text-3xl font-extrabold text-slate-900 tabular-nums">
+                          {`${kpis.onlineSupportAgents ?? 0} / ${kpis.activeSupportAgents ?? 0}`}
+                        </div>
+                        <div className="text-[11px] text-amber-700 font-semibold pt-1 border-t border-slate-100">
+                          {`${kpis.waitingSupportChats ?? waitingSupportCount} waiting chats`}
+                        </div>
+                      </div>
+
+                      {/* 10. Users Contacted Live Support (Total + Today/Range) */}
+                      <div className="p-5 rounded-3xl bg-white border border-slate-200/90 shadow-xs space-y-1.5">
+                        <span className="block text-xs text-slate-500 font-semibold">Users Contacted Live Support</span>
+                        <div className="text-3xl font-extrabold text-slate-900 tabular-nums">
+                          {kpis.totalSupportContactedUsers ?? 0}
+                        </div>
+                        <div className="text-[11px] text-emerald-700 font-bold pt-1 border-t border-slate-100">
+                          {periodLabel}: {kpis.periodSupportContactedUsers ?? 0} users
+                        </div>
+                      </div>
+
+                      {/* 11. Total Eligible / Claimed Rewards */}
+                      <div className="p-5 rounded-3xl bg-white border border-slate-200/90 shadow-xs space-y-1.5 sm:col-span-2">
+                        <span className="block text-xs text-slate-500 font-semibold">Total Claimed Rewards (All Categories)</span>
+                        <div className="text-3xl font-extrabold text-slate-900 tabular-nums">
+                          {fmtUSD(kpis.totalEligibleRewardsCents)}
+                        </div>
+                        <div className="text-[11px] text-slate-500 pt-1 border-t border-slate-100">
+                          Combined verified video ad rewards, referral commissions &amp; extra bonuses across all members
+                        </div>
+                      </div>
+                    </>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* Part 15: Executive Operations & Quick Queues Panel below KPIs (eliminates empty whitespace) */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
@@ -2214,7 +2341,13 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                         </td>
 
                         <td className="py-4 px-6 font-mono font-bold text-slate-900">
-                          {(dep.amountCents / 100).toFixed(2)} {dep.currency}
+                          <div>${(dep.amountCents / 100).toFixed(2)} USD</div>
+                          {dep.paymentMethod?.currency && dep.paymentMethod.currency !== 'USD' && (
+                            <div className="text-[10px] font-bold text-emerald-700 mt-0.5">
+                              ≈ {((dep.amountCents / 100) * (dep.paymentMethod.exchangeRate || 1)).toLocaleString(undefined, { maximumFractionDigits: 2 })}{' '}
+                              {dep.paymentMethod.currency}
+                            </div>
+                          )}
                         </td>
 
                         <td className="py-4 px-6 font-mono text-[11px] text-emerald-700 font-bold">
@@ -2265,31 +2398,61 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
         {/* TAB 3: WITHDRAWAL SETTLEMENT QUEUE */}
         {activeTab === 'withdrawals' && (
           <div className="rounded-3xl bg-white border border-slate-200/90 shadow-xs overflow-hidden space-y-4">
-            <div className="p-6 pb-2 flex items-center justify-between border-b border-slate-100">
+            <div className="p-6 pb-3 flex flex-wrap items-center justify-between gap-3 border-b border-slate-100">
               <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
                 <ArrowUpRight className="w-5 h-5 text-purple-600" />
-                Withdrawal Review & Settlement Queue
+                Withdrawal Review &amp; Settlement Queue
               </h3>
-              <button
-                onClick={loadWithdrawals}
-                className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100"
-              >
-                <RefreshCw className="w-4 h-4" />
-              </button>
+              <div className="flex items-center gap-2">
+                <div className="inline-flex rounded-xl bg-slate-100 p-0.5 border border-slate-200 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setWithdrawalFilter('ALL')}
+                    className={`px-3 py-1 rounded-lg font-bold cursor-pointer ${
+                      withdrawalFilter === 'ALL' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500'
+                    }`}
+                  >
+                    All ({pendingWithdrawals.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setWithdrawalFilter('PENDING')}
+                    className={`px-3 py-1 rounded-lg font-bold cursor-pointer ${
+                      withdrawalFilter === 'PENDING' ? 'bg-amber-600 text-white shadow-2xs' : 'text-slate-600'
+                    }`}
+                  >
+                    Pending Only ({pendingWithdrawals.filter((x: any) => ['PENDING', 'UNDER_REVIEW', 'APPROVED', 'PROCESSING'].includes(x.status)).length})
+                  </button>
+                </div>
+                <button
+                  onClick={loadWithdrawals}
+                  className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 cursor-pointer"
+                  title="Refresh"
+                >
+                  <RefreshCw className="w-4 h-4" />
+                </button>
+              </div>
             </div>
 
-            {loadingWithdrawals ? (
+            {(() => {
+              const displayedWithdrawals =
+                withdrawalFilter === 'PENDING'
+                  ? pendingWithdrawals.filter((x: any) =>
+                      ['PENDING', 'UNDER_REVIEW', 'APPROVED', 'PROCESSING'].includes(x.status)
+                    )
+                  : pendingWithdrawals;
+              return loadingWithdrawals ? (
               <div className="p-12 text-center text-xs text-slate-500">Loading withdrawals...</div>
-            ) : pendingWithdrawals.length === 0 ? (
+            ) : displayedWithdrawals.length === 0 ? (
               <div className="p-12 text-center text-xs text-slate-500">
-                No withdrawal requests pending review.
+                No withdrawal requests match this filter.
               </div>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider text-[10px] border-b border-slate-200">
                     <tr>
-                      <th className="py-3 px-6">Beneficiary / User</th>
+                      <th className="py-3 px-6">Beneficiary / Destination</th>
                       <th className="py-3 px-6">Submitted</th>
                       <th className="py-3 px-6">Amount</th>
                       <th className="py-3 px-6">Payout Channel</th>
@@ -2298,14 +2461,19 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-slate-700">
-                    {pendingWithdrawals.map((w: any) => (
+                    {displayedWithdrawals.map((w: any) => (
                       <tr key={w.id} className="hover:bg-slate-50/80 transition-colors">
-                        <td className="py-4 px-6">
+                        <td className="py-4 px-6 space-y-1">
                           <div className="font-bold text-slate-900">{w.accountTitle}</div>
-                          <div className="text-[10px] font-mono text-slate-500">
+                          {(w.country || w.bankName) && (
+                            <div className="text-[11px] font-semibold text-indigo-700">
+                              {[w.country, w.bankName].filter(Boolean).join(' · ')}
+                            </div>
+                          )}
+                          <div className="text-xs font-mono font-bold text-slate-900 bg-slate-100 border border-slate-200 px-2.5 py-1 rounded-lg inline-block break-all select-all">
                             {w.accountNumber}
                           </div>
-                          <div className="text-[10px] text-slate-400">{w.user?.email}</div>
+                          <div className="text-[10px] text-slate-500">{w.user?.email}</div>
                         </td>
 
                         <td className="py-4 px-6 text-[11px] text-slate-500 whitespace-nowrap">
@@ -2313,7 +2481,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                         </td>
 
                         <td className="py-4 px-6 font-mono font-bold text-slate-900">
-                          {(w.amountCents / 100).toFixed(2)} {w.currency}
+                          ${(w.amountCents / 100).toFixed(2)} {w.currency}
                         </td>
 
                         <td className="py-4 px-6 font-semibold">
@@ -2321,6 +2489,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                             ? 'Crypto — USDT TRC-20'
                             : w.payoutMethod === 'USD_BANK_WIRE'
                             ? 'USD Bank Wire'
+                            : w.payoutMethod === 'LOCAL_BANK'
+                            ? 'Local Bank Account'
                             : (w.payoutMethod || '').replace(/_/g, ' ')}
                         </td>
 
@@ -2416,11 +2586,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                   </tbody>
                 </table>
               </div>
-            )}
+            );
+            })()}
           </div>
         )}
-
-        {/* TAB 4: UNIFIED USERS LIST GROUPED BY ACTUAL IP ADDRESS (PART 6 #1 & #2 — ADMIN + SUPPORT) */}
         {activeTab === 'users' && (
           <div className="rounded-3xl bg-white border border-slate-200/90 shadow-xs overflow-hidden space-y-4">
             <div className="p-6 pb-3 flex flex-wrap items-center justify-between gap-3 border-b border-slate-100">
@@ -2458,16 +2627,6 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                 >
                   <RefreshCw className="w-4 h-4" />
                 </button>
-                {user?.role === 'SUPER_ADMIN' && (
-                  <button
-                    type="button"
-                    onClick={handleTriggerDailyBonus}
-                    className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold transition-all flex items-center gap-1.5 shadow-2xs shrink-0 cursor-pointer"
-                  >
-                    <Sparkles className="w-3.5 h-3.5" />
-                    <span>Run Daily Bonus Batch</span>
-                  </button>
-                )}
               </div>
             </div>
 
@@ -2667,17 +2826,17 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
           </div>
         )}
 
-        {/* TAB 5: PAYMENT CHANNELS & WALLET ADDRESSES */}
+        {/* TAB 5: PAYMENT CHANNELS & WALLET ADDRESSES (S2: Multi-Currency + Editable Exchange Rates) */}
         {activeTab === 'gateways' && (
           <div className="space-y-6">
             <div className="p-6 rounded-3xl bg-white border border-slate-200/90 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div>
                 <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
                   <Wallet className="w-5 h-5 text-purple-600" />
-                  USD Deposit Payment Channels &amp; Treasury Wallets
+                  Deposit Payment Channels &amp; Multi-Currency Accounts
                 </h3>
                 <p className="text-xs text-slate-500 mt-1">
-                  Add, edit, activate, or remove USD deposit channels (USDT TRC-20, International Bank Wire, etc.) shown to members.
+                  Add or edit USD &amp; regional currency deposit channels (PKR, INR, BDT, QAR, OMR, BHD, AED, SAR, KWD) with editable exchange rates. Limits are always set in USD.
                 </p>
               </div>
               <div className="flex items-center gap-2 self-start sm:self-auto">
@@ -2688,9 +2847,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                       code: '',
                       name: '',
                       currency: 'USD',
+                      exchangeRate: 1,
                       accountTitle: '',
                       accountNumber: '',
-                      instructions: 'Send USD to the details above and submit your transaction reference and receipt. Verified in 10–30 minutes.',
+                      instructions: 'Send the exact converted amount to the account above and submit your transaction reference and receipt. Verified in 10–30 minutes.',
                       minAmountCents: 2000,
                       maxAmountCents: 5000000,
                       isActive: true,
@@ -2699,7 +2859,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                   className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer"
                 >
                   <Plus className="w-4 h-4" />
-                  Add USD Channel
+                  Add Payment Channel
                 </button>
                 <button
                   onClick={loadGateways}
@@ -2715,18 +2875,26 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
               <div className="p-12 text-center text-xs text-slate-500">Loading channels...</div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                {gateways.map((gw) => (
+                {gateways.map((gw) => {
+                  const rate = Number(gw.exchangeRate || 1);
+                  const isLocal = gw.currency && gw.currency !== 'USD';
+                  return (
                   <div
                     key={gw.id}
                     className="p-6 rounded-3xl bg-white border border-slate-200/90 shadow-xs space-y-4 hover:border-slate-300 transition-all"
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
                           <h4 className="text-sm font-bold text-slate-900">{gw.name}</h4>
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
-                            {gw.currency}
+                          <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
+                            {gw.currency || 'USD'}
                           </span>
+                          {isLocal && (
+                            <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                              1 USD = {rate} {gw.currency}
+                            </span>
+                          )}
                         </div>
                         <span className="text-[10px] font-mono text-purple-700 font-bold">
                           {gw.code}
@@ -2758,9 +2926,14 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                         </div>
                       </div>
 
-                      <div className="pt-1 flex items-center justify-between text-[11px] text-slate-500">
-                        <span>Min Deposit: {(gw.minAmountCents / 100).toLocaleString()} {gw.currency}</span>
-                        <span>Max Deposit: {(gw.maxAmountCents / 100).toLocaleString()} {gw.currency}</span>
+                      <div className="pt-1 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+                        <span>
+                          Min: <strong>${(gw.minAmountCents / 100).toLocaleString()} USD</strong>
+                          {isLocal && ` (${((gw.minAmountCents / 100) * rate).toLocaleString(undefined, { maximumFractionDigits: 2 })} ${gw.currency})`}
+                        </span>
+                        <span>
+                          Max: <strong>${(gw.maxAmountCents / 100).toLocaleString()} USD</strong>
+                        </span>
                       </div>
                     </div>
 
@@ -2771,7 +2944,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
 
                     <div className="pt-2 flex justify-end gap-2">
                       <button
-                        onClick={() => setEditingGateway({ ...gw })}
+                        onClick={() => setEditingGateway({ ...gw, exchangeRate: gw.exchangeRate ?? 1 })}
                         className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white flex items-center gap-1.5 transition-colors shadow-2xs cursor-pointer"
                       >
                         <Edit2 className="w-3.5 h-3.5" />
@@ -2786,7 +2959,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                       </button>
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
@@ -2824,7 +2998,17 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
 
             <div className="space-y-3">
               {settings
-                .filter((s) => !['REFERRAL_CONFIG', 'BONUS_SETTINGS', 'NOTIFICATION_SETTINGS', 'LANDING_CONTENT'].includes(s.key))
+                .filter(
+                  (s) =>
+                    ![
+                      'REFERRAL_CONFIG',
+                      'BONUS_SETTINGS',
+                      'NOTIFICATION_SETTINGS',
+                      'LANDING_CONTENT',
+                      'LIVE_POPUP_SETTINGS',
+                      'DEFAULT_THEME',
+                    ].includes(s.key)
+                )
                 .map((s) => {
                   const humanMeta: Record<string, { title: string; unit?: string; isBool?: boolean; isGuarded?: boolean }> = {
                     REWARDS_ENABLED: { title: 'Video Watch Rewards', isBool: true },
@@ -3069,7 +3253,9 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                       const isRinging = ringingConvoId === convo.id;
                       const displayName = convo.user?.fullName || convo.guestName || 'Customer';
                       const email = convo.user?.email || convo.guestEmail || 'No email provided';
-                      const lastMsg = convo.messages?.[0]?.message || 'Conversation initiated';
+                      const rawLastMsg = convo.messages?.[0]?.message || 'Conversation initiated';
+                      const lastMsg = rawLastMsg.replace(/\*\*|__|`/g, '').replace(/\s+/g, ' ').trim();
+                      const msgCount = convo._count?.messages || 0;
 
                       return (
                         <div
@@ -3151,7 +3337,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                                 minute: '2-digit',
                               })}
                             </span>
-                            <span>{convo._count?.messages || 0} messages</span>
+                            <span>{msgCount} {msgCount === 1 ? 'message' : 'messages'}</span>
                           </div>
                         </div>
                       );
@@ -3590,18 +3776,29 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                     }`}
                   >
                     <div>
-                      {/* Video Thumbnail Header */}
-                      <div className="relative aspect-video bg-slate-900 overflow-hidden group">
-                        <img
-                          src={video.thumbnailUrl}
-                          alt={video.title}
-                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                          loading="lazy"
-                        />
-                        <div className="absolute inset-0 bg-gradient-to-t from-slate-950/80 via-transparent to-transparent" />
+                      {/* Video Thumbnail Header (Part 9 #1: real thumbnail or branded title card — never blank black box) */}
+                      <div className="relative aspect-video bg-gradient-to-br from-slate-800 via-slate-900 to-slate-950 overflow-hidden group">
+                        {video.thumbnailUrl ? (
+                          <img
+                            src={video.thumbnailUrl}
+                            alt={video.title}
+                            onError={(e) => {
+                              (e.currentTarget as HTMLImageElement).style.display = 'none';
+                            }}
+                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300 relative z-[1]"
+                            loading="lazy"
+                          />
+                        ) : null}
+                        <div className="absolute inset-0 flex flex-col items-center justify-center p-4 text-center">
+                          <div className="w-10 h-10 rounded-xl bg-white/10 border border-white/15 flex items-center justify-center mb-2">
+                            <Play className="w-5 h-5 text-white/80" />
+                          </div>
+                          <div className="text-xs font-bold text-white/90 line-clamp-2 max-w-[85%]">{video.title}</div>
+                        </div>
+                        <div className="absolute inset-0 bg-gradient-to-t from-slate-950/80 via-transparent to-transparent z-[2] pointer-events-none" />
 
                         {/* Top Pills */}
-                        <div className="absolute top-2.5 left-2.5 right-2.5 flex items-center justify-between">
+                        <div className="absolute top-2.5 left-2.5 right-2.5 flex items-center justify-between z-[3]">
                           {video.isYouTube ? (
                             <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-red-600 text-white shadow-sm flex items-center gap-1">
                               YouTube
@@ -3618,7 +3815,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                         </div>
 
                         {/* Play Test Overlay Button */}
-                        <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity bg-black/40">
+                        <div className="absolute inset-0 z-[4] flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity bg-black/40">
                           <button
                             onClick={() => setVideoPreviewModal(video)}
                             className="w-11 h-11 rounded-full bg-white text-slate-900 flex items-center justify-center shadow-lg transition-transform hover:scale-110"
@@ -3858,130 +4055,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
           </div>
         )}
 
-        {/* TAB: ACCOUNT LEVELS & DAILY BONUS (SECTIONS 3, 5.1 & 11) */}
-        {activeTab === 'levels' && (
-          <div className="rounded-3xl bg-white border border-slate-200/90 shadow-xs overflow-hidden space-y-6 p-6">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-100">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <Layers className="w-5 h-5 text-purple-600" />
-                  <h3 className="text-base font-bold text-slate-900">
-                    Account Levels & Daily Bonus System (Sections 3 & 5.1)
-                  </h3>
-                </div>
-                <p className="text-xs text-slate-500">
-                  Configure the 6 account classification tiers, video access quotas, approved daily bonus rates, and execute daily reward batches.
-                </p>
-              </div>
-
-              {user?.role === 'SUPER_ADMIN' && (
-                <button
-                  type="button"
-                  onClick={handleTriggerDailyBonus}
-                  disabled={triggeringBonusBatch}
-                  className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 disabled:opacity-50 text-white text-xs font-bold transition-all flex items-center gap-2 shadow-sm cursor-pointer shrink-0"
-                >
-                  <Sparkles className="w-4 h-4 text-amber-300" />
-                  {triggeringBonusBatch ? 'Calculating & Posting Ledger...' : 'Run Daily Bonus Batch (8:00 PM)'}
-                </button>
-              )}
-            </div>
-
-            {loadingLevels ? (
-              <div className="py-12 text-center text-xs text-slate-400">Loading account level tiers...</div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider text-[10px] border-b border-slate-200">
-                    <tr>
-                      <th className="py-3 px-6">Classification Tier</th>
-                      <th className="py-3 px-6">Display Name</th>
-                      <th className="py-3 px-6">Qualification Range (USD)</th>
-                      <th className="py-3 px-6">Daily Video Limit</th>
-                      <th className="py-3 px-6">Approved Daily Bonus Rate</th>
-                      <th className="py-3 px-6">Status</th>
-                      <th className="py-3 px-6 text-right">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 text-slate-700">
-                    {levelsList.map((lvl: any) => {
-                      const minUSDNum = (lvl.minQualificationUSD ?? lvl.minAmountCents ?? 0) / 100;
-                      const maxUSDNum =
-                        lvl.maxQualificationUSD != null
-                          ? lvl.maxQualificationUSD / 100
-                          : lvl.maxAmountCents
-                          ? lvl.maxAmountCents / 100
-                          : null;
-                      const bonusBps = lvl.dailyBonusRateBps ?? lvl.dailyBonusBps ?? 0;
-                      const minUSD = Number(minUSDNum).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-                      const maxUSD =
-                        maxUSDNum !== null && maxUSDNum !== undefined
-                          ? `$${Number(maxUSDNum).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-                          : 'No Cap';
-                      const bonusPercent = (Number(bonusBps) / 100).toFixed(2);
-
-                      return (
-                        <tr key={lvl.id || lvl.levelKey} className="hover:bg-slate-50/80 transition-colors">
-                          <td className="py-4 px-6">
-                            <span className="font-mono font-bold text-slate-900 bg-slate-100 px-2 py-0.5 rounded">
-                              {lvl.levelKey}
-                            </span>
-                          </td>
-                          <td className="py-4 px-6 font-bold text-indigo-900">{lvl.name || lvl.displayName || lvl.levelKey}</td>
-                          <td className="py-4 px-6 font-mono font-semibold text-slate-800">
-                            ${minUSD} – {maxUSD}
-                          </td>
-                          <td className="py-4 px-6 font-bold text-slate-700">
-                            {lvl.videoLimit ?? lvl.dailyVideoLimit ?? 0} videos
-                          </td>
-                          <td className="py-4 px-6 font-bold text-emerald-700">
-                            {bonusPercent}% ({bonusBps} bps)
-                          </td>
-                          <td className="py-4 px-6">
-                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                              Active
-                            </span>
-                          </td>
-                          <td className="py-4 px-6 text-right whitespace-nowrap">
-                            <button
-                              onClick={() => openEditLevelModal(lvl)}
-                              className="px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-100 text-slate-700 hover:bg-purple-50 hover:text-purple-700 transition-colors cursor-pointer"
-                            >
-                              Edit Tier
-                            </button>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-
-            {/* SRS Presets Showcase */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
-              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
-                <div className="flex items-center gap-2">
-                  <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                  <span className="text-xs font-bold text-slate-900">Account Lock Presets (Section 11)</span>
-                </div>
-                <p className="text-[11px] text-slate-600">
-                  Standard lock durations supported: <strong>60 Days</strong>, <strong>100 Days</strong>, and <strong>360 Days</strong>. Early unlocks require an authorized administrative reason and are permanently preserved in the audit history.
-                </p>
-              </div>
-
-              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
-                <div className="flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-amber-500" />
-                  <span className="text-xs font-bold text-slate-900">Daily Bonus Schedule (Section 5.1)</span>
-                </div>
-                <p className="text-[11px] text-slate-600">
-                  Daily Level Rewards execute automatically at <strong>8:00 PM Pakistan Time</strong> (15:00 UTC). Rewards are backed strictly by confirmed platform revenue and recorded via double-entry balancing.
-                </p>
-              </div>
-            </div>
-          </div>
-        )}
+        {/* Legacy Account Levels tab removed per Round 7 Part 3 — earnings come strictly from Package tiers & Ad Revenue Share */}
 
         {/* NEW ADMIN TABS: PACKAGES, REFERRALS CONFIG, BONUSES, WALLETS, REPORTS */}
         {activeTab === 'packages' && (
@@ -4017,17 +4091,17 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
       </main>
       </div>
 
-      {/* EDIT GATEWAY MODAL */}
+      {/* EDIT GATEWAY MODAL (S2: Multi-Currency + Editable Exchange Rate + USD Min/Max) */}
       {editingGateway && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs">
-          <div className="w-full max-w-lg rounded-3xl bg-white border border-slate-200 p-8 space-y-5 shadow-2xl relative">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs overflow-y-auto">
+          <div className="w-full max-w-lg rounded-3xl bg-white border border-slate-200 p-7 space-y-4 shadow-2xl relative my-auto">
             <div className="flex items-center justify-between pb-2 border-b border-slate-100">
               <div>
                 <h3 className="text-lg font-bold text-slate-900">
-                  {editingGateway.id ? `Edit USD Channel: ${editingGateway.name}` : 'Create New USD Payment Channel'}
+                  {editingGateway.id ? `Edit Channel: ${editingGateway.name}` : 'Create New Payment Channel'}
                 </h3>
                 <span className="text-xs text-purple-700 font-mono font-bold">
-                  {editingGateway.code || 'NEW_USD_CHANNEL'} (USD)
+                  {editingGateway.code || 'NEW_CHANNEL'} ({editingGateway.currency || 'USD'})
                 </span>
               </div>
               <button
@@ -4039,13 +4113,13 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
               </button>
             </div>
 
-            <form onSubmit={handleSaveGateway} className="space-y-4 text-xs">
+            <form onSubmit={handleSaveGateway} className="space-y-3.5 text-xs">
               {!editingGateway.id && (
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">Channel Code (Unique)</label>
                   <input
                     type="text"
-                    placeholder="e.g. CRYPTO_USDT_BEP20 or USD_WISE"
+                    placeholder="e.g. PK_MEEZAN_BANK or CRYPTO_USDT_BEP20"
                     value={editingGateway.code || ''}
                     onChange={(e) => setEditingGateway({ ...editingGateway, code: e.target.value.toUpperCase() })}
                     className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-xs font-mono text-slate-900 focus:outline-none focus:border-purple-500"
@@ -4054,11 +4128,61 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                 </div>
               )}
 
+              {/* Currency & Exchange Rate (S2) */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-2xl bg-slate-50 border border-slate-200">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Channel Currency</label>
+                  <select
+                    value={editingGateway.currency || 'USD'}
+                    onChange={(e) => {
+                      const code = e.target.value;
+                      const match = CHANNEL_CURRENCY_OPTIONS.find((c) => c.code === code);
+                      setEditingGateway({
+                        ...editingGateway,
+                        currency: code,
+                        exchangeRate: match ? match.defaultRate : 1,
+                      });
+                    }}
+                    className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold text-slate-900"
+                  >
+                    {CHANNEL_CURRENCY_OPTIONS.map((opt) => (
+                      <option key={opt.code} value={opt.code}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">
+                    Exchange Rate (1 USD = ? {editingGateway.currency || 'USD'})
+                  </label>
+                  <input
+                    type="number"
+                    step="0.0001"
+                    min="0.0001"
+                    disabled={(editingGateway.currency || 'USD') === 'USD'}
+                    value={editingGateway.currency === 'USD' ? 1 : (editingGateway.exchangeRate ?? 1)}
+                    onChange={(e) =>
+                      setEditingGateway({
+                        ...editingGateway,
+                        exchangeRate: parseFloat(e.target.value) || 1,
+                      })
+                    }
+                    className="w-full bg-white disabled:bg-slate-100 border border-slate-300 rounded-xl px-3 py-2 text-xs font-mono font-bold text-slate-900"
+                  />
+                  {(editingGateway.currency || 'USD') !== 'USD' && (
+                    <span className="text-[10px] font-semibold text-emerald-700">
+                      $50 USD = {(50 * (Number(editingGateway.exchangeRate) || 1)).toLocaleString(undefined, { maximumFractionDigits: 2 })} {editingGateway.currency}
+                    </span>
+                  )}
+                </div>
+              </div>
+
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">Channel Display Name</label>
                 <input
                   type="text"
-                  placeholder="e.g. USDT (TRC-20 Network)"
+                  placeholder="e.g. Meezan Bank (PKR) or USDT (TRC-20)"
                   value={editingGateway.name}
                   onChange={(e) => setEditingGateway({ ...editingGateway, name: e.target.value })}
                   className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-xs text-slate-900 focus:outline-none focus:border-purple-500"
@@ -4080,11 +4204,11 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
 
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">
-                  Account Number / Wallet Address (USDT TRC-20, SWIFT / IBAN)
+                  Account Number / Wallet Address / IBAN
                 </label>
                 <input
                   type="text"
-                  placeholder="e.g. TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
+                  placeholder="e.g. TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t or IBAN"
                   value={editingGateway.accountNumber || ''}
                   onChange={(e) => setEditingGateway({ ...editingGateway, accountNumber: e.target.value })}
                   className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-xs font-mono font-bold text-slate-900 focus:outline-none focus:border-purple-500"
@@ -4104,27 +4228,45 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Min Deposit (in cents)</label>
+                  <label className="block font-semibold text-slate-700 mb-1">Min Deposit ($ USD)</label>
                   <input
                     type="number"
-                    value={editingGateway.minAmountCents}
-                    onChange={(e) => setEditingGateway({ ...editingGateway, minAmountCents: parseInt(e.target.value) || 0 })}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-xs text-slate-900"
+                    step="0.01"
+                    min="1"
+                    value={Number(((editingGateway.minAmountCents || 0) / 100).toFixed(2))}
+                    onChange={(e) =>
+                      setEditingGateway({
+                        ...editingGateway,
+                        minAmountCents: Math.max(0, Math.round((parseFloat(e.target.value) || 0) * 100)),
+                      })
+                    }
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-xs font-mono font-bold text-slate-900"
                   />
-                  <span className="text-[10px] text-slate-400">
-                    ={(editingGateway.minAmountCents / 100).toLocaleString()} {editingGateway.currency}
+                  <span className="text-[10px] text-slate-500">
+                    {(editingGateway.currency || 'USD') !== 'USD'
+                      ? `≈ ${(((editingGateway.minAmountCents || 0) / 100) * (Number(editingGateway.exchangeRate) || 1)).toLocaleString(undefined, { maximumFractionDigits: 2 })} ${editingGateway.currency}`
+                      : `= $${((editingGateway.minAmountCents || 0) / 100).toLocaleString()} USD`}
                   </span>
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Max Deposit (in cents)</label>
+                  <label className="block font-semibold text-slate-700 mb-1">Max Deposit ($ USD)</label>
                   <input
                     type="number"
-                    value={editingGateway.maxAmountCents}
-                    onChange={(e) => setEditingGateway({ ...editingGateway, maxAmountCents: parseInt(e.target.value) || 0 })}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-xs text-slate-900"
+                    step="0.01"
+                    min="1"
+                    value={Number(((editingGateway.maxAmountCents || 0) / 100).toFixed(2))}
+                    onChange={(e) =>
+                      setEditingGateway({
+                        ...editingGateway,
+                        maxAmountCents: Math.max(0, Math.round((parseFloat(e.target.value) || 0) * 100)),
+                      })
+                    }
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-xs font-mono font-bold text-slate-900"
                   />
-                  <span className="text-[10px] text-slate-400">
-                    ={(editingGateway.maxAmountCents / 100).toLocaleString()} {editingGateway.currency}
+                  <span className="text-[10px] text-slate-500">
+                    {(editingGateway.currency || 'USD') !== 'USD'
+                      ? `≈ ${(((editingGateway.maxAmountCents || 0) / 100) * (Number(editingGateway.exchangeRate) || 1)).toLocaleString(undefined, { maximumFractionDigits: 2 })} ${editingGateway.currency}`
+                      : `= $${((editingGateway.maxAmountCents || 0) / 100).toLocaleString()} USD`}
                   </span>
                 </div>
               </div>
@@ -4138,25 +4280,25 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                   className="rounded border-slate-300 text-purple-600 focus:ring-purple-500 w-4 h-4"
                 />
                 <label htmlFor="gw-active-toggle" className="font-semibold text-slate-700">
-                  Channel Active & Available for User Deposits
+                  Channel Active &amp; Available for User Deposits
                 </label>
               </div>
 
-              <div className="flex gap-3 pt-3">
+              <div className="flex gap-3 pt-2">
                 <button
                   type="button"
                   onClick={() => setEditingGateway(null)}
-                  className="flex-1 py-2.5 rounded-xl font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200"
+                  className="flex-1 py-2.5 rounded-xl font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={savingGateway}
-                  className="flex-1 py-2.5 rounded-xl font-bold bg-purple-600 hover:bg-purple-500 text-white shadow-sm flex items-center justify-center gap-2"
+                  className="flex-1 py-2.5 rounded-xl font-bold bg-purple-600 hover:bg-purple-500 text-white shadow-sm flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <Save className="w-4 h-4" />
-                  {savingGateway ? 'Saving Changes...' : 'Save Gateway'}
+                  {savingGateway ? 'Saving Changes...' : 'Save Channel'}
                 </button>
               </div>
             </form>

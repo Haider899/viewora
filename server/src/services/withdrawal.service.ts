@@ -14,6 +14,8 @@ export class WithdrawalService {
     amountCents: number;
     currency?: string;
     payoutMethod: string;
+    country?: string;
+    bankName?: string;
     accountTitle: string;
     accountNumber: string;
     sourceWallet?: 'USER_AVAILABLE' | 'USER_VIDEO_REWARDS' | 'USER_REFERRAL' | 'USER_OTHER_REWARDS';
@@ -93,11 +95,13 @@ export class WithdrawalService {
         tx
       );
 
-      // Save member's payout details so they never have to retype on future withdrawals (Part 3 #8)
+      // Save member's payout details so they never have to retype on future withdrawals (Part 3 #8 + S2 Local Bank)
       await tx.user.update({
         where: { id: userId },
         data: {
           savedPayoutMethod: data.payoutMethod,
+          savedCountry: data.country?.trim() || null,
+          savedBankName: data.bankName?.trim() || null,
           savedAccountTitle: data.accountTitle.trim(),
           savedAccountNumber: data.accountNumber.trim(),
         },
@@ -110,6 +114,8 @@ export class WithdrawalService {
           currency: cur,
           payoutMethod: data.payoutMethod,
           sourceWallet: sourceAccountType,
+          country: data.country?.trim() || null,
+          bankName: data.bankName?.trim() || null,
           accountTitle: data.accountTitle.trim(),
           accountNumber: data.accountNumber.trim(),
           status: WithdrawalStatus.PENDING,

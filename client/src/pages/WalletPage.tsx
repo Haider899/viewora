@@ -70,7 +70,8 @@ export const WalletPage: React.FC<WalletPageProps> = ({ navigate, referralRank =
     };
   }, []);
 
-  // Part 1 Rule 3: ONLY show earned balances (NEVER paid-in deposit money!)
+  // Part 1 Rule 3 + Round 7 Part 2: Keep Withdrawable Earnings separate from Credit Balance
+  const creditBalanceCents = wallet?.USD?.creditBalanceCents ?? wallet?.USD?.availableCents ?? 0;
   const videoCents = wallet?.USD?.videoRewardsCents ?? 0;
   const referralCents = wallet?.USD?.referralCents ?? 0;
   const otherCents = wallet?.USD?.otherRewardsCents ?? 0;
@@ -175,6 +176,28 @@ export const WalletPage: React.FC<WalletPageProps> = ({ navigate, referralRank =
               {walletLoaded ? formatUSD(otherCents) : <span className="inline-block w-16 h-5 rounded skeleton-shimmer" />}
             </div>
           </div>
+        </div>
+
+        {/* Round 7 Part 2: Separate Credit Balance Strip on Dashboard (Subscription credit — NOT withdrawable) */}
+        <div className="pt-2 border-t border-orange-200/60 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2.5">
+            <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600">
+              Credit Balance:
+            </span>
+            <span className="text-base font-black text-slate-900 tabular-nums">
+              {walletLoaded ? formatUSD(creditBalanceCents) : <span className="inline-block w-16 h-4 rounded skeleton-shimmer align-middle" />}
+            </span>
+            <span className="text-[11px] text-slate-500 hidden sm:inline">
+              (Subscription credit for packages &amp; upgrades · Not withdrawable)
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => navigate('packages')}
+            className="text-[11px] font-bold text-orange-600 hover:underline cursor-pointer"
+          >
+            Use for Packages →
+          </button>
         </div>
       </section>
 
@@ -426,11 +449,11 @@ export const WalletPage: React.FC<WalletPageProps> = ({ navigate, referralRank =
                       </span>
                     </div>
 
-                    <div className="p-3 space-y-2.5 bg-slate-800 text-slate-200 flex-1 flex flex-col justify-between">
+                    <div className="p-3 space-y-2.5 bg-slate-900 text-slate-100 flex-1 flex flex-col justify-between">
                       <div>
-                        <h3 className="text-xs font-bold text-slate-100 line-clamp-1">{video.title}</h3>
-                        <p className="text-[10px] text-slate-400 mt-0.5 tabular-nums">
-                          Reward: {formatUSD(video.rewardAmountCents)} / ad
+                        <h3 className="text-xs font-bold text-white leading-snug line-clamp-2">{video.title}</h3>
+                        <p className="text-[11px] text-slate-300 mt-1 tabular-nums">
+                          Reward: <strong className="text-white">{formatUSD(video.rewardAmountCents)}</strong> / ad
                         </p>
                       </div>
                       <button
@@ -439,7 +462,7 @@ export const WalletPage: React.FC<WalletPageProps> = ({ navigate, referralRank =
                           e.stopPropagation();
                           navigate('packages', { autoSelectTier: video.minPackageTier });
                         }}
-                        className="w-full py-2 rounded-xl bg-slate-700 hover:bg-orange-600 text-slate-100 text-[11px] font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                        className="w-full py-2 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-[11px] font-bold flex items-center justify-center gap-1.5 shadow-xs transition-colors cursor-pointer"
                       >
                         <Lock className="w-3 h-3" />
                         <span>Unlock {video.minPackageTier}</span>
@@ -563,16 +586,26 @@ export const WalletPage: React.FC<WalletPageProps> = ({ navigate, referralRank =
                   <div className="text-[11px] text-slate-500 truncate">{row.description}</div>
                   <div className="text-[10px] text-slate-400">{formatDateTime(row.createdAt)}</div>
                 </div>
-                <div
-                  className={`font-extrabold tabular-nums shrink-0 ${
-                    row.tone === 'error'
-                      ? 'text-rose-600'
-                      : row.signedCents > 0
-                      ? 'text-emerald-600'
-                      : 'text-slate-900'
-                  }`}
-                >
-                  {formatUSD(row.signedCents, true)}
+                <div className="text-right shrink-0">
+                  <div
+                    className={`font-extrabold tabular-nums ${
+                      row.transactionType === 'WITHDRAWAL_RELEASE'
+                        ? 'text-slate-700'
+                        : row.transactionType === 'WITHDRAWAL_HOLD'
+                        ? 'text-amber-700'
+                        : row.signedCents > 0
+                        ? 'text-emerald-600'
+                        : 'text-rose-600'
+                    }`}
+                  >
+                    {formatUSD(row.signedCents, true)}
+                  </div>
+                  {row.transactionType === 'WITHDRAWAL_RELEASE' && (
+                    <div className="text-[10px] font-semibold text-slate-500">Returned to wallet</div>
+                  )}
+                  {row.transactionType === 'WITHDRAWAL_HOLD' && (
+                    <div className="text-[10px] font-semibold text-amber-600">Held pending review</div>
+                  )}
                 </div>
               </div>
             ))}
@@ -580,13 +613,15 @@ export const WalletPage: React.FC<WalletPageProps> = ({ navigate, referralRank =
         )}
       </section>
 
-      {/* Halal Revenue Transparency Footer Strip */}
+      {/* Round 7 Part 8 #4: Clean flowing Halal Revenue Transparency Footer Strip */}
       <div className="p-4 rounded-2xl bg-[#FFF6EE] border border-orange-100 flex items-start gap-3 text-xs text-slate-700">
         <ShieldCheck className="w-5 h-5 text-orange-500 shrink-0 mt-0.5" />
-        <p className="leading-relaxed">
-          <strong className="text-slate-900">100% Transparent Halal Ad-Revenue Share:</strong>{' '}
-          Advertisers pay U-Ads to show their ads, and <strong>95%</strong> is shared with members who watch them. Bigger lifetime packages earn a larger share per ad.
-        </p>
+        <div className="space-y-0.5">
+          <div className="font-extrabold text-slate-900">100% Transparent Halal Ad-Revenue Share</div>
+          <p className="leading-relaxed text-slate-600">
+            Advertisers pay U-Ads to run their ads, and 95% of that revenue is shared with members who watch them. Higher lifetime packages unlock more daily ads and a larger reward per ad.
+          </p>
+        </div>
       </div>
     </div>
   );

@@ -118,7 +118,10 @@ export class ReferralService {
       });
 
       if (priorFirstTx === 0) {
-        // Part 4: Exact same chronological position ordering as Daily Commission!
+        const useDepthMode = Boolean(config.depthCommissionEnabled);
+        const maxLimit = Number(config.maxCommissionReferrals ?? 0);
+
+        // Compute direct sponsor chronological position (always needed for position mode & record keeping)
         const allQualifiedRefs = await tx.user.findMany({
           where: {
             referredById: beneficiary.id,
@@ -128,64 +131,105 @@ export class ReferralService {
           select: { id: true },
         });
         const idx = allQualifiedRefs.findIndex((r) => r.id === sourceUserId);
-        const position = idx >= 0 ? idx + 1 : allQualifiedRefs.length + 1;
+        const directPosition = idx >= 0 ? idx + 1 : allQualifiedRefs.length + 1;
 
-        const maxLimit = Number(config.maxCommissionReferrals ?? 0);
-        if (maxLimit <= 0 || position <= maxLimit) {
-          const ratePercent = this.resolvePositionRate(position, config);
-          const commissionCents = Math.round((netRevenueCents * ratePercent) / 100);
-          if (commissionCents > 0) {
-            const beneficiaryAccount = await LedgerService.getOrCreateAccount(
-              tx,
-              AccountType.USER_REFERRAL,
-              Currency.USD,
-              beneficiary.id
-            );
-            const sysExpenseAccount = await LedgerService.getOrCreateAccount(
-              tx,
-              AccountType.SYSTEM_EXPENSE_REFERRALS,
-              Currency.USD,
-              null
-            );
-            const ref = `REF-FIRST-${beneficiary.id.slice(0, 6)}-${sourceUserId.slice(0, 6)}-${Date.now()}`;
-            const ledgerTx = await LedgerService.postTransaction(
-              {
-                reference: ref,
-                transactionType: LedgerTransactionType.REFERRAL_COMMISSION,
-                currency: Currency.USD,
-                description: `Position #${position} First-Transaction Commission (${ratePercent}%) on ${sourceUser.fullName}'s qualifying package`,
-                entries: [
-                  { accountId: sysExpenseAccount.id, entryType: EntryType.DEBIT, amountCents: commissionCents },
-                  { accountId: beneficiaryAccount.id, entryType: EntryType.CREDIT, amountCents: commissionCents },
-                ],
-              },
-              tx
-            );
-            firstTxCommission = await tx.referralCommission.create({
-              data: {
-                beneficiaryId: beneficiary.id,
-                sourceUserId,
-                revenueEventId: revenueEventId || null,
-                commissionType: 'FIRST_TRANSACTION',
-                cycleKey: null,
-                sourceEarningsCents: netRevenueCents,
-                positionNumber: position,
-                commissionCents,
-                currency: 'USD',
-                ratePercent,
-                status: 'CREDITED',
-                ledgerTxId: ledgerTx.id,
-              },
+        const maxDepth = useDepthMode
+          ? Math.min(5, Math.max(1, Number(config.depthLevels ?? 3)))
+          : 1;
+        const depthRates: number[] = Array.isArray(config.depthRates)
+          ? config.depthRates.map((x: any) => Number(x) || 0)
+          : [20, 5, 2];
+
+        const visitedIds = new Set<string>([sourceUserId]);
+        let currentUplineId: string | null = beneficiary.id;
+
+        for (let depth = 1; depth <= maxDepth && currentUplineId; depth++) {
+          if (visitedIds.has(currentUplineId)) break;
+          visitedIds.add(currentUplineId);
+
+          const uplineUser: { id: string; fullName: string; referredById: string | null; status: string } | null =
+            await tx.user.findUnique({
+              where: { id: currentUplineId },
+              select: { id: true, fullName: true, referredById: true, status: true },
             });
-            await tx.notification.create({
-              data: {
-                userId: beneficiary.id,
-                title: 'Referral Qualified & Commission Credited',
-                message: `${sourceUser.fullName} activated a qualifying package! +$${(commissionCents / 100).toFixed(2)} USD (${ratePercent}% — Position #${position}) credited to your Referral Earnings.`,
-                type: 'SUCCESS',
-              },
-            });
+          if (!uplineUser) break;
+          const nextUplineId: string | null = uplineUser.referredById;
+
+          // Only active uplines receive commission; Level 1 respects maxCommissionReferrals limit
+          const allowedByCap = depth > 1 || maxLimit <= 0 || directPosition <= maxLimit;
+          const ratePercent = useDepthMode
+            ? Number(depthRates[depth - 1] ?? 0)
+            : this.resolvePositionRate(directPosition, config);
+
+          if (uplineUser.status === 'ACTIVE' && allowedByCap && ratePercent > 0) {
+            const commissionCents = Math.round((netRevenueCents * ratePercent) / 100);
+            if (commissionCents > 0) {
+              const beneficiaryAccount = await LedgerService.getOrCreateAccount(
+                tx,
+                AccountType.USER_REFERRAL,
+                Currency.USD,
+                uplineUser.id
+              );
+              const sysExpenseAccount = await LedgerService.getOrCreateAccount(
+                tx,
+                AccountType.SYSTEM_EXPENSE_REFERRALS,
+                Currency.USD,
+                null
+              );
+              const ref = `REF-FIRST-L${depth}-${uplineUser.id.slice(0, 6)}-${sourceUserId.slice(0, 6)}-${Date.now()}`;
+              const labelPrefix = useDepthMode
+                ? `Level ${depth} Referral Commission`
+                : `Position #${directPosition} First-Transaction Commission`;
+
+              const ledgerTx = await LedgerService.postTransaction(
+                {
+                  reference: ref,
+                  transactionType: LedgerTransactionType.REFERRAL_COMMISSION,
+                  currency: Currency.USD,
+                  description: `${labelPrefix} (${ratePercent}%) on ${sourceUser.fullName}'s first qualifying package`,
+                  entries: [
+                    { accountId: sysExpenseAccount.id, entryType: EntryType.DEBIT, amountCents: commissionCents },
+                    { accountId: beneficiaryAccount.id, entryType: EntryType.CREDIT, amountCents: commissionCents },
+                  ],
+                },
+                tx
+              );
+              const createdComm = await tx.referralCommission.create({
+                data: {
+                  beneficiaryId: uplineUser.id,
+                  sourceUserId,
+                  revenueEventId: revenueEventId || null,
+                  commissionType: 'FIRST_TRANSACTION',
+                  cycleKey: null,
+                  sourceEarningsCents: netRevenueCents,
+                  positionNumber: depth === 1 ? directPosition : null,
+                  depthLevel: depth,
+                  commissionCents,
+                  currency: 'USD',
+                  ratePercent,
+                  status: 'CREDITED',
+                  ledgerTxId: ledgerTx.id,
+                },
+              });
+              if (depth === 1) firstTxCommission = createdComm;
+
+              await tx.notification.create({
+                data: {
+                  userId: uplineUser.id,
+                  title:
+                    depth === 1
+                      ? 'Referral Qualified & Commission Credited'
+                      : `Level ${depth} Referral Commission Credited`,
+                  message: `${sourceUser.fullName} activated a qualifying package! +$${(commissionCents / 100).toFixed(2)} USD (${ratePercent}%${
+                    useDepthMode ? ` — Level ${depth}` : ` — Position #${directPosition}`
+                  }) credited to your Referral Earnings.`,
+                  type: 'SUCCESS',
+                },
+              });
+            }
           }
+
+          currentUplineId = nextUplineId;
         }
       }
     } else if (newlyQualified) {
@@ -242,8 +286,11 @@ export class ReferralService {
     const executedById = options?.executedById || 'SYSTEM';
 
     const config = await this.getReferralConfig();
-    // Part 3: Independent switch for Daily 24h Referral Commission
-    if (config.dailyCommissionEnabled === false) {
+    // Round 7 Part 1 #1: Strictly respect Daily Commission OFF switch AND dailyDirectRatePercent === 0
+    const dailyFlatRaw = config.dailyDirectRatePercent;
+    const hasDailyFlat = dailyFlatRaw !== null && dailyFlatRaw !== undefined && String(dailyFlatRaw) !== '';
+    const dailyFlatRate = hasDailyFlat ? Number(dailyFlatRaw) : null;
+    if (config.dailyCommissionEnabled === false || (dailyFlatRate !== null && dailyFlatRate <= 0)) {
       return { settledCount: 0, totalCommissionCents: 0, cycleKey: null, skipped: 'DAILY_DISABLED' };
     }
     const maxLimit = Number(config.maxCommissionReferrals ?? 0);
@@ -323,7 +370,10 @@ export class ReferralService {
         const sourceEarningsCents = earningsByUser.get(refUser.id) || 0;
         if (sourceEarningsCents <= 0) continue;
 
-        const ratePercent = this.resolvePositionRate(position, config);
+        const ratePercent =
+          dailyFlatRate !== null && dailyFlatRate > 0
+            ? dailyFlatRate
+            : this.resolvePositionRate(position, config);
         const commissionCents = Math.max(1, Math.round((sourceEarningsCents * ratePercent) / 100));
         if (commissionCents <= 0) continue;
 
@@ -620,23 +670,19 @@ export class ReferralService {
     const ranks: Array<any> = [...(config.ranks || DEFAULT_REFERRAL_CONFIG.ranks)].sort(
       (a, b) => Number(a.minQualified ?? 0) - Number(b.minQualified ?? 0)
     );
-    let currentRankObj = ranks[0];
-    for (const r of ranks) {
-      if (qualifiedReferrals >= Number(r.minQualified ?? 0)) {
-        currentRankObj = r;
+    let currentRankIdx = 0;
+    for (let i = 0; i < ranks.length; i++) {
+      if (qualifiedReferrals >= Number(ranks[i].minQualified ?? 0)) {
+        currentRankIdx = i;
       }
     }
-
-    const nextRankObj = ranks.find((r) => Number(r.minQualified ?? 0) > qualifiedReferrals) || null;
-    const targetRank =
-      ranks.find((r) => Number(r.milestoneAt ?? 0) > 0 && qualifiedReferrals < Number(r.milestoneAt ?? 0)) ||
-      nextRankObj ||
-      ranks[ranks.length - 1];
-    const targetQualified = Number(targetRank?.milestoneAt || targetRank?.minQualified || currentRankObj?.maxQualified || 10000);
-    const nextRewardUSD =
-      targetRank && qualifiedReferrals < Number(targetRank.milestoneAt ?? 0)
-        ? Number(targetRank.milestoneRewardUSD ?? 0)
-        : 0;
+    const currentRankObj = ranks[currentRankIdx] || ranks[0];
+    // Round 7 Part 7: Next rank / milestone MUST ALWAYS be strictly above current rank (never Diamond -> Diamond!)
+    const nextRankObj = currentRankIdx + 1 < ranks.length ? ranks[currentRankIdx + 1] : null;
+    const targetQualified = nextRankObj
+      ? Number(nextRankObj.minQualified ?? nextRankObj.milestoneAt ?? 0)
+      : Number(currentRankObj?.milestoneAt || currentRankObj?.maxQualified || qualifiedReferrals);
+    const nextRewardUSD = nextRankObj ? Number(nextRankObj.milestoneRewardUSD ?? 0) : 0;
 
     const milestoneClaims = await prisma.referralMilestoneClaim.findMany({
       where: { userId },
@@ -645,11 +691,11 @@ export class ReferralService {
 
     return {
       currentRank: currentRankObj?.name || 'New',
-      nextRank: targetRank && targetRank.key !== currentRankObj?.key ? targetRank.name : null,
+      nextRank: nextRankObj ? nextRankObj.name : null,
       totalReferrals,
       qualifiedReferrals,
       targetQualified,
-      remainingToNext: Math.max(0, targetQualified - qualifiedReferrals),
+      remainingToNext: nextRankObj ? Math.max(0, targetQualified - qualifiedReferrals) : 0,
       nextRewardUSD,
       milestoneClaims,
       config: { ...config, ranks },
@@ -731,14 +777,26 @@ export class ReferralService {
     }
 
     const maxLimit = Number(rankProgress.config?.maxCommissionReferrals ?? 0);
+    const dailyFlatRaw = rankProgress.config?.dailyDirectRatePercent;
+    const hasDailyFlat = dailyFlatRaw !== null && dailyFlatRaw !== undefined && String(dailyFlatRaw) !== '';
+    const dailyFlatRate = hasDailyFlat ? Number(dailyFlatRaw) : null;
+    const dailyEnabled =
+      rankProgress.config?.dailyCommissionEnabled !== false &&
+      (dailyFlatRate === null || dailyFlatRate > 0);
+
     let todayPendingCommissionCents = 0;
-    for (const r of qualifiedAsc) {
-      const pos = positionBySourceUserId.get(r.id) || 1;
-      if (maxLimit > 0 && pos > maxLimit) continue;
-      const earned = todayEarnedByRef.get(r.id) || 0;
-      if (earned <= 0) continue;
-      const rate = this.resolvePositionRate(pos, rankProgress.config);
-      todayPendingCommissionCents += Math.max(1, Math.round((earned * rate) / 100));
+    if (dailyEnabled) {
+      for (const r of qualifiedAsc) {
+        const pos = positionBySourceUserId.get(r.id) || 1;
+        if (maxLimit > 0 && pos > maxLimit) continue;
+        const earned = todayEarnedByRef.get(r.id) || 0;
+        if (earned <= 0) continue;
+        const rate =
+          dailyFlatRate !== null && dailyFlatRate > 0
+            ? dailyFlatRate
+            : this.resolvePositionRate(pos, rankProgress.config);
+        todayPendingCommissionCents += Math.max(1, Math.round((earned * rate) / 100));
+      }
     }
 
     // Sort referrals: qualified first by their true qualification position, then pending by join date
@@ -770,7 +828,7 @@ export class ReferralService {
       totalReferrals,
       qualifiedReferrals,
       totalCommissionCents,
-      dailyCommissionMode: true,
+      dailyCommissionMode: dailyEnabled,
       todayPendingCommissionCents,
       nextSettlementAt: cycle.windowEnd.toISOString(),
       currency: 'USD',

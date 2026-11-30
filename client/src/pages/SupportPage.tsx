@@ -126,7 +126,7 @@ export const SupportPage: React.FC = () => {
   };
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 animate-page-in">
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start animate-page-in">
       {/* Left Sidebar: Quick Account Checks & Direct Escalation */}
       <div className="lg:col-span-4 space-y-5">
         <div className="card-white p-5 space-y-4">
@@ -198,7 +198,7 @@ export const SupportPage: React.FC = () => {
       </div>
 
       {/* Right Main Column: Full Synchronized Conversation */}
-      <div className="lg:col-span-8 card-white overflow-hidden flex flex-col h-[640px] max-h-[75vh]">
+      <div className="lg:col-span-8 card-white overflow-hidden flex flex-col h-[540px] max-h-[74vh]">
         <div className="px-5 py-4 bg-slate-900 text-white flex items-center justify-between">
           <div className="flex items-center gap-3">
             <div className="w-9 h-9 rounded-xl bg-emerald-600 flex items-center justify-center">

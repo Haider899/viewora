@@ -101,7 +101,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onRequestSignOut }) 
   };
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 animate-page-in">
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start animate-page-in">
       {/* Security & Password */}
       <form
         onSubmit={handleUpdatePassword}
