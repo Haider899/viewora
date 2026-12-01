@@ -1,4 +1,4 @@
-export type UserRole = 'SUPER_ADMIN' | 'FINANCE_ADMIN' | 'CONTENT_ADMIN' | 'SUPPORT_AGENT' | 'USER';
+export type UserRole = 'SUPER_ADMIN' | 'ADMIN' | 'FINANCE_ADMIN' | 'CONTENT_ADMIN' | 'SUPPORT_AGENT' | 'USER';
 export type UserStatus = 'ACTIVE' | 'SUSPENDED' | 'PENDING_VERIFICATION';
 export type Currency = 'USD';
 
@@ -87,12 +87,13 @@ export interface Package {
   levelLabel?: string;
   validityLabel?: string;
   customRewardCents?: number | null;
+  hideRewardPerAd?: boolean;
   dailyBonusPercent?: number;
   videoRewardPercentsMap?: Record<string, number>;
   referralRateLabel?: string;
   featuresList?: string[];
   isLifetime?: boolean;
-  perVideoRewardCents?: number;
+  perVideoRewardCents?: number | null;
   unlockedAdsCount?: number;
   referralRateRange?: string;
   isCurrentPlan?: boolean;

@@ -508,9 +508,10 @@ export class AdminService {
   }
 
   static async updateUserRole(adminId: string, userId: string, role: string, reason?: string) {
-    const validRoles = ['SUPER_ADMIN', 'FINANCE_ADMIN', 'CONTENT_ADMIN', 'SUPPORT_AGENT', 'USER'];
+    // Item #7: Only 3 staff roles (SUPER_ADMIN, ADMIN, SUPPORT_AGENT) + regular USER
+    const validRoles = ['SUPER_ADMIN', 'ADMIN', 'SUPPORT_AGENT', 'USER'];
     if (!validRoles.includes(role)) {
-      throw { statusCode: 400, code: 'INVALID_ROLE', message: 'Invalid role specified.' };
+      throw { statusCode: 400, code: 'INVALID_ROLE', message: 'Invalid role specified. Allowed roles: User, Customer Support Agent, Admin.' };
     }
 
     // Item #22: Strictly allow ONLY ONE Super Admin in the entire system!

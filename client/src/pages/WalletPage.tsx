@@ -265,8 +265,8 @@ export const WalletPage: React.FC<WalletPageProps> = ({ navigate, referralRank =
               )}
             </div>
             {(refSummary?.todayPendingCommissionCents ?? 0) > 0 && (
-              <div className="text-[10px] font-bold text-orange-600 tabular-nums">
-                Today Commission: +{formatUSD(refSummary.todayPendingCommissionCents)} · Credited at 8:00 PM
+              <div className="text-[10px] font-bold text-emerald-700 tabular-nums">
+                Today Commission: +{formatUSD(refSummary.todayPendingCommissionCents)} · Credited instantly
               </div>
             )}
           </div>
@@ -361,8 +361,13 @@ export const WalletPage: React.FC<WalletPageProps> = ({ navigate, referralRank =
                   </div>
                   <div className="text-[10px] text-slate-600 space-y-0.5">
                     <div>
-                      <strong className="text-slate-800">{pkg.unlockedAdsCount ?? pkg.videoLimit}</strong> Ads ·{' '}
-                      <strong className="text-emerald-700">{formatUSD(pkg.perVideoRewardCents ?? 50)}</strong>/ad
+                      <strong className="text-slate-800">{pkg.unlockedAdsCount ?? pkg.videoLimit}</strong> Ads
+                      {!pkg.hideRewardPerAd && pkg.perVideoRewardCents != null && pkg.perVideoRewardCents > 0 && (
+                        <>
+                          {' '}·{' '}
+                          <strong className="text-emerald-700">{formatUSD(pkg.perVideoRewardCents)}</strong>/ad
+                        </>
+                      )}
                     </div>
                   </div>
                 </div>

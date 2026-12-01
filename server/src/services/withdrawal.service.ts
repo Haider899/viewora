@@ -404,6 +404,22 @@ export class WithdrawalService {
 
       const payoutRef = payload.payoutRef.trim();
 
+      // Item #8: Strictly block reusing the same external payout reference across two different withdrawals!
+      const duplicatePayout = await prisma.withdrawalRequest.findFirst({
+        where: {
+          payoutRef,
+          id: { not: withdrawalId },
+        },
+        select: { id: true, status: true },
+      });
+      if (duplicatePayout) {
+        throw {
+          statusCode: 400,
+          code: 'DUPLICATE_PAYOUT_REF',
+          message: 'This external payout reference has already been used on another withdrawal. Each payout reference must be unique.',
+        };
+      }
+
       const updated = await prisma.$transaction(async (tx) => {
         const reservedAccount = await LedgerService.getOrCreateAccount(tx, AccountType.USER_RESERVED, cur, withdrawal.userId);
         const sysCashAccount = await LedgerService.getOrCreateAccount(tx, AccountType.SYSTEM_CASH_CRYPTO, cur, null);

@@ -342,10 +342,10 @@ export const ReferralsPage: React.FC<ReferralsProps> = () => {
             {formatUSD(data?.totalCommissionCents ?? 0)}
           </div>
           <p className="text-xs text-slate-400">
-            Credited every day at 8:00 PM
+            Credited instantly on referral rewards &amp; package purchases
             {(data?.todayPendingCommissionCents ?? 0) > 0 && (
-              <span className="block font-bold text-orange-600 mt-0.5 tabular-nums">
-                Today Commission: +{formatUSD(data.todayPendingCommissionCents)}
+              <span className="block font-bold text-emerald-700 mt-0.5 tabular-nums">
+                Today Credited: +{formatUSD(data.todayPendingCommissionCents)}
               </span>
             )}
           </p>
@@ -402,10 +402,10 @@ export const ReferralsPage: React.FC<ReferralsProps> = () => {
             <h3 className="text-sm font-bold text-slate-900">Commission Rates by Referral Position</h3>
             <p className="text-xs text-slate-500">
               {data?.referralConfig?.firstTransactionEnabled !== false && data?.referralConfig?.dailyCommissionEnabled !== false
-                ? 'Applies to qualifying first-package commissions and daily 24h ad-earnings commissions (credited every day at 8:00 PM).'
+                ? 'Credited instantly when your referrals activate packages or earn video ad rewards.'
                 : data?.referralConfig?.firstTransactionEnabled !== false
-                ? 'One-time commission credited when your referral activates their first qualifying package.'
-                : 'Daily commission credited every day at 8:00 PM from your qualified referrals’ ad earnings.'}
+                ? 'Commission credited instantly when your referral activates a qualifying package.'
+                : 'Commission credited instantly whenever your qualified referrals earn video ad rewards.'}
               {data?.referralConfig?.maxCommissionReferrals > 0
                 ? ` Commission applies up to your first ${data.referralConfig.maxCommissionReferrals} qualified referrals.`
                 : ''}
@@ -575,6 +575,11 @@ export const ReferralsPage: React.FC<ReferralsProps> = () => {
                       {comm.positionNumber && (
                         <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
                           Position #{comm.positionNumber}
+                        </span>
+                      )}
+                      {comm.commissionType === 'VIDEO_REWARD_COMMISSION' && (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-orange-50 text-orange-700 border border-orange-200">
+                          Video Reward
                         </span>
                       )}
                       {isMilestone && (

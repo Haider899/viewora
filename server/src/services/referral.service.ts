@@ -130,8 +130,11 @@ export class ReferralService {
       third: { enabled: false, ratePercent: 3 },
     };
 
+    // Unified 1st Purchase ON/OFF switch (same clean rule as 2nd & 3rd purchase!)
     const firstTxEnabled =
-      config.firstTransactionEnabled !== false && tierCfg?.first?.enabled !== false;
+      tierCfg?.first?.enabled !== undefined
+        ? tierCfg.first.enabled !== false
+        : config.firstTransactionEnabled !== false;
     let firstTxCommission: any = null;
 
     // Item #45: Sponsor commission on 2nd & 3rd package purchases (DIRECT sponsor ONLY, never uplines!)
@@ -239,9 +242,9 @@ export class ReferralService {
         const explicitFirstRate =
           tierCfg?.first?.ratePercent !== null &&
           tierCfg?.first?.ratePercent !== undefined &&
-          String(tierCfg.first.ratePercent) !== '' &&
-          Number(tierCfg.first.ratePercent) > 0
-            ? Number(tierCfg.first.ratePercent)
+          String(tierCfg.first.ratePercent).trim() !== '' &&
+          Number.isFinite(Number(tierCfg.first.ratePercent))
+            ? Math.max(0, Number(tierCfg.first.ratePercent))
             : null;
 
         const visitedIds = new Set<string>([sourceUserId]);
@@ -260,11 +263,13 @@ export class ReferralService {
           const nextUplineId: string | null = uplineUser.referredById;
 
           const allowedByCap = depth > 1 || maxLimit <= 0 || directPosition <= maxLimit;
-          const ratePercent = useDepthMode
-            ? Number(depthRates[depth - 1] ?? 0)
-            : depth === 1 && explicitFirstRate !== null
-            ? explicitFirstRate
-            : this.resolvePositionRate(directPosition, config);
+          // Item #3: 1st Purchase custom % ALWAYS applies to direct sponsor (depth 1), never overridden by depth/position table!
+          const ratePercent =
+            depth === 1 && explicitFirstRate !== null
+              ? explicitFirstRate
+              : useDepthMode
+              ? Number(depthRates[depth - 1] ?? 0)
+              : this.resolvePositionRate(directPosition, config);
 
           // Item #10: Record $0 — limit reached in Commission History when capped by Total Referral Limit!
           if (depth === 1 && !allowedByCap) {
@@ -372,12 +377,187 @@ export class ReferralService {
   }
 
   /**
-   * Part 4 #1 & #2: Daily 24-hour Referral Commission Settlement.
-   * Computes each sponsor's commission on what their qualified referrals ACTUALLY earned from ads
-   * during the given 24-hour cycle (defaults to the most recently completed 8 PM PKT cycle).
-   * - Respects exact position rates (5% / 7% / 10% / 12% / 15%) and maxCommissionReferrals cap.
-   * - Referrals with 0 ad earnings in that cycle earn their sponsor $0.
-   * - Strictly idempotent per (beneficiaryId, sourceUserId, cycleKey) — never double-credits!
+   * Instant Sponsor Video-Reward Commission (Retest Item #2):
+   * Whenever a member earns a video reward, immediately credit their direct sponsor's
+   * USER_REFERRAL balance — never held back until 8:00 PM!
+   * Strictly idempotent per claimId (`INSTANT-<claimId>`).
+   */
+  static async creditInstantVideoRewardCommission(
+    sourceUserId: string,
+    videoRewardCents: number,
+    claimId: string,
+    videoTitle?: string
+  ) {
+    if (!env.ENABLE_REFERRAL_COMMISSIONS || !Number.isFinite(videoRewardCents) || videoRewardCents <= 0) {
+      return null;
+    }
+
+    const bonusSetting = await prisma.systemSetting.findUnique({ where: { key: 'BONUS_SETTINGS' } });
+    if (bonusSetting) {
+      try {
+        const parsed = JSON.parse(bonusSetting.value);
+        if (parsed?.referralBonus?.enabled === false) {
+          return null;
+        }
+      } catch {}
+    }
+
+    const config = await this.getReferralConfig();
+    const dailyFlatRaw = config.dailyDirectRatePercent;
+    const hasDailyFlat = dailyFlatRaw !== null && dailyFlatRaw !== undefined && String(dailyFlatRaw).trim() !== '';
+    const dailyFlatRate = hasDailyFlat ? Number(dailyFlatRaw) : null;
+    if (config.dailyCommissionEnabled === false || (dailyFlatRate !== null && dailyFlatRate <= 0)) {
+      return null;
+    }
+
+    const sourceUser = await prisma.user.findUnique({
+      where: { id: sourceUserId },
+      select: {
+        id: true,
+        fullName: true,
+        referredById: true,
+        isQualifiedReferral: true,
+        referredBy: {
+          select: { id: true, status: true },
+        },
+        packagePurchases: {
+          where: { status: 'ACTIVE' },
+          select: { id: true, paidFromOwnFundsCents: true, paidFromAdminCreditCents: true },
+        },
+      },
+    });
+
+    if (
+      !sourceUser ||
+      !sourceUser.referredById ||
+      !sourceUser.referredBy ||
+      sourceUser.referredBy.id === sourceUserId ||
+      sourceUser.referredBy.status !== 'ACTIVE'
+    ) {
+      return null;
+    }
+
+    // Item #8: Referrals whose ONLY purchase was 100% admin-funded do NOT earn commission for sponsor
+    const isOwnFunded =
+      sourceUser.isQualifiedReferral ||
+      (sourceUser.packagePurchases || []).some(
+        (p) => !(p.paidFromAdminCreditCents > 0 && p.paidFromOwnFundsCents === 0)
+      );
+    if (!isOwnFunded) {
+      return null;
+    }
+
+    const sponsorId = sourceUser.referredBy.id;
+    const allSponsorRefs = await prisma.user.findMany({
+      where: {
+        referredById: sponsorId,
+        OR: [{ isQualifiedReferral: true }, { packagePurchases: { some: { status: 'ACTIVE' } } }],
+      },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      select: { id: true },
+    });
+    const idx = allSponsorRefs.findIndex((r) => r.id === sourceUserId);
+    const position = idx >= 0 ? idx + 1 : allSponsorRefs.length + 1;
+
+    const maxLimit = Number(config.maxCommissionReferrals ?? 0);
+    if (maxLimit > 0 && position > maxLimit) {
+      return null;
+    }
+
+    const ratePercent =
+      dailyFlatRate !== null && dailyFlatRate > 0
+        ? dailyFlatRate
+        : this.resolvePositionRate(position, config);
+    if (!Number.isFinite(ratePercent) || ratePercent <= 0) {
+      return null;
+    }
+
+    const commissionCents = Math.max(1, Math.round((videoRewardCents * ratePercent) / 100));
+    const instantKey = `INSTANT-${claimId}`;
+
+    // Strictly idempotent per claimId
+    const existing = await prisma.referralCommission.findFirst({
+      where: {
+        beneficiaryId: sponsorId,
+        sourceUserId,
+        cycleKey: instantKey,
+      },
+    });
+    if (existing) {
+      return existing;
+    }
+
+    return await prisma.$transaction(async (tx) => {
+      const beneficiaryAccount = await LedgerService.getOrCreateAccount(
+        tx,
+        AccountType.USER_REFERRAL,
+        Currency.USD,
+        sponsorId
+      );
+      const sysExpenseAccount = await LedgerService.getOrCreateAccount(
+        tx,
+        AccountType.SYSTEM_EXPENSE_REFERRALS,
+        Currency.USD,
+        null
+      );
+
+      const ref = `REF-VID-${claimId.slice(0, 14)}`;
+      const ledgerTx = await LedgerService.postTransaction(
+        {
+          reference: ref,
+          transactionType: LedgerTransactionType.REFERRAL_COMMISSION,
+          currency: Currency.USD,
+          description: `Video Reward Commission (${ratePercent}%) on ${sourceUser.fullName}'s $${(videoRewardCents / 100).toFixed(2)} ad reward${videoTitle ? ` (${videoTitle})` : ''}`,
+          entries: [
+            {
+              accountId: sysExpenseAccount.id,
+              entryType: EntryType.DEBIT,
+              amountCents: commissionCents,
+            },
+            {
+              accountId: beneficiaryAccount.id,
+              entryType: EntryType.CREDIT,
+              amountCents: commissionCents,
+            },
+          ],
+        },
+        tx
+      );
+
+      const created = await tx.referralCommission.create({
+        data: {
+          beneficiaryId: sponsorId,
+          sourceUserId,
+          revenueEventId: null,
+          commissionType: 'VIDEO_REWARD_COMMISSION',
+          cycleKey: instantKey,
+          sourceEarningsCents: videoRewardCents,
+          positionNumber: position,
+          depthLevel: 1,
+          commissionCents,
+          currency: 'USD',
+          ratePercent,
+          status: 'CREDITED',
+          ledgerTxId: ledgerTx.id,
+        },
+      });
+
+      await tx.notification.create({
+        data: {
+          userId: sponsorId,
+          title: 'Video Referral Commission Credited',
+          message: `+$${(commissionCents / 100).toFixed(2)} USD (${ratePercent}% on ${sourceUser.fullName}'s video reward) credited instantly to your My Earnings.`,
+          type: 'SUCCESS',
+        },
+      });
+
+      return created;
+    });
+  }
+
+  /**
+   * Part 4 #1 & #2: Daily 24-hour Referral Commission Settlement (legacy catch-up only).
+   * Skips any video reward claims that were already credited instantly via creditInstantVideoRewardCommission!
    */
   static async settleDailyReferralCommissions(options?: {
     cycleKey?: string;
@@ -419,7 +599,7 @@ export class ReferralService {
     }
     const maxLimit = Number(config.maxCommissionReferrals ?? 0);
 
-    // Gather all ad reward claims inside this 24-hour cycle
+    // Gather all ad reward claims inside this 24-hour cycle (excluding any already paid instantly!)
     const claims = await prisma.rewardClaim.findMany({
       where: {
         OR: [
@@ -427,11 +607,21 @@ export class ReferralService {
           { claimedAt: { gte: windowStart, lt: windowEnd } },
         ],
       },
-      select: { userId: true, amountCents: true },
+      select: { id: true, userId: true, amountCents: true },
     });
+
+    const instantKeys = claims.map((c) => `INSTANT-${c.id}`);
+    const alreadyInstant = instantKeys.length
+      ? await prisma.referralCommission.findMany({
+          where: { cycleKey: { in: instantKeys } },
+          select: { cycleKey: true },
+        })
+      : [];
+    const instantSet = new Set(alreadyInstant.map((r) => r.cycleKey));
 
     const earningsByUser = new Map<string, number>();
     for (const c of claims) {
+      if (instantSet.has(`INSTANT-${c.id}`)) continue;
       earningsByUser.set(c.userId, (earningsByUser.get(c.userId) || 0) + c.amountCents);
     }
 
@@ -937,20 +1127,18 @@ export class ReferralService {
       rankProgress.config?.dailyCommissionEnabled !== false &&
       (dailyFlatRate === null || dailyFlatRate > 0);
 
-    let todayPendingCommissionCents = 0;
-    if (dailyEnabled) {
-      for (const r of qualifiedAsc) {
-        const pos = positionBySourceUserId.get(r.id) || 1;
-        if (maxLimit > 0 && pos > maxLimit) continue;
-        const earned = todayEarnedByRef.get(r.id) || 0;
-        if (earned <= 0) continue;
-        const rate =
-          dailyFlatRate !== null && dailyFlatRate > 0
-            ? dailyFlatRate
-            : this.resolvePositionRate(pos, rankProgress.config);
-        todayPendingCommissionCents += Math.max(1, Math.round((earned * rate) / 100));
-      }
-    }
+    // Video reward commissions are credited instantly now — show today's credited video commissions (0 when OFF)
+    const todayCreditedCommissionCents = dailyEnabled
+      ? user.referralCommissions
+          .filter(
+            (c) =>
+              c.commissionType === 'VIDEO_REWARD_COMMISSION' &&
+              c.createdAt >= cycle.windowStart &&
+              c.createdAt < cycle.windowEnd
+          )
+          .reduce((sum, c) => sum + c.commissionCents, 0)
+      : 0;
+    const todayPendingCommissionCents = todayCreditedCommissionCents;
 
     // Sort referrals: qualified first by their true qualification position, then pending by join date
     const enrichedReferrals = user.referrals.map((r) => {

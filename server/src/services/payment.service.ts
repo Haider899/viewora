@@ -20,7 +20,10 @@ export const SUPPORTED_CHANNEL_CURRENCIES: Record<string, { label: string; count
 export class PaymentService {
   static async getActivePaymentMethods() {
     return await prisma.paymentMethod.findMany({
-      where: { isActive: true },
+      where: {
+        isActive: true,
+        NOT: { code: { startsWith: '__DELETED__' } },
+      },
       orderBy: { createdAt: 'asc' },
     });
   }
@@ -275,6 +278,9 @@ export class PaymentService {
   static async getAllPaymentMethods() {
     const [methods, depositGroups] = await Promise.all([
       prisma.paymentMethod.findMany({
+        where: {
+          NOT: { code: { startsWith: '__DELETED__' } },
+        },
         orderBy: { createdAt: 'asc' },
       }),
       prisma.depositRequest.groupBy({
@@ -443,23 +449,30 @@ export class PaymentService {
   }
 
   static async deletePaymentMethod(adminId: string, id: string) {
+    const existing = await prisma.paymentMethod.findUnique({ where: { id } });
+    if (!existing) {
+      throw { statusCode: 404, code: 'NOT_FOUND', message: 'Payment channel not found.' };
+    }
     const linkedDeposits = await prisma.depositRequest.count({ where: { paymentMethodId: id } });
     if (linkedDeposits > 0) {
-      // Soft-deactivate if historical deposits exist so ledger audit links stay intact
-      const disabled = await prisma.paymentMethod.update({
+      // Item #13: Archive cleanly with __DELETED__ marker so it disappears completely from UI while preserving historical deposit FK integrity
+      const archived = await prisma.paymentMethod.update({
         where: { id },
-        data: { isActive: false },
+        data: {
+          isActive: false,
+          code: `__DELETED__${existing.id.slice(0, 8)}_${Date.now()}`,
+        },
       });
       await prisma.auditLog.create({
         data: {
           userId: adminId,
-          action: 'DEACTIVATE_PAYMENT_METHOD',
+          action: 'DELETE_PAYMENT_METHOD',
           resourceType: 'PaymentMethod',
           resourceId: id,
-          details: JSON.stringify({ reason: 'Has linked deposits; set inactive.' }),
+          details: JSON.stringify({ name: existing.name, archivedWithDeposits: linkedDeposits }),
         },
       });
-      return disabled;
+      return archived;
     }
 
     const deleted = await prisma.paymentMethod.delete({ where: { id } });

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext.js';
 import { ThemeProvider } from './context/ThemeContext.js';
 import { LanguageProvider } from './context/LanguageContext.js';
@@ -51,12 +51,27 @@ function AppContent() {
   const { user, loading } = useAuth();
   const [currentRoute, setCurrentRoute] = useState<string>(() => resolveInitialPublicRoute());
   const [routeState, setRouteState] = useState<any>(null);
+  const prevUserRef = useRef<typeof user>(null);
 
   useEffect(() => {
     const onPopState = () => setCurrentRoute(resolveInitialPublicRoute());
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
+
+  // Retest Item #10: Whenever a user signs out, ALWAYS land cleanly on the Login screen — never the marketing homepage!
+  useEffect(() => {
+    if (prevUserRef.current && !user) {
+      setCurrentRoute('login');
+      setRouteState(null);
+      if (typeof window !== 'undefined' && window.location.pathname !== '/') {
+        try {
+          window.history.replaceState({}, '', '/');
+        } catch {}
+      }
+    }
+    prevUserRef.current = user;
+  }, [user]);
 
   const navigate = (route: string, state?: any) => {
     setCurrentRoute(route);
@@ -73,10 +88,10 @@ function AppContent() {
     );
   }
 
-  // 1. If Super Admin or Staff Role is logged in -> Directly show Dedicated Admin Management Portal
+  // 1. If Super Admin, Admin, or Support Agent is logged in -> Directly show Dedicated Admin / Support Portal
   if (
     user &&
-    ['SUPER_ADMIN', 'FINANCE_ADMIN', 'CONTENT_ADMIN', 'SUPPORT_AGENT'].includes(user.role)
+    ['SUPER_ADMIN', 'ADMIN', 'FINANCE_ADMIN', 'CONTENT_ADMIN', 'SUPPORT_AGENT'].includes(user.role)
   ) {
     return <AdminDashboardPage />;
   }
@@ -130,7 +145,7 @@ function AppContent() {
       case 'privacy':
         return <PrivacyPage navigate={navigate} />;
       default:
-        return <HomePage navigate={navigate} />;
+        return <LoginPage navigate={navigate} />;
     }
   };
 

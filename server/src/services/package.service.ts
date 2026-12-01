@@ -65,6 +65,7 @@ export class PackageService {
         Math.round((baseRewardCents * (globalPct / 100)) * (lvlPct / 100))
       );
       const customReward = (pkg as any).customRewardCents;
+      const hideRewardPerAd = typeof customReward === 'number' && customReward < 0;
       const perVideoRewardCents =
         typeof customReward === 'number' && customReward > 0 ? customReward : computedRewardCents;
 
@@ -107,8 +108,9 @@ export class PackageService {
         validityLabel: (pkg as any).validityLabel || 'Lifetime',
         dailyBonusPercent: Number((pkg as any).dailyBonusPercent ?? 0),
         videoRewardPercentsMap: parsedVideoRewardPercents,
+        hideRewardPerAd,
         isLifetime: true,
-        perVideoRewardCents: effectivePerVideoCents,
+        perVideoRewardCents: hideRewardPerAd ? null : effectivePerVideoCents,
         // S9: Honor the Admin's exact configured videoLimit (e.g. 15 ads shows 15 ads, never capped at 10!)
         unlockedAdsCount: pkg.videoLimit,
         // Item #9: Always sync commission range with Admin position-rate table unless custom non-legacy label set
@@ -455,7 +457,9 @@ export class PackageService {
         validityLabel: data.validityLabel?.trim() || 'Lifetime',
         levelLabel: data.levelLabel?.trim() || null,
         customRewardCents:
-          data.customRewardCents !== undefined && data.customRewardCents !== null && Number(data.customRewardCents) > 0
+          data.customRewardCents === -1
+            ? -1
+            : data.customRewardCents !== undefined && data.customRewardCents !== null && Number(data.customRewardCents) > 0
             ? Math.round(Number(data.customRewardCents))
             : null,
         dailyBonusPercent: Math.max(0, Number(data.dailyBonusPercent ?? 0) || 0),
@@ -500,7 +504,9 @@ export class PackageService {
     }
     if ('customRewardCents' in data) {
       updateData.customRewardCents =
-        data.customRewardCents !== null && data.customRewardCents !== undefined && Number(data.customRewardCents) > 0
+        data.customRewardCents === -1
+          ? -1
+          : data.customRewardCents !== null && data.customRewardCents !== undefined && Number(data.customRewardCents) > 0
           ? Math.round(Number(data.customRewardCents))
           : null;
     }
@@ -673,6 +679,7 @@ export class PackageService {
       cycleKey: cycle.cycleKey,
       settledCount,
       totalCreditedCents,
+      totalDistributedCents: totalCreditedCents,
       totalCreditedUSD: (totalCreditedCents / 100).toFixed(2),
     };
   }

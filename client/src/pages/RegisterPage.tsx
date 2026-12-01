@@ -41,6 +41,7 @@ export const RegisterPage: React.FC<RegisterProps> = ({ navigate }) => {
   const { register } = useAuth();
   const {
     authBannerImageUrl,
+    authBannerHidden,
     companyInfoEnabled,
     companyInfoButtonText,
     authBottomBannerImageUrl,
@@ -164,8 +165,8 @@ export const RegisterPage: React.FC<RegisterProps> = ({ navigate }) => {
           </label>
         </div>
 
-        {/* Top Banner Image (Admin-editable via CMS — Part 1 #3) or Default Hero */}
-        {authBannerImageUrl ? (
+        {/* Top Banner Image (Admin-editable via CMS — Retest Item #5) or Default Hero */}
+        {!authBannerHidden && (authBannerImageUrl ? (
           <div className="relative rounded-3xl overflow-hidden border border-orange-200/70 shadow-sm bg-white">
             <img
               src={authBannerImageUrl}
@@ -187,7 +188,7 @@ export const RegisterPage: React.FC<RegisterProps> = ({ navigate }) => {
               $
             </div>
           </div>
-        )}
+        ))}
 
         {/* Floating White Sign Up Card */}
         <form

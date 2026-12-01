@@ -617,22 +617,25 @@ describe('U-Ads API & RBAC Integration Tests', () => {
       .send({ sessionToken: sess.body.data.sessionToken });
     expect(childClaim.status).toBe(200);
 
-    // Trigger daily referral commission settlement for current cycle -> sponsor receives 5% of child's ad earnings
-    const settle1 = await request(app)
-      .post('/api/v1/admin/referrals/settle-daily')
-      .set('Authorization', `Bearer ${adminToken}`)
-      .send({ useCurrentCycle: true });
-    expect(settle1.status).toBe(200);
-    expect(settle1.body.data.settledCount).toBeGreaterThanOrEqual(1);
-
+    // Retest Item #2: Sponsor receives video-reward commission INSTANTLY upon claim (never held until 8 PM),
+    // and running settle-daily afterward is strictly idempotent (never double-pays)!
     const sponsorSummary = await request(app)
       .get('/api/v1/referrals/summary')
       .set('Authorization', `Bearer ${userToken}`);
     expect(sponsorSummary.status).toBe(200);
     expect(sponsorSummary.body.data.dailyCommissionMode).toBe(true);
-    expect(sponsorSummary.body.data.commissions.length).toBeGreaterThanOrEqual(1);
+    expect(
+      sponsorSummary.body.data.commissions.some((c: any) => c.commissionType === 'VIDEO_REWARD_COMMISSION')
+    ).toBe(true);
 
-    // Running settlement again for the SAME cycle is strictly idempotent (no double-pay)
+    // Running settlement for the SAME cycle is strictly idempotent (no double-pay for already-credited claims)
+    const settle1 = await request(app)
+      .post('/api/v1/admin/referrals/settle-daily')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ useCurrentCycle: true });
+    expect(settle1.status).toBe(200);
+    expect(settle1.body.data.settledCount).toBe(0);
+
     const settle2 = await request(app)
       .post('/api/v1/admin/referrals/settle-daily')
       .set('Authorization', `Bearer ${adminToken}`)
@@ -987,7 +990,10 @@ describe('U-Ads API & RBAC Integration Tests', () => {
       expect([200, 201]).toContain(afterEscMsg.status);
       expect(afterEscMsg.body.data.botMessage?.message).toBeTruthy();
 
-      // 7. Support Agent Password Reset (Part 5 #3)
+      // 7. Support Agent Password Reset (Part 5 #3) — clean up any leftover test agents so suite is always repeatable
+      await prisma.user.deleteMany({
+        where: { email: { startsWith: 'agent-reset-' }, role: 'SUPPORT_AGENT' },
+      });
       const agentEmail = `agent-reset-${ts}@u-ads.com`;
       const newAgentRes = await request(app)
         .post('/api/v1/admin/support/agents')
@@ -1003,6 +1009,9 @@ describe('U-Ads API & RBAC Integration Tests', () => {
         .post('/api/v1/auth/login')
         .send({ email: agentEmail, password: 'NewPassword456!' });
       expect(agentLoginRes.status).toBe(200);
+      await request(app)
+        .delete(`/api/v1/admin/support/agents/${newAgentRes.body.data.id}`)
+        .set('Authorization', `Bearer ${adminToken}`);
 
       // 8. Admin KPIs with Date Range returns all SS1 & S10 fields
       const todayStr = new Date().toISOString().slice(0, 10);
@@ -1213,6 +1222,286 @@ describe('U-Ads API & RBAC Integration Tests', () => {
         .put('/api/v1/admin/settings/new-user-auto-credit')
         .set('Authorization', `Bearer ${adminToken}`)
         .send(origAutoCredit.body?.data || { enabled: false, amountUSD: 0 });
+    }
+  });
+
+  it('34. Retest Polish: Reward Matrix Save, Instant Video Sponsor Commission, Unified 1st Purchase %, 3-Role RBAC, Duplicate PayoutRef Rejection, Hide Reward/Ad, Clean Bot Reply & Channel Delete', async () => {
+    const ts = Date.now();
+    const origRefCfg = await request(app)
+      .get('/api/v1/admin/referral-config')
+      .set('Authorization', `Bearer ${adminToken}`);
+
+    try {
+      // 1. Reward Matrix PUT route is NOT shadowed by PUT /packages/:id (#1)
+      const pkgsRes = await request(app)
+        .get('/api/v1/admin/packages')
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(pkgsRes.status).toBe(200);
+      const starterPkg = pkgsRes.body.data.find((p: any) => p.name === 'Starter') || pkgsRes.body.data[0];
+
+      const vidsRes = await request(app)
+        .get('/api/v1/admin/videos')
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(vidsRes.status).toBe(200);
+      const starterVid =
+        vidsRes.body.data.find((v: any) => v.minPackageTier === 'Starter' && v.isPublished && !v.isLocked) ||
+        vidsRes.body.data[0];
+
+      const matrixSave = await request(app)
+        .put('/api/v1/admin/packages/reward-matrix')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ matrix: { [starterPkg.id]: { [starterVid.id]: 1.5 } } });
+      expect(matrixSave.status).toBe(200);
+      expect(matrixSave.body.success).toBe(true);
+
+      // 2. Role restriction: reject FINANCE_ADMIN / CONTENT_ADMIN, accept ADMIN (#7)
+      const staffUserRes = await request(app).post('/api/v1/auth/register').send({
+        email: `r9-staff-${ts}@u-ads.com`,
+        password: 'Password123!',
+        fullName: 'R9 Staff Candidate',
+      });
+      const staffUserId = staffUserRes.body.data.user.id;
+      const rejectFinance = await request(app)
+        .post(`/api/v1/admin/users/${staffUserId}/role`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ role: 'FINANCE_ADMIN', reason: 'Removed role test' });
+      expect(rejectFinance.status).toBe(400);
+
+      const acceptAdmin = await request(app)
+        .post(`/api/v1/admin/users/${staffUserId}/role`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ role: 'ADMIN', reason: 'Valid 3-role admin test' });
+      expect(acceptAdmin.status).toBe(200);
+
+      // Verify ADMIN cannot access Super Admin-only reward matrix or wallet adjust (#7)
+      const staffLogin = await request(app).post('/api/v1/auth/login').send({
+        email: `r9-staff-${ts}@u-ads.com`,
+        password: 'Password123!',
+      });
+      const adminBlockedMatrix = await request(app)
+        .put('/api/v1/admin/packages/reward-matrix')
+        .set('Authorization', `Bearer ${staffLogin.body.data.token}`)
+        .send({ matrix: {} });
+      expect(adminBlockedMatrix.status).toBe(403);
+
+      // 3. Unified 1st Purchase % (#3) + Instant Video Reward Commission (#2)
+      await request(app)
+        .put('/api/v1/admin/referral-config')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          ...(origRefCfg.body?.data || {}),
+          firstTransactionEnabled: true,
+          depthCommissionEnabled: true,
+          depthRates: [20, 5, 2],
+          dailyCommissionEnabled: true,
+          dailyDirectRatePercent: 10,
+          purchaseTierCommissions: {
+            first: { enabled: true, ratePercent: 12 },
+            second: { enabled: true, ratePercent: 5 },
+            third: { enabled: false, ratePercent: 3 },
+          },
+        });
+
+      const sponsorReg = await request(app).post('/api/v1/auth/register').send({
+        email: `r9-sponsor-${ts}@u-ads.com`,
+        password: 'Password123!',
+        fullName: 'R9 Sponsor',
+      });
+      const sponsorToken = sponsorReg.body.data.token;
+      const sponsorCode = sponsorReg.body.data.user.referralCode;
+
+      const memberReg = await request(app).post('/api/v1/auth/register').send({
+        email: `r9-member-${ts}@u-ads.com`,
+        password: 'Password123!',
+        fullName: 'R9 Member',
+        referralCode: sponsorCode,
+      });
+      const memberToken = memberReg.body.data.token;
+      const memberId = memberReg.body.data.user.id;
+
+      // Fund member via approved deposit (own funds!) so 1st purchase earns 12% (NOT 20%!)
+      const pubMethods = await request(app).get('/api/v1/payments/methods');
+      const pm = pubMethods.body.data[0];
+      const dep = await request(app)
+        .post('/api/v1/payments/deposit')
+        .set('Authorization', `Bearer ${memberToken}`)
+        .send({
+          paymentMethodId: pm.id,
+          amountCents: starterPkg.priceCents,
+          currency: 'USD',
+          transactionRef: `R9-DEP-${ts}`,
+          proofImageUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+        });
+      expect(dep.status).toBe(201);
+      await request(app)
+        .post(`/api/v1/admin/deposits/${dep.body.data.id}/review`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ action: 'APPROVE' });
+
+      const buyPkg = await request(app)
+        .post('/api/v1/packages/purchase')
+        .set('Authorization', `Bearer ${memberToken}`)
+        .send({ packageId: starterPkg.id });
+      expect([200, 201]).toContain(buyPkg.status);
+
+      const sponsorWalletAfterBuy = await request(app)
+        .get('/api/v1/wallet/summary')
+        .set('Authorization', `Bearer ${sponsorToken}`);
+      const expectedFirstComm = Math.round((starterPkg.priceCents * 12) / 100);
+      expect(sponsorWalletAfterBuy.body.data.USD.referralCents).toBe(expectedFirstComm);
+
+      // Watch & claim video -> Sponsor MUST receive instant 10% video reward commission right away (#2)!
+      const startVid = await request(app)
+        .post(`/api/v1/videos/${starterVid.id}/session`)
+        .set('Authorization', `Bearer ${memberToken}`)
+        .send({});
+      expect([200, 201]).toContain(startVid.status);
+      const sessToken = startVid.body.data.sessionToken;
+      await prisma.videoSession.update({
+        where: { sessionToken: sessToken },
+        data: { completed: true, completedAt: new Date(), watchSeconds: Math.max(starterVid.durationSeconds, 60) },
+      });
+      const claimRes = await request(app)
+        .post(`/api/v1/videos/${starterVid.id}/claim-reward`)
+        .set('Authorization', `Bearer ${memberToken}`)
+        .send({ sessionToken: sessToken });
+      expect([200, 201]).toContain(claimRes.status);
+      const claimedCents = claimRes.body.data.amountCents;
+      const expectedInstantVidComm = Math.max(1, Math.round((claimedCents * 10) / 100));
+
+      const sponsorWalletAfterVid = await request(app)
+        .get('/api/v1/wallet/summary')
+        .set('Authorization', `Bearer ${sponsorToken}`);
+      expect(sponsorWalletAfterVid.body.data.USD.referralCents).toBe(
+        expectedFirstComm + expectedInstantVidComm
+      );
+
+      // 4. Duplicate withdrawal payoutRef rejection (#8)
+      await prisma.walletAccount.updateMany({
+        where: { userId: sponsorReg.body.data.user.id, accountType: 'USER_REFERRAL', currency: 'USD' },
+        data: { balanceCents: 3500 },
+      });
+      const w1 = await request(app)
+        .post('/api/v1/withdrawals/request')
+        .set('Authorization', `Bearer ${sponsorToken}`)
+        .send({
+          amountCents: 1000,
+          currency: 'USD',
+          payoutMethod: 'CRYPTO_USDT',
+          accountTitle: 'R9 Sponsor',
+          accountNumber: 'TQn9Y2khEsLJW1ChVWFMSMeRDow5KcbLSE',
+        });
+      const w2 = await request(app)
+        .post('/api/v1/withdrawals/request')
+        .set('Authorization', `Bearer ${sponsorToken}`)
+        .send({
+          amountCents: 1000,
+          currency: 'USD',
+          payoutMethod: 'CRYPTO_USDT',
+          accountTitle: 'R9 Sponsor',
+          accountNumber: 'TQn9Y2khEsLJW1ChVWFMSMeRDow5KcbLSE',
+        });
+      expect(w1.status).toBe(201);
+      expect(w2.status).toBe(201);
+
+      const dupRef = `UNIQUE-PAYOUT-REF-${ts}`;
+      const pay1 = await request(app)
+        .post(`/api/v1/admin/withdrawals/${w1.body.data.id}/review`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ action: 'COMPLETE', payoutRef: dupRef });
+      expect(pay1.status).toBe(200);
+
+      const pay2 = await request(app)
+        .post(`/api/v1/admin/withdrawals/${w2.body.data.id}/review`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ action: 'COMPLETE', payoutRef: dupRef });
+      expect(pay2.status).toBe(400);
+
+      // Verify settle-daily-bonuses returns both totalCreditedCents and totalDistributedCents (#4)
+      const settleDailyRes = await request(app)
+        .post('/api/v1/admin/packages/settle-daily-bonuses')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({});
+      expect(settleDailyRes.status).toBe(200);
+      expect(settleDailyRes.body.data.totalDistributedCents).toBe(
+        settleDailyRes.body.data.totalCreditedCents
+      );
+
+      // 5. Hide Reward per Ad (-1 sentinel) (#11) & Permanent Channel Delete (#13) & Clean Bot Answer (#12b)
+      const hideRes = await request(app)
+        .put(`/api/v1/admin/packages/${starterPkg.id}`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ customRewardCents: -1 });
+      expect(hideRes.status).toBe(200);
+      const pubPkgs = await request(app).get('/api/v1/packages');
+      const checkedStarter = pubPkgs.body.data.find((p: any) => p.id === starterPkg.id);
+      expect(checkedStarter.hideRewardPerAd).toBe(true);
+      expect(checkedStarter.perVideoRewardCents).toBeNull();
+      // Restore starterPkg customRewardCents to null
+      await request(app)
+        .put(`/api/v1/admin/packages/${starterPkg.id}`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ customRewardCents: null });
+
+      // Bot reply does NOT repeat title (#12b)
+      const kb = await request(app)
+        .post('/api/v1/admin/support/bot-knowledge')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          title: 'SECRET_TITLE_SHOULD_NOT_APPEAR',
+          keywords: `uniquebotkw${ts}`,
+          answer: 'Clean direct answer only!',
+          isActive: true,
+        });
+      const conv = await request(app)
+        .post('/api/v1/support/conversations')
+        .set('Authorization', `Bearer ${memberToken}`)
+        .send({});
+      const botMsgRes = await request(app)
+        .post(`/api/v1/support/conversations/${conv.body.data.id}/messages`)
+        .set('Authorization', `Bearer ${memberToken}`)
+        .send({ message: `Help with uniquebotkw${ts}` });
+      expect(botMsgRes.body.data.botMessage?.message).toBe('Clean direct answer only!');
+      await request(app)
+        .delete(`/api/v1/admin/support/bot-knowledge/${kb.body.data.id}`)
+        .set('Authorization', `Bearer ${adminToken}`);
+
+      // Create & delete a payment channel (#13)
+      const tempCh = await request(app)
+        .post('/api/v1/admin/payment-methods')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          code: `TEMP_CH_${ts}`,
+          name: 'Temp Delete Bank',
+          currency: 'PKR',
+          exchangeRate: 278,
+          accountTitle: 'Test',
+          accountNumber: 'PK00MEZN0001',
+          instructions: 'Test channel',
+          minAmountCents: 1000,
+          maxAmountCents: 50000,
+          isActive: true,
+        });
+      expect(tempCh.status).toBe(201);
+      const delCh = await request(app)
+        .delete(`/api/v1/admin/payment-methods/${tempCh.body.data.id}`)
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(delCh.status).toBe(200);
+      const afterDelList = await request(app)
+        .get('/api/v1/admin/payment-methods')
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(afterDelList.body.data.some((m: any) => m.id === tempCh.body.data.id)).toBe(false);
+
+      // Cleanup test users
+      await request(app).delete(`/api/v1/admin/users/${memberId}`).set('Authorization', `Bearer ${adminToken}`);
+      await request(app).delete(`/api/v1/admin/users/${staffUserId}`).set('Authorization', `Bearer ${adminToken}`);
+    } finally {
+      if (origRefCfg.body?.data) {
+        await request(app)
+          .put('/api/v1/admin/referral-config')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send(origRefCfg.body.data);
+      }
     }
   });
 });

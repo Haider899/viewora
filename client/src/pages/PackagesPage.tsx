@@ -226,7 +226,8 @@ export const PackagesPage: React.FC<PackagesProps> = ({
             const upgradeDiffCents = pkg.upgradeDiffCents ?? pkg.priceCents;
             const isRecommended = pkg.name === 'Premium';
             const adsCount = pkg.unlockedAdsCount ?? pkg.videoLimit;
-            const perAdCents = pkg.perVideoRewardCents ?? 50;
+            const hidePerAd = Boolean(pkg.hideRewardPerAd || pkg.perVideoRewardCents == null);
+            const perAdCents = pkg.perVideoRewardCents ?? 0;
             const validityText = pkg.validityLabel || 'Lifetime';
             const levelText = pkg.levelLabel || (pkg.levelKey || 'LEVEL_1').replace('_', ' ');
             const featureBullets =
@@ -234,7 +235,9 @@ export const PackagesPage: React.FC<PackagesProps> = ({
                 ? pkg.featuresList
                 : [
                     `Unlocks ${adsCount} ads (${levelText} & below)`,
-                    `Earn ${formatUSD(perAdCents)} per verified ad watch (8 PM – 7:59 PM cycle)`,
+                    ...(!hidePerAd && perAdCents > 0
+                      ? [`Earn ${formatUSD(perAdCents)} per verified ad watch (8 PM – 7:59 PM cycle)`]
+                      : []),
                     `${validityText} membership — watch ads and keep earning`,
                     `95% halal advertiser revenue share`,
                   ];
@@ -297,12 +300,14 @@ export const PackagesPage: React.FC<PackagesProps> = ({
                       <span className="text-slate-500">Daily Ads Access</span>
                       <span className="font-extrabold text-slate-900 tabular-nums">{adsCount} ads</span>
                     </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-slate-500">Reward per Ad</span>
-                      <span className="font-extrabold text-orange-600 tabular-nums">
-                        {formatUSD(perAdCents)} / ad
-                      </span>
-                    </div>
+                    {!hidePerAd && perAdCents > 0 && (
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-500">Reward per Ad</span>
+                        <span className="font-extrabold text-orange-600 tabular-nums">
+                          {formatUSD(perAdCents)} / ad
+                        </span>
+                      </div>
+                    )}
                     <div className="flex items-center justify-between">
                       <span className="text-slate-500">Referral Commission</span>
                       <span className="font-extrabold text-slate-900">

@@ -34,22 +34,22 @@ const router = Router();
 // Protect all admin routes with authentication
 router.use(authenticate);
 
-// KPIs & Analytics (Super Admin & Finance Admin)
+// KPIs & Analytics (Super Admin & Admin)
 router.get(
   '/kpis',
-  requireRole(UserRole.SUPER_ADMIN, UserRole.FINANCE_ADMIN),
+  requireRole(UserRole.SUPER_ADMIN, UserRole.ADMIN),
   AdminController.getKpis
 );
 
-// User Management (Part 3 #1: Admin & Finance ONLY — Support Agents are strictly scoped to chatting member only!)
+// User Management (Super Admin & Admin ONLY — Support Agents are strictly scoped to chatting member only!)
 router.get(
   '/users',
-  requireRole(UserRole.SUPER_ADMIN, UserRole.FINANCE_ADMIN),
+  requireRole(UserRole.SUPER_ADMIN, UserRole.ADMIN),
   AdminController.getUsers
 );
 router.get(
   '/users/ip-groups',
-  requireRole(UserRole.SUPER_ADMIN, UserRole.FINANCE_ADMIN),
+  requireRole(UserRole.SUPER_ADMIN, UserRole.ADMIN),
   async (req, res, next) => {
     try {
       const search = req.query.search as string | undefined;
@@ -62,7 +62,7 @@ router.get(
 );
 router.post(
   '/users/:id/message',
-  requireRole(UserRole.SUPER_ADMIN, UserRole.FINANCE_ADMIN),
+  requireRole(UserRole.SUPER_ADMIN, UserRole.ADMIN),
   async (req, res, next) => {
     try {
       const dm = await AdminService.sendDirectMessageToUser(
@@ -81,7 +81,7 @@ router.post(
 );
 router.get(
   '/users/:id/messages',
-  requireRole(UserRole.SUPER_ADMIN, UserRole.FINANCE_ADMIN),
+  requireRole(UserRole.SUPER_ADMIN, UserRole.ADMIN),
   async (req, res, next) => {
     try {
       const msgs = await AdminService.getDirectMessagesForUser(req.params.id);
@@ -93,7 +93,7 @@ router.get(
 );
 router.get(
   '/users/:userId/financial-dossier',
-  requireRole(UserRole.SUPER_ADMIN, UserRole.FINANCE_ADMIN),
+  requireRole(UserRole.SUPER_ADMIN, UserRole.ADMIN),
   AdminController.getUserFinancialDossier
 );
 router.patch(
@@ -103,58 +103,68 @@ router.patch(
   AdminController.updateUserStatus
 );
 
-// Finance Review: Deposits (Super Admin & Finance Admin ONLY. Support excluded!)
+// Finance Review: Deposits (Super Admin & Admin ONLY. Support excluded!)
 router.get(
   '/deposits',
-  requireRole(UserRole.SUPER_ADMIN, UserRole.FINANCE_ADMIN),
+  requireRole(UserRole.SUPER_ADMIN, UserRole.ADMIN),
   AdminController.getDeposits
 );
 router.post(
   '/deposits/:id/review',
-  requireRole(UserRole.SUPER_ADMIN, UserRole.FINANCE_ADMIN),
+  requireRole(UserRole.SUPER_ADMIN, UserRole.ADMIN),
   validateRequest(reviewDepositSchema),
   AdminController.reviewDeposit
 );
 
-// Finance Review: Withdrawals (Super Admin & Finance Admin ONLY)
+// Finance Review: Withdrawals (Super Admin & Admin ONLY)
 router.get(
   '/withdrawals',
-  requireRole(UserRole.SUPER_ADMIN, UserRole.FINANCE_ADMIN),
+  requireRole(UserRole.SUPER_ADMIN, UserRole.ADMIN),
   AdminController.getWithdrawals
 );
 router.post(
   '/withdrawals/:id/review',
-  requireRole(UserRole.SUPER_ADMIN, UserRole.FINANCE_ADMIN),
+  requireRole(UserRole.SUPER_ADMIN, UserRole.ADMIN),
   validateRequest(reviewWithdrawalSchema),
   AdminController.reviewWithdrawal
 );
 
-// Payment Channels Management (Create, Edit, List, Delete - Super Admin & Finance Admin)
+// Payment Channels Management (SUPER_ADMIN ONLY — Item #7 & #13)
+router.get(
+  '/payment-methods/logs',
+  requireRole(UserRole.SUPER_ADMIN),
+  async (req, res, next) => {
+    try {
+      const logs = await PaymentService.getPaymentMethodLogs(60);
+      res.json({ success: true, data: logs });
+    } catch (err) { next(err); }
+  }
+);
 router.get(
   '/payment-methods',
-  requireRole(UserRole.SUPER_ADMIN, UserRole.FINANCE_ADMIN),
+  requireRole(UserRole.SUPER_ADMIN),
   AdminController.getPaymentMethods
 );
 router.post(
   '/payment-methods',
-  requireRole(UserRole.SUPER_ADMIN, UserRole.FINANCE_ADMIN),
+  requireRole(UserRole.SUPER_ADMIN),
   AdminController.createPaymentMethod
 );
 router.put(
   '/payment-methods/:id',
-  requireRole(UserRole.SUPER_ADMIN, UserRole.FINANCE_ADMIN),
+  requireRole(UserRole.SUPER_ADMIN),
   AdminController.updatePaymentMethod
 );
 router.delete(
   '/payment-methods/:id',
-  requireRole(UserRole.SUPER_ADMIN, UserRole.FINANCE_ADMIN),
+  requireRole(UserRole.SUPER_ADMIN),
   AdminController.deletePaymentMethod
 );
 
-// Wallet Management (Manual Credit/Debit Adjustment with Ledger & Audit Trail)
+// Wallet Management (Manual Credit/Debit Adjustment — SUPER_ADMIN ONLY, Item #7)
 router.post(
   '/wallets/adjust',
-  requireRole(UserRole.SUPER_ADMIN, UserRole.FINANCE_ADMIN),
+  requireRole(UserRole.SUPER_ADMIN),
   async (req, res, next) => {
     try {
       const result = await AdminService.adjustUserWallet(req.user!.userId, req.body);
@@ -168,29 +178,43 @@ router.post(
   }
 );
 
-// Packages & Access CRUD Management
-router.get('/packages', requireRole(UserRole.SUPER_ADMIN, UserRole.CONTENT_ADMIN), async (req, res, next) => {
+// Packages & Access CRUD Management (SUPER_ADMIN ONLY — static routes MUST precede /:id!)
+router.put('/packages/reward-matrix', requireRole(UserRole.SUPER_ADMIN), async (req, res, next) => {
+  try {
+    const results = await PackageService.updateVideoRewardMatrix(req.user!.userId, req.body.matrix || req.body);
+    res.json({ success: true, data: results, message: 'Per-plan video reward percentages saved!' });
+  } catch (err) { next(err); }
+});
+
+router.post('/packages/settle-daily-bonuses', requireRole(UserRole.SUPER_ADMIN), async (req, res, next) => {
+  try {
+    const result = await PackageService.settlePackageDailyBonuses(req.user!.userId);
+    res.json({ success: true, data: result, message: `Daily package bonuses settled for ${result.settledCount} members.` });
+  } catch (err) { next(err); }
+});
+
+router.get('/packages', requireRole(UserRole.SUPER_ADMIN), async (req, res, next) => {
   try {
     const pkgs = await PackageService.getAllPackages(false);
     res.json({ success: true, data: pkgs });
   } catch (err) { next(err); }
 });
 
-router.post('/packages', requireRole(UserRole.SUPER_ADMIN, UserRole.CONTENT_ADMIN), async (req, res, next) => {
+router.post('/packages', requireRole(UserRole.SUPER_ADMIN), async (req, res, next) => {
   try {
     const pkg = await PackageService.createPackage(req.user!.userId, req.body);
     res.status(201).json({ success: true, data: pkg, message: 'Package created successfully.' });
   } catch (err) { next(err); }
 });
 
-router.put('/packages/:id', requireRole(UserRole.SUPER_ADMIN, UserRole.CONTENT_ADMIN), async (req, res, next) => {
+router.put('/packages/:id', requireRole(UserRole.SUPER_ADMIN), async (req, res, next) => {
   try {
     const pkg = await PackageService.updatePackage(req.user!.userId, req.params.id, req.body);
     res.json({ success: true, data: pkg, message: 'Package updated successfully.' });
   } catch (err) { next(err); }
 });
 
-router.delete('/packages/:id', requireRole(UserRole.SUPER_ADMIN, UserRole.CONTENT_ADMIN), async (req, res, next) => {
+router.delete('/packages/:id', requireRole(UserRole.SUPER_ADMIN), async (req, res, next) => {
   try {
     const pkg = await PackageService.deletePackage(req.user!.userId, req.params.id);
     res.json({ success: true, data: pkg, message: 'Package removed/deactivated.' });
@@ -257,8 +281,8 @@ router.put('/landing-content', requireRole(UserRole.SUPER_ADMIN), async (req, re
   } catch (err) { next(err); }
 });
 
-// Financial & Operational Reports
-router.get('/reports', requireRole(UserRole.SUPER_ADMIN, UserRole.FINANCE_ADMIN), async (req, res, next) => {
+// Financial & Operational Reports (Super Admin ONLY)
+router.get('/reports', requireRole(UserRole.SUPER_ADMIN), async (req, res, next) => {
   try {
     const report = await AdminService.getReportsSummary(req.query.from as string, req.query.to as string);
     res.json({ success: true, data: report });
@@ -280,29 +304,29 @@ router.get('/audit-logs', requireRole(UserRole.SUPER_ADMIN), AdminController.get
 // Live Chat & Support Ticket Desk & Agent Management
 router.get(
   '/support/conversations',
-  requireRole(UserRole.SUPER_ADMIN, UserRole.SUPPORT_AGENT, UserRole.FINANCE_ADMIN),
+  requireRole(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.SUPPORT_AGENT),
   SupportController.adminGetConversations
 );
 router.get(
   '/support/conversations/:id',
-  requireRole(UserRole.SUPER_ADMIN, UserRole.SUPPORT_AGENT, UserRole.FINANCE_ADMIN),
+  requireRole(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.SUPPORT_AGENT),
   SupportController.adminGetConversation
 );
 router.post(
   '/support/conversations/:id/reply',
-  requireRole(UserRole.SUPER_ADMIN, UserRole.SUPPORT_AGENT),
+  requireRole(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.SUPPORT_AGENT),
   validateRequest(adminReplySchema),
   SupportController.adminReply
 );
 router.patch(
   '/support/conversations/:id/status',
-  requireRole(UserRole.SUPER_ADMIN, UserRole.SUPPORT_AGENT),
+  requireRole(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.SUPPORT_AGENT),
   validateRequest(adminStatusSchema),
   SupportController.adminUpdateStatus
 );
 router.post(
   '/support/conversations/:id/escalate-to-admin',
-  requireRole(UserRole.SUPER_ADMIN, UserRole.SUPPORT_AGENT),
+  requireRole(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.SUPPORT_AGENT),
   SupportController.adminEscalateToSuperAdmin
 );
 router.patch(
@@ -368,7 +392,7 @@ router.post('/support/agents/:id/reset-password', requireRole(UserRole.SUPER_ADM
   }
 });
 
-router.put('/support/agent-status', requireRole(UserRole.SUPER_ADMIN, UserRole.SUPPORT_AGENT), async (req, res, next) => {
+router.put('/support/agent-status', requireRole(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.SUPPORT_AGENT), async (req, res, next) => {
   try {
     const { status } = req.body;
     const result = await AdminService.updateAgentAvailability(req.user!.userId, status);
@@ -379,7 +403,7 @@ router.put('/support/agent-status', requireRole(UserRole.SUPER_ADMIN, UserRole.S
 // Part 3 #1: Scoped Read-Only Member Summary for the currently chatting member ONLY
 router.get(
   '/support/conversations/:id/member-summary',
-  requireRole(UserRole.SUPER_ADMIN, UserRole.SUPPORT_AGENT),
+  requireRole(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.SUPPORT_AGENT),
   async (req, res, next) => {
     try {
       const summary = await SupportService.getChattingMemberSummary(req.params.id);
@@ -419,10 +443,10 @@ router.post('/referrals/settle-daily', requireRole(UserRole.SUPER_ADMIN), async 
   }
 });
 
-// Part 6: Server-side Video Duration Probe (MP4 mvhd / YouTube)
+// Part 6: Server-side Video Duration Probe (MP4 mvhd / YouTube) — SUPER_ADMIN ONLY
 router.post(
   '/videos/probe-duration',
-  requireRole(UserRole.SUPER_ADMIN, UserRole.CONTENT_ADMIN),
+  requireRole(UserRole.SUPER_ADMIN),
   async (req, res) => {
     try {
       const url = typeof req.body?.videoUrl === 'string' ? req.body.videoUrl.trim() : '';
@@ -437,27 +461,27 @@ router.post(
   }
 );
 
-// Video Management & User Assignments (Super Admin & Content Admin)
+// Video Management & User Assignments (SUPER_ADMIN ONLY)
 router.get(
   '/videos',
-  requireRole(UserRole.SUPER_ADMIN, UserRole.CONTENT_ADMIN),
+  requireRole(UserRole.SUPER_ADMIN),
   AdminVideoController.getVideos
 );
 router.post(
   '/videos',
-  requireRole(UserRole.SUPER_ADMIN, UserRole.CONTENT_ADMIN),
+  requireRole(UserRole.SUPER_ADMIN),
   validateRequest(createVideoSchema),
   AdminVideoController.createVideo
 );
 router.put(
   '/videos/:id',
-  requireRole(UserRole.SUPER_ADMIN, UserRole.CONTENT_ADMIN),
+  requireRole(UserRole.SUPER_ADMIN),
   validateRequest(updateVideoSchema),
   AdminVideoController.updateVideo
 );
 router.delete(
   '/videos/:id',
-  requireRole(UserRole.SUPER_ADMIN, UserRole.CONTENT_ADMIN),
+  requireRole(UserRole.SUPER_ADMIN),
   AdminVideoController.deleteVideo
 );
 
@@ -514,7 +538,7 @@ router.post('/users/:id/level', requireRole(UserRole.SUPER_ADMIN), async (req, r
 });
 
 // Account Lock / Unlock Presets
-router.post('/users/:id/lock', requireRole(UserRole.SUPER_ADMIN, UserRole.FINANCE_ADMIN), async (req, res, next) => {
+router.post('/users/:id/lock', requireRole(UserRole.SUPER_ADMIN, UserRole.ADMIN), async (req, res, next) => {
   try {
     const { durationDays, reason } = req.body;
     const result = await AccountLevelService.lockUserAccount(
@@ -526,7 +550,7 @@ router.post('/users/:id/lock', requireRole(UserRole.SUPER_ADMIN, UserRole.FINANC
     res.json({ success: true, data: result });
   } catch (err) { next(err); }
 });
-router.post('/users/:id/unlock', requireRole(UserRole.SUPER_ADMIN, UserRole.FINANCE_ADMIN), async (req, res, next) => {
+router.post('/users/:id/unlock', requireRole(UserRole.SUPER_ADMIN, UserRole.ADMIN), async (req, res, next) => {
   try {
     const { reason } = req.body;
     const result = await AccountLevelService.unlockUserAccount(
@@ -557,8 +581,8 @@ router.post('/users/:id/role', requireRole(UserRole.SUPER_ADMIN), async (req, re
   }
 });
 
-// Daily Level Bonus Batch Execution & History
-router.get('/bonuses/batches', requireRole(UserRole.SUPER_ADMIN, UserRole.FINANCE_ADMIN), async (req, res, next) => {
+// Daily Level Bonus Batch Execution & History (SUPER_ADMIN ONLY)
+router.get('/bonuses/batches', requireRole(UserRole.SUPER_ADMIN), async (req, res, next) => {
   try {
     const data = await AccountLevelService.getDailyBonusBatches();
     res.json({ success: true, data });
@@ -572,43 +596,43 @@ router.post('/bonuses/daily-batch', requireRole(UserRole.SUPER_ADMIN), async (re
   } catch (err) { next(err); }
 });
 
-// Live Activity Popups Management (Part 2 #6)
-router.get('/live-popups', requireRole(UserRole.SUPER_ADMIN, UserRole.CONTENT_ADMIN), async (req, res, next) => {
+// Live Activity Popups Management (SUPER_ADMIN ONLY)
+router.get('/live-popups', requireRole(UserRole.SUPER_ADMIN), async (req, res, next) => {
   try {
     const data = await AdminService.getLivePopups(false);
     res.json({ success: true, data });
   } catch (err) { next(err); }
 });
 
-router.post('/live-popups', requireRole(UserRole.SUPER_ADMIN, UserRole.CONTENT_ADMIN), async (req, res, next) => {
+router.post('/live-popups', requireRole(UserRole.SUPER_ADMIN), async (req, res, next) => {
   try {
     const item = await AdminService.createLivePopup(req.user!.userId, req.body);
     res.status(201).json({ success: true, data: item, message: 'Live activity popup added.' });
   } catch (err) { next(err); }
 });
 
-router.put('/live-popups/settings', requireRole(UserRole.SUPER_ADMIN, UserRole.CONTENT_ADMIN), async (req, res, next) => {
+router.put('/live-popups/settings', requireRole(UserRole.SUPER_ADMIN), async (req, res, next) => {
   try {
     const settings = await AdminService.updateLivePopupSettings(req.user!.userId, req.body);
     res.json({ success: true, data: settings, message: 'Live activity popup settings saved.' });
   } catch (err) { next(err); }
 });
 
-router.put('/live-popups/:id', requireRole(UserRole.SUPER_ADMIN, UserRole.CONTENT_ADMIN), async (req, res, next) => {
+router.put('/live-popups/:id', requireRole(UserRole.SUPER_ADMIN), async (req, res, next) => {
   try {
     const item = await AdminService.updateLivePopup(req.user!.userId, req.params.id, req.body);
     res.json({ success: true, data: item, message: 'Live activity popup updated.' });
   } catch (err) { next(err); }
 });
 
-router.delete('/live-popups/:id', requireRole(UserRole.SUPER_ADMIN, UserRole.CONTENT_ADMIN), async (req, res, next) => {
+router.delete('/live-popups/:id', requireRole(UserRole.SUPER_ADMIN), async (req, res, next) => {
   try {
     await AdminService.deleteLivePopup(req.user!.userId, req.params.id);
     res.json({ success: true, message: 'Live activity popup deleted.' });
   } catch (err) { next(err); }
 });
 
-router.put('/live-popups-settings', requireRole(UserRole.SUPER_ADMIN, UserRole.CONTENT_ADMIN), async (req, res, next) => {
+router.put('/live-popups-settings', requireRole(UserRole.SUPER_ADMIN), async (req, res, next) => {
   try {
     const settings = await AdminService.updateLivePopupSettings(req.user!.userId, req.body);
     res.json({ success: true, data: settings, message: 'Live activity popup settings saved.' });
@@ -626,7 +650,7 @@ router.delete('/users/:id', requireRole(UserRole.SUPER_ADMIN), async (req, res, 
 });
 
 // Item #23: Admin / Super Admin Password Powers
-router.post('/users/:id/password', requireRole(UserRole.SUPER_ADMIN, UserRole.FINANCE_ADMIN, UserRole.CONTENT_ADMIN), async (req, res, next) => {
+router.post('/users/:id/password', requireRole(UserRole.SUPER_ADMIN, UserRole.ADMIN), async (req, res, next) => {
   try {
     const nextPw = req.body.newPassword || req.body.password;
     const result = await AdminService.adminChangeUserPassword(
@@ -639,30 +663,6 @@ router.post('/users/:id/password', requireRole(UserRole.SUPER_ADMIN, UserRole.FI
   } catch (err: any) {
     res.status(err.statusCode || 400).json({ success: false, error: { message: err.message || 'Failed to update password.' } });
   }
-});
-
-// Item #6: Super Admin-only Per-Plan, Per-Video Reward % Matrix
-router.put('/packages/reward-matrix', requireRole(UserRole.SUPER_ADMIN), async (req, res, next) => {
-  try {
-    const results = await PackageService.updateVideoRewardMatrix(req.user!.userId, req.body.matrix || req.body);
-    res.json({ success: true, data: results, message: 'Per-plan video reward percentages saved!' });
-  } catch (err) { next(err); }
-});
-
-// Item #7: Per-Package Daily Bonus Settlement Trigger
-router.post('/packages/settle-daily-bonuses', requireRole(UserRole.SUPER_ADMIN), async (req, res, next) => {
-  try {
-    const result = await PackageService.settlePackageDailyBonuses(req.user!.userId);
-    res.json({ success: true, data: result, message: `Daily package bonuses settled for ${result.settledCount} members.` });
-  } catch (err) { next(err); }
-});
-
-// Item #47c: Payment Channel Change Logs
-router.get('/payment-methods/logs', requireRole(UserRole.SUPER_ADMIN, UserRole.FINANCE_ADMIN), async (req, res, next) => {
-  try {
-    const logs = await PaymentService.getPaymentMethodLogs(60);
-    res.json({ success: true, data: logs });
-  } catch (err) { next(err); }
 });
 
 // Item #3: Automatic Credit for All New Users (Super Admin Only)
@@ -695,44 +695,44 @@ router.put('/settings/chat-retention', requireRole(UserRole.SUPER_ADMIN), async 
   } catch (err) { next(err); }
 });
 
-// Item #32: Community Buttons Management
-router.get('/settings/community-buttons', requireRole(UserRole.SUPER_ADMIN, UserRole.CONTENT_ADMIN), async (req, res, next) => {
+// Item #32: Community Buttons Management (SUPER_ADMIN ONLY)
+router.get('/settings/community-buttons', requireRole(UserRole.SUPER_ADMIN), async (req, res, next) => {
   try {
     const buttons = await AdminService.getCommunityButtons(false);
     res.json({ success: true, data: buttons });
   } catch (err) { next(err); }
 });
 
-router.put('/settings/community-buttons', requireRole(UserRole.SUPER_ADMIN, UserRole.CONTENT_ADMIN), async (req, res, next) => {
+router.put('/settings/community-buttons', requireRole(UserRole.SUPER_ADMIN), async (req, res, next) => {
   try {
     const buttons = await AdminService.updateCommunityButtons(req.user!.userId, req.body.buttons || req.body);
     res.json({ success: true, data: buttons, message: 'Community buttons saved.' });
   } catch (err) { next(err); }
 });
 
-// Item #29: Support AI Bot Knowledge Base CRUD
-router.get('/support/bot-knowledge', requireRole(UserRole.SUPER_ADMIN, UserRole.FINANCE_ADMIN, UserRole.CONTENT_ADMIN), async (req, res, next) => {
+// Item #29: Support AI Bot Knowledge Base CRUD (Super Admin & Admin)
+router.get('/support/bot-knowledge', requireRole(UserRole.SUPER_ADMIN, UserRole.ADMIN), async (req, res, next) => {
   try {
     const items = await AdminService.getBotKnowledge();
     res.json({ success: true, data: items });
   } catch (err) { next(err); }
 });
 
-router.post('/support/bot-knowledge', requireRole(UserRole.SUPER_ADMIN, UserRole.FINANCE_ADMIN, UserRole.CONTENT_ADMIN), async (req, res, next) => {
+router.post('/support/bot-knowledge', requireRole(UserRole.SUPER_ADMIN, UserRole.ADMIN), async (req, res, next) => {
   try {
     const item = await AdminService.createBotKnowledge(req.user!.userId, req.body);
     res.status(201).json({ success: true, data: item, message: 'Bot knowledge entry added.' });
   } catch (err) { next(err); }
 });
 
-router.put('/support/bot-knowledge/:id', requireRole(UserRole.SUPER_ADMIN, UserRole.FINANCE_ADMIN, UserRole.CONTENT_ADMIN), async (req, res, next) => {
+router.put('/support/bot-knowledge/:id', requireRole(UserRole.SUPER_ADMIN, UserRole.ADMIN), async (req, res, next) => {
   try {
     const item = await AdminService.updateBotKnowledge(req.params.id, req.body);
     res.json({ success: true, data: item, message: 'Bot knowledge entry updated.' });
   } catch (err) { next(err); }
 });
 
-router.delete('/support/bot-knowledge/:id', requireRole(UserRole.SUPER_ADMIN, UserRole.FINANCE_ADMIN, UserRole.CONTENT_ADMIN), async (req, res, next) => {
+router.delete('/support/bot-knowledge/:id', requireRole(UserRole.SUPER_ADMIN, UserRole.ADMIN), async (req, res, next) => {
   try {
     await AdminService.deleteBotKnowledge(req.params.id);
     res.json({ success: true, message: 'Bot knowledge entry deleted.' });
@@ -740,7 +740,7 @@ router.delete('/support/bot-knowledge/:id', requireRole(UserRole.SUPER_ADMIN, Us
 });
 
 // Item #30: Customer Questions Section (questions only + username)
-router.get('/support/customer-questions', requireRole(UserRole.SUPER_ADMIN, UserRole.FINANCE_ADMIN, UserRole.CONTENT_ADMIN, UserRole.SUPPORT_AGENT), async (req, res, next) => {
+router.get('/support/customer-questions', requireRole(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.SUPPORT_AGENT), async (req, res, next) => {
   try {
     const items = await AdminService.getCustomerQuestions(req.query.search as string | undefined);
     res.json({ success: true, data: items });

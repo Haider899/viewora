@@ -128,6 +128,7 @@ class ApiClient {
     return this.request<{
       defaultTheme: 'orange' | 'green';
       authBannerImageUrl: string;
+      authBannerHidden?: boolean;
       referralBannerImageUrl?: string;
       companyInfoEnabled?: boolean;
       companyInfoButtonText?: string;

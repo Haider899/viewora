@@ -30,6 +30,7 @@ export const LoginPage: React.FC<LoginProps> = ({ navigate }) => {
   const { login, logout } = useAuth();
   const {
     authBannerImageUrl,
+    authBannerHidden,
     companyInfoEnabled,
     companyInfoButtonText,
     authBottomBannerImageUrl,
@@ -145,25 +146,25 @@ export const LoginPage: React.FC<LoginProps> = ({ navigate }) => {
     try {
       const loggedInUser = await login({ email: email.trim(), password });
 
-      const isStaffOrAdmin = [
-        'SUPER_ADMIN',
-        'FINANCE_ADMIN',
-        'CONTENT_ADMIN',
-        'SUPPORT_AGENT',
-      ].includes(loggedInUser.role);
+      const isAdminRole = ['SUPER_ADMIN', 'ADMIN', 'FINANCE_ADMIN', 'CONTENT_ADMIN'].includes(
+        loggedInUser.role
+      );
+      const isStaffOrAdmin = isAdminRole || loggedInUser.role === 'SUPPORT_AGENT';
 
       if (isAdminPortal && !isStaffOrAdmin) {
         logout();
         setErrorMsg('Member accounts cannot sign in through the Administrator Gateway.');
         return;
       }
-      if (!isAdminPortal && isStaffOrAdmin) {
+      // Retest Item #7: Allow Support Agents to stay logged in cleanly on BOTH the member site and Admin Portal!
+      // Only block SUPER_ADMIN / ADMIN from member portal if desired — Support Agents work seamlessly from either login screen.
+      if (!isAdminPortal && isAdminRole) {
         logout();
-        setErrorMsg('Please use the Administrator Portal to sign in with staff credentials.');
+        setErrorMsg('Please use the Administrator Portal to sign in with admin credentials.');
         return;
       }
-
-      navigate('home');
+      // Do NOT call navigate('home') here — AppContent automatically renders the user/support/admin portal,
+      // and when signing out later, currentRoute stays cleanly on 'login' (Retest Item #10)!
     } catch (err: any) {
       setErrorMsg(err.message || 'Invalid email or password.');
     } finally {
@@ -395,8 +396,8 @@ export const LoginPage: React.FC<LoginProps> = ({ navigate }) => {
           </div>
         </div>
 
-        {/* Top Banner Image (Admin-editable via CMS — Part 1 #3) or Default Stylized Hero */}
-        {authBannerImageUrl ? (
+        {/* Top Banner Image (Admin-editable via CMS — Retest Item #5: supports Custom, Hidden/Removed, or Default) */}
+        {!authBannerHidden && (authBannerImageUrl ? (
           <div className="relative rounded-3xl overflow-hidden border border-orange-200/70 shadow-sm bg-white">
             <img
               src={authBannerImageUrl}
@@ -441,7 +442,7 @@ export const LoginPage: React.FC<LoginProps> = ({ navigate }) => {
               </div>
             </div>
           </div>
-        )}
+        ))}
 
         {/* Floating White Login Card */}
         <form

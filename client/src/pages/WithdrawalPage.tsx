@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import api from '../services/api.js';
 import { useAuth } from '../context/AuthContext.js';
-import { WithdrawalRequest } from '../types/index.js';
+import { PaymentMethod, WithdrawalRequest } from '../types/index.js';
 import { useToast } from '../components/ToastProvider.js';
 import {
   formatDateTime,
@@ -18,6 +18,8 @@ import {
   Copy,
   Check,
   RefreshCw,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 
 interface WithdrawalProps {
@@ -25,6 +27,18 @@ interface WithdrawalProps {
 }
 
 const MIN_WITHDRAWAL_USD = 10;
+
+const CURRENCY_TO_COUNTRY: Record<string, string> = {
+  PKR: 'Pakistan',
+  INR: 'India',
+  BDT: 'Bangladesh',
+  QAR: 'Qatar',
+  OMR: 'Oman',
+  BHD: 'Bahrain',
+  AED: 'UAE',
+  SAR: 'Saudi Arabia',
+  KWD: 'Kuwait',
+};
 
 const LOCAL_BANK_COUNTRIES = [
   'Pakistan',
@@ -37,6 +51,30 @@ const LOCAL_BANK_COUNTRIES = [
   'Saudi Arabia',
   'Kuwait',
 ];
+
+function inferChannelPayoutMeta(channel: PaymentMethod): {
+  payoutMethod: 'CRYPTO_USDT' | 'BINANCE' | 'LOCAL_BANK' | 'USD_BANK_WIRE';
+  countryLabel: string;
+  defaultCountry: string;
+} {
+  const hay = `${channel.code || ''} ${channel.name || ''}`.toLowerCase();
+  const curr = (channel.currency || 'USD').toUpperCase();
+  if (hay.includes('usdt') || hay.includes('trc') || hay.includes('crypto')) {
+    return { payoutMethod: 'CRYPTO_USDT', countryLabel: 'Crypto · USD', defaultCountry: '' };
+  }
+  if (hay.includes('binance')) {
+    return { payoutMethod: 'BINANCE', countryLabel: 'Binance · USD', defaultCountry: '' };
+  }
+  if (curr !== 'USD') {
+    const mappedCountry = CURRENCY_TO_COUNTRY[curr] || 'Local Bank';
+    return {
+      payoutMethod: 'LOCAL_BANK',
+      countryLabel: `${mappedCountry} · ${curr}`,
+      defaultCountry: CURRENCY_TO_COUNTRY[curr] || 'Pakistan',
+    };
+  }
+  return { payoutMethod: 'USD_BANK_WIRE', countryLabel: 'Bank Wire · USD', defaultCountry: '' };
+}
 
 function validatePayoutAddressClient(
   payoutMethod: string,
@@ -79,7 +117,9 @@ export const WithdrawalPage: React.FC<WithdrawalProps> = () => {
   const { user, wallet, refreshWallet, refreshUser } = useAuth();
   const { showToast } = useToast();
 
-  // Part 3 #8 & S2: Auto-fill saved payout details (including Local Bank Country & Bank Name)
+  // Retest Item #14: Show ONLY Super Admin-added active payment channels, collapsed until user clicks one!
+  const [channels, setChannels] = useState<PaymentMethod[]>([]);
+  const [selectedChannel, setSelectedChannel] = useState<PaymentMethod | null>(null);
   const [payoutMethod, setPayoutMethod] = useState(user?.savedPayoutMethod || 'CRYPTO_USDT');
   const [country, setCountry] = useState(user?.savedCountry || 'Pakistan');
   const [bankName, setBankName] = useState(user?.savedBankName || '');
@@ -99,13 +139,23 @@ export const WithdrawalPage: React.FC<WithdrawalProps> = () => {
     if (isManual) setRefreshing(true);
     else setLoading(true);
     try {
-      const res = await api.getMyWithdrawals();
+      const [res, methodsRes] = await Promise.all([
+        api.getMyWithdrawals(),
+        api.getPaymentMethods(),
+      ]);
       if (res.success && res.data) {
         setWithdrawals(res.data);
       }
+      if (methodsRes.success && Array.isArray(methodsRes.data)) {
+        const active = methodsRes.data.filter((m: PaymentMethod) => m.isActive);
+        setChannels(active);
+        setSelectedChannel((prev) =>
+          prev && active.some((c: PaymentMethod) => c.id === prev.id) ? prev : null
+        );
+      }
       if (isManual) {
         await refreshWallet();
-        showToast('Withdrawal status refreshed.', 'success');
+        showToast('Withdrawal channels and status refreshed.', 'success');
       }
     } catch (err) {
       console.error('Failed to load withdrawals:', err);
@@ -120,13 +170,39 @@ export const WithdrawalPage: React.FC<WithdrawalProps> = () => {
     fetchWithdrawalData(false);
   }, []);
 
-  useEffect(() => {
-    if (user?.savedPayoutMethod) setPayoutMethod(user.savedPayoutMethod);
-    if (user?.savedCountry) setCountry(user.savedCountry);
-    if (user?.savedBankName) setBankName(user.savedBankName);
-    if (user?.savedAccountTitle) setAccountTitle(user.savedAccountTitle);
-    if (user?.savedAccountNumber) setAccountNumber(user.savedAccountNumber);
-  }, [user?.savedPayoutMethod, user?.savedCountry, user?.savedBankName, user?.savedAccountTitle, user?.savedAccountNumber]);
+  const handleToggleChannel = (channel: PaymentMethod) => {
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    setFieldErrors({});
+    if (selectedChannel?.id === channel.id) {
+      setSelectedChannel(null);
+      return;
+    }
+    setSelectedChannel(channel);
+    const meta = inferChannelPayoutMeta(channel);
+    setPayoutMethod(meta.payoutMethod);
+    if (meta.payoutMethod === 'LOCAL_BANK') {
+      setCountry(
+        user?.savedPayoutMethod === 'LOCAL_BANK' && user?.savedCountry
+          ? user.savedCountry
+          : meta.defaultCountry || 'Pakistan'
+      );
+      setBankName(
+        user?.savedPayoutMethod === 'LOCAL_BANK' && user?.savedBankName
+          ? user.savedBankName
+          : channel.name
+      );
+    } else {
+      setCountry('');
+      setBankName('');
+    }
+    setAccountTitle(user?.savedAccountTitle || user?.fullName || '');
+    setAccountNumber(
+      user?.savedPayoutMethod === meta.payoutMethod && user?.savedAccountNumber
+        ? user.savedAccountNumber
+        : ''
+    );
+  };
 
   // Item #1: Unified "My Earnings" withdrawable balance (Video Ad Rewards + Referrals + Bonuses pooled together!)
   const videoRewardsCents = wallet?.USD?.videoRewardsCents ?? 0;
@@ -228,9 +304,9 @@ export const WithdrawalPage: React.FC<WithdrawalProps> = () => {
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-      {/* Left: Request Form (consistent left-form / right-history layout) */}
-      <div className="lg:col-span-6">
-        <form onSubmit={handleWithdrawalSubmit} noValidate className="card-white p-6 space-y-5">
+      {/* Left: My Earnings + Admin-Added Payout Channels Accordion (Retest Item #14) */}
+      <div className="lg:col-span-6 space-y-5">
+        <div className="card-white p-6 space-y-5">
           <div>
             <h3 className="text-base font-bold text-slate-900">Request a USD Payout</h3>
             <p className="text-xs text-slate-500 mt-0.5">
@@ -269,213 +345,277 @@ export const WithdrawalPage: React.FC<WithdrawalProps> = () => {
             </p>
           </div>
 
-          {/* Payout Method (USDT TRC-20, Binance, USD Bank Wire, Local Bank — S2) */}
-          <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1.5">
-              Payout Channel <span className="text-rose-600">*</span>
-            </label>
-            <select
-              value={payoutMethod}
-              onChange={(e) => setPayoutMethod(e.target.value)}
-              className="w-full h-10 bg-slate-50 border border-slate-200 rounded-[10px] px-3.5 text-xs font-semibold text-slate-900 focus:border-orange-500"
-            >
-              <option value="CRYPTO_USDT">Crypto — USDT TRC-20</option>
-              <option value="BINANCE">Binance (Binance Pay / UID)</option>
-              <option value="LOCAL_BANK">Local Bank Account (PK / IN / BD / GCC)</option>
-              <option value="USD_BANK_WIRE">USD Bank Wire</option>
-            </select>
-          </div>
-
-          {/* S2: Country & Bank Name fields when Local Bank Account is selected */}
-          {payoutMethod === 'LOCAL_BANK' && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200">
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  Country <span className="text-rose-600">*</span>
-                </label>
-                <select
-                  value={country}
-                  onChange={(e) => setCountry(e.target.value)}
-                  className="w-full h-10 bg-white border border-slate-200 rounded-[10px] px-3 text-xs font-semibold text-slate-900 focus:border-orange-500"
-                >
-                  {LOCAL_BANK_COUNTRIES.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  Bank Name <span className="text-rose-600">*</span>
-                </label>
-                <input
-                  type="text"
-                  placeholder="e.g. Meezan Bank / HBL / HDFC"
-                  value={bankName}
-                  onChange={(e) => {
-                    setBankName(e.target.value);
-                    setFieldErrors((f) => ({ ...f, bank: undefined }));
-                  }}
-                  className={`w-full h-10 rounded-[10px] px-3 text-xs bg-white border text-slate-900 ${
-                    fieldErrors.bank ? 'border-rose-400 bg-rose-50/30' : 'border-slate-200 focus:border-orange-500'
-                  }`}
-                />
-                {fieldErrors.bank && (
-                  <p className="mt-1 text-[11px] text-rose-600">{fieldErrors.bank}</p>
-                )}
-              </div>
-              <p className="sm:col-span-2 text-[11px] text-slate-500">
-                Your balance is calculated in USD. Once approved, administration sends the equivalent amount directly to your local bank account.
-              </p>
-            </div>
-          )}
-
-          {/* Amount */}
-          <div>
-            <div className="flex justify-between items-center mb-1.5">
-              <label className="text-xs font-bold text-slate-700">
-                Withdrawal Amount (USD) <span className="text-rose-600">*</span>
+          {/* Retest Item #14: Admin-Added Payout Channels List — Collapsed Until Clicked! */}
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                Select Payout Channel
               </label>
-              <button
-                type="button"
-                disabled={availableBalanceCents <= 0}
-                onClick={() => {
-                  setAmountInput((availableBalanceCents / 100).toFixed(2));
-                  setFieldErrors((f) => ({ ...f, amount: undefined }));
-                }}
-                className="text-xs font-bold text-emerald-700 hover:underline disabled:opacity-40 cursor-pointer tabular-nums"
-              >
-                Use max ({formatUSD(availableBalanceCents)})
-              </button>
+              <span className="text-[11px] text-slate-400">
+                Tap a channel to enter details
+              </span>
             </div>
-            <input
-              type="number"
-              step="0.01"
-              min={MIN_WITHDRAWAL_USD}
-              placeholder={`Minimum ${MIN_WITHDRAWAL_USD}.00`}
-              value={amountInput}
-              onChange={(e) => {
-                setAmountInput(e.target.value);
-                setFieldErrors((f) => ({ ...f, amount: undefined }));
-              }}
-              className={`w-full h-11 rounded-[10px] px-3.5 text-sm font-bold tabular-nums bg-slate-50 border text-slate-900 ${
-                fieldErrors.amount ? 'border-rose-400 bg-rose-50/30' : 'border-slate-200 focus:border-emerald-500'
-              }`}
-            />
-            {fieldErrors.amount && (
-              <p className="mt-1.5 text-xs text-rose-600 flex items-center gap-1">
-                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                {fieldErrors.amount}
-              </p>
+
+            {loading ? (
+              <div className="space-y-2">
+                <div className="h-14 rounded-2xl skeleton-shimmer" />
+                <div className="h-14 rounded-2xl skeleton-shimmer" />
+              </div>
+            ) : channels.length === 0 ? (
+              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600">
+                No active payout channels are available right now. Please check back shortly or contact Support.
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {channels.map((channel) => {
+                  const isOpen = selectedChannel?.id === channel.id;
+                  const meta = inferChannelPayoutMeta(channel);
+                  return (
+                    <div
+                      key={channel.id}
+                      className={`rounded-2xl border transition-all overflow-hidden ${
+                        isOpen
+                          ? 'border-emerald-500 bg-emerald-50/30 shadow-sm'
+                          : 'border-slate-200 bg-white hover:border-slate-300'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleToggleChannel(channel)}
+                        className="w-full text-left p-4 flex items-center justify-between gap-3 cursor-pointer"
+                      >
+                        <div className="space-y-0.5">
+                          <div className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                            <span>{channel.name}</span>
+                            <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
+                              {channel.currency || 'USD'}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            {meta.countryLabel}
+                            {channel.currency && channel.currency !== 'USD' && channel.exchangeRate
+                              ? ` · 1 USD = ${channel.exchangeRate} ${channel.currency}`
+                              : ''}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span className="text-[11px] font-bold text-slate-500">
+                            {isOpen ? 'Close' : 'Withdraw'}
+                          </span>
+                          {isOpen ? (
+                            <ChevronUp className="w-4 h-4 text-emerald-600" />
+                          ) : (
+                            <ChevronDown className="w-4 h-4 text-slate-400" />
+                          )}
+                        </div>
+                      </button>
+
+                      {/* Form opens ONLY inside the clicked Admin-added channel! */}
+                      {isOpen && (
+                        <form
+                          onSubmit={handleWithdrawalSubmit}
+                          noValidate
+                          className="px-4 pb-5 pt-4 border-t border-emerald-200/70 bg-white space-y-4"
+                        >
+                          {payoutMethod === 'LOCAL_BANK' && (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                              <div>
+                                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                                  Country <span className="text-rose-600">*</span>
+                                </label>
+                                <select
+                                  value={country}
+                                  onChange={(e) => setCountry(e.target.value)}
+                                  className="w-full h-10 bg-white border border-slate-200 rounded-[10px] px-3 text-xs font-semibold text-slate-900 focus:border-orange-500"
+                                >
+                                  {LOCAL_BANK_COUNTRIES.map((c) => (
+                                    <option key={c} value={c}>
+                                      {c}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                              <div>
+                                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                                  Bank Name <span className="text-rose-600">*</span>
+                                </label>
+                                <input
+                                  type="text"
+                                  placeholder="e.g. Meezan Bank / HBL / HDFC"
+                                  value={bankName}
+                                  onChange={(e) => {
+                                    setBankName(e.target.value);
+                                    setFieldErrors((f) => ({ ...f, bank: undefined }));
+                                  }}
+                                  className={`w-full h-10 rounded-[10px] px-3 text-xs bg-white border text-slate-900 ${
+                                    fieldErrors.bank
+                                      ? 'border-rose-400 bg-rose-50/30'
+                                      : 'border-slate-200 focus:border-orange-500'
+                                  }`}
+                                />
+                                {fieldErrors.bank && (
+                                  <p className="mt-1 text-[11px] text-rose-600">{fieldErrors.bank}</p>
+                                )}
+                              </div>
+                              <p className="sm:col-span-2 text-[11px] text-slate-500">
+                                Your balance is calculated in USD. Once approved, administration sends the equivalent {channel.currency} amount directly to your local bank account.
+                              </p>
+                            </div>
+                          )}
+
+                          {/* Amount */}
+                          <div>
+                            <div className="flex justify-between items-center mb-1.5">
+                              <label className="text-xs font-bold text-slate-700">
+                                Withdrawal Amount (USD) <span className="text-rose-600">*</span>
+                              </label>
+                              <button
+                                type="button"
+                                disabled={availableBalanceCents <= 0}
+                                onClick={() => {
+                                  setAmountInput((availableBalanceCents / 100).toFixed(2));
+                                  setFieldErrors((f) => ({ ...f, amount: undefined }));
+                                }}
+                                className="text-xs font-bold text-emerald-700 hover:underline disabled:opacity-40 cursor-pointer tabular-nums"
+                              >
+                                Use max ({formatUSD(availableBalanceCents)})
+                              </button>
+                            </div>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min={MIN_WITHDRAWAL_USD}
+                              placeholder={`Minimum ${MIN_WITHDRAWAL_USD}.00`}
+                              value={amountInput}
+                              onChange={(e) => {
+                                setAmountInput(e.target.value);
+                                setFieldErrors((f) => ({ ...f, amount: undefined }));
+                              }}
+                              className={`w-full h-11 rounded-[10px] px-3.5 text-sm font-bold tabular-nums bg-slate-50 border text-slate-900 ${
+                                fieldErrors.amount
+                                  ? 'border-rose-400 bg-rose-50/30'
+                                  : 'border-slate-200 focus:border-emerald-500'
+                              }`}
+                            />
+                            {fieldErrors.amount && (
+                              <p className="mt-1.5 text-xs text-rose-600 flex items-center gap-1">
+                                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                                {fieldErrors.amount}
+                              </p>
+                            )}
+                          </div>
+
+                          {/* Beneficiary Name */}
+                          <div>
+                            <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                              Account Holder Name <span className="text-rose-600">*</span>
+                            </label>
+                            <input
+                              type="text"
+                              placeholder="Full name on receiving account"
+                              value={accountTitle}
+                              onChange={(e) => {
+                                setAccountTitle(e.target.value);
+                                setFieldErrors((f) => ({ ...f, title: undefined }));
+                              }}
+                              className={`w-full h-10 rounded-[10px] px-3.5 text-xs bg-slate-50 border text-slate-900 ${
+                                fieldErrors.title
+                                  ? 'border-rose-400 bg-rose-50/30'
+                                  : 'border-slate-200 focus:border-emerald-500'
+                              }`}
+                            />
+                            {fieldErrors.title && (
+                              <p className="mt-1.5 text-xs text-rose-600 flex items-center gap-1">
+                                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                                {fieldErrors.title}
+                              </p>
+                            )}
+                          </div>
+
+                          {/* Destination Address */}
+                          <div>
+                            <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                              {payoutMethod === 'CRYPTO_USDT'
+                                ? 'USDT TRC-20 Wallet Address'
+                                : payoutMethod === 'BINANCE'
+                                ? 'Binance Pay ID / UID / Email'
+                                : payoutMethod === 'LOCAL_BANK'
+                                ? 'IBAN / Local Bank Account Number'
+                                : 'Bank Account / IBAN & SWIFT'}{' '}
+                              <span className="text-rose-600">*</span>
+                            </label>
+                            <input
+                              type="text"
+                              placeholder={
+                                payoutMethod === 'CRYPTO_USDT'
+                                  ? 'Paste your TRC-20 wallet address'
+                                  : payoutMethod === 'BINANCE'
+                                  ? 'Enter your Binance Pay ID, UID, or Binance email'
+                                  : payoutMethod === 'LOCAL_BANK'
+                                  ? 'Enter your IBAN or bank account number'
+                                  : 'Enter your IBAN / account number and SWIFT code'
+                              }
+                              value={accountNumber}
+                              onChange={(e) => {
+                                setAccountNumber(e.target.value);
+                                setFieldErrors((f) => ({ ...f, number: undefined }));
+                              }}
+                              className={`w-full h-10 rounded-[10px] px-3.5 text-xs font-mono bg-slate-50 border text-slate-900 ${
+                                fieldErrors.number
+                                  ? 'border-rose-400 bg-rose-50/30'
+                                  : 'border-slate-200 focus:border-orange-500'
+                              }`}
+                            />
+                            {fieldErrors.number && (
+                              <p className="mt-1.5 text-xs text-rose-600 flex items-center gap-1">
+                                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                                {fieldErrors.number}
+                              </p>
+                            )}
+                          </div>
+
+                          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 flex items-start gap-2 leading-relaxed">
+                            <Lock className="w-4 h-4 text-slate-500 shrink-0 mt-0.5" />
+                            <span>
+                              Requested funds are temporarily held while our team reviews and sends your payout. If declined, the full amount returns automatically.
+                            </span>
+                          </div>
+
+                          {errorMsg && (
+                            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2">
+                              <AlertCircle className="w-4 h-4 shrink-0" />
+                              <span>{errorMsg}</span>
+                            </div>
+                          )}
+                          {successMsg && (
+                            <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs flex items-center gap-2">
+                              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+                              <span>{successMsg}</span>
+                            </div>
+                          )}
+
+                          <button
+                            type="submit"
+                            disabled={submitting || availableBalanceCents < MIN_WITHDRAWAL_USD * 100}
+                            title={
+                              availableBalanceCents < MIN_WITHDRAWAL_USD * 100
+                                ? `At least $${MIN_WITHDRAWAL_USD}.00 is required to withdraw`
+                                : 'Submit withdrawal request'
+                            }
+                            className="btn-primary w-full !h-11"
+                          >
+                            <ArrowUpRight className="w-4 h-4" />
+                            <span>{submitting ? 'Submitting Request…' : `Withdraw via ${channel.name}`}</span>
+                          </button>
+                        </form>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             )}
           </div>
-
-          {/* Beneficiary Name */}
-          <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1.5">
-              Recipient Name <span className="text-rose-600">*</span>
-            </label>
-            <input
-              type="text"
-              placeholder="Full name on receiving account"
-              value={accountTitle}
-              onChange={(e) => {
-                setAccountTitle(e.target.value);
-                setFieldErrors((f) => ({ ...f, title: undefined }));
-              }}
-              className={`w-full h-10 rounded-[10px] px-3.5 text-xs bg-slate-50 border text-slate-900 ${
-                fieldErrors.title ? 'border-rose-400 bg-rose-50/30' : 'border-slate-200 focus:border-emerald-500'
-              }`}
-            />
-            {fieldErrors.title && (
-              <p className="mt-1.5 text-xs text-rose-600 flex items-center gap-1">
-                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                {fieldErrors.title}
-              </p>
-            )}
-          </div>
-
-          {/* Destination Address */}
-          <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1.5">
-              {payoutMethod === 'CRYPTO_USDT'
-                ? 'USDT TRC-20 Wallet Address'
-                : payoutMethod === 'BINANCE'
-                ? 'Binance Pay ID / UID / Email'
-                : payoutMethod === 'LOCAL_BANK'
-                ? 'IBAN / Local Bank Account Number'
-                : 'Bank Account / IBAN & SWIFT'}{' '}
-              <span className="text-rose-600">*</span>
-            </label>
-            <input
-              type="text"
-              placeholder={
-                payoutMethod === 'CRYPTO_USDT'
-                  ? 'Paste your TRC-20 wallet address'
-                  : payoutMethod === 'BINANCE'
-                  ? 'Enter your Binance Pay ID, UID, or Binance email'
-                  : payoutMethod === 'LOCAL_BANK'
-                  ? 'Enter your IBAN or bank account number'
-                  : 'Enter your IBAN / account number and SWIFT code'
-              }
-              value={accountNumber}
-              onChange={(e) => {
-                setAccountNumber(e.target.value);
-                setFieldErrors((f) => ({ ...f, number: undefined }));
-              }}
-              className={`w-full h-10 rounded-[10px] px-3.5 text-xs font-mono bg-slate-50 border text-slate-900 ${
-                fieldErrors.number ? 'border-rose-400 bg-rose-50/30' : 'border-slate-200 focus:border-orange-500'
-              }`}
-            />
-            {user?.savedAccountNumber && (
-              <p className="mt-1 text-[11px] text-emerald-700 font-medium">
-                Saved payout details auto-filled. Any update you submit will be saved automatically.
-              </p>
-            )}
-            {fieldErrors.number && (
-              <p className="mt-1.5 text-xs text-rose-600 flex items-center gap-1">
-                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                {fieldErrors.number}
-              </p>
-            )}
-          </div>
-
-          {/* Plain-English Hold Explanation (no jargon!) */}
-          <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 flex items-start gap-2.5 leading-relaxed">
-            <Lock className="w-4 h-4 text-slate-500 shrink-0 mt-0.5" />
-            <span>
-              Requested funds are temporarily held while our team reviews and sends your payout. If a request is declined, the full amount returns to your wallet automatically.
-            </span>
-          </div>
-
-          {errorMsg && (
-            <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              <span>{errorMsg}</span>
-            </div>
-          )}
-          {successMsg && (
-            <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
-              <span>{successMsg}</span>
-            </div>
-          )}
-
-          <button
-            type="submit"
-            disabled={submitting || availableBalanceCents < MIN_WITHDRAWAL_USD * 100}
-            title={
-              availableBalanceCents < MIN_WITHDRAWAL_USD * 100
-                ? `At least $${MIN_WITHDRAWAL_USD}.00 is required to withdraw from this wallet`
-                : 'Submit withdrawal request'
-            }
-            className="btn-primary w-full !h-11"
-          >
-            <ArrowUpRight className="w-4 h-4" />
-            <span>{submitting ? 'Submitting Request…' : 'Submit Withdrawal Request'}</span>
-          </button>
-        </form>
+        </div>
       </div>
 
       {/* Right: Payout History */}

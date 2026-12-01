@@ -717,7 +717,7 @@ export class BootstrapService {
       {
         key: 'MIN_WITHDRAWAL_USD_CENTS',
         value: '1000',
-        description: 'Minimum withdrawal threshold in USD cents ($10.00)',
+        description: 'Minimum withdrawal amount in USD dollars (default $10.00)',
       },
       {
         key: 'DEPOSIT_VERIFICATION_TIME_TEXT',
@@ -910,6 +910,22 @@ export class BootstrapService {
         seenPopups.add(sig);
       }
     }
+
+    // Item #7: Consolidate legacy FINANCE_ADMIN & CONTENT_ADMIN staff accounts into the unified ADMIN role
+    await prisma.user.updateMany({
+      where: { role: { in: ['FINANCE_ADMIN', 'CONTENT_ADMIN'] } },
+      data: { role: 'ADMIN' },
+    }).catch(() => {});
+
+    // Item #12c: Update legacy "USD cents" setting descriptions to clear USD dollars wording
+    await prisma.systemSetting.updateMany({
+      where: { key: 'MIN_WITHDRAWAL_USD_CENTS' },
+      data: { description: 'Minimum withdrawal amount in USD dollars (default $10.00)' },
+    }).catch(() => {});
+    await prisma.systemSetting.updateMany({
+      where: { key: 'MIN_DEPOSIT_USD_CENTS' },
+      data: { description: 'Minimum deposit amount in USD dollars (default $20.00)' },
+    }).catch(() => {});
 
     // 8. Clean any legacy VistaraX strings in stored support messages
     const legacyMsgs = await prisma.supportMessage.findMany({

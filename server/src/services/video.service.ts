@@ -4,6 +4,7 @@ import { env } from '../config/env.js';
 import { LedgerService } from './ledger.service.js';
 import { NotificationService } from './notification.service.js';
 import { AccountLevelService } from './accountLevel.service.js';
+import { ReferralService } from './referral.service.js';
 import { DEFAULT_BONUS_SETTINGS } from './bootstrap.service.js';
 import { AccountType, Currency, EntryType, LedgerTransactionType } from '../types/index.js';
 import { extractYouTubeId } from '../utils/youtube.js';
@@ -238,7 +239,7 @@ export class VideoService {
       userActivePurchase = purchase;
       if (userRecord) {
         userAccountLevel = userRecord.accountLevel || 'NEW_USER';
-        isStaff = ['SUPER_ADMIN', 'CONTENT_ADMIN'].includes(userRecord.role);
+        isStaff = ['SUPER_ADMIN', 'ADMIN'].includes(userRecord.role);
       }
       watchedThisCycleIds = new Set(views.map((v) => v.videoId));
       claimedThisCycleIds = new Set(claims.map((c) => c.videoId));
@@ -408,7 +409,7 @@ export class VideoService {
       const claimedIds = new Set(cycleClaims.map((c) => c.videoId));
       dailyClaimsUsed = claimedIds.size;
 
-      const isStaff = Boolean(userRecord && ['SUPER_ADMIN', 'CONTENT_ADMIN'].includes(userRecord.role));
+      const isStaff = Boolean(userRecord && ['SUPER_ADMIN', 'ADMIN'].includes(userRecord.role));
       isStaffUser = isStaff;
       const hasActivePackage = Boolean(userActivePurchase);
       const pkgLevelKey = userActivePurchase
@@ -789,6 +790,14 @@ export class VideoService {
     });
 
     if (claim && !claim.alreadyClaimed) {
+      // Retest Item #2: Pay direct sponsor's video reward commission IMMEDIATELY on claim!
+      await ReferralService.creditInstantVideoRewardCommission(
+        userId,
+        rewardAmountCents,
+        claim.id,
+        video.title
+      ).catch(() => {});
+
       await NotificationService.send({
         userId,
         eventKey: 'videoCompleted',

@@ -86,7 +86,7 @@ const PAGE_TITLES: Record<UserTab, { title: string; subtitle: string }> = {
 };
 
 export const UserDashboardPage: React.FC = () => {
-  const { user, wallet, walletLoaded, logout, refreshUser } = useAuth();
+  const { user, wallet, walletLoaded, logout, refreshUser, refreshWallet } = useAuth();
   const { theme, setMemberTheme } = useTheme();
   const { lang, setLang, t } = useLanguage();
   const { showToast } = useToast();
@@ -212,14 +212,30 @@ export const UserDashboardPage: React.FC = () => {
 
   useEffect(() => {
     refreshUser();
+    refreshWallet();
     loadNotifications();
     loadRankSummary();
+    // Retest Item #9: Auto-refresh wallet balance every 10s + on window focus so admin credits appear without page reload!
     const interval = setInterval(() => {
+      refreshWallet();
       loadNotifications();
       refreshUser();
-    }, 20000);
-    return () => clearInterval(interval);
+    }, 10000);
+    const onFocus = () => {
+      refreshWallet();
+      loadNotifications();
+    };
+    window.addEventListener('focus', onFocus);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('focus', onFocus);
+    };
   }, []);
+
+  // Also refresh wallet immediately when switching tabs (e.g., landing on Packages / Deposit / Withdraw)
+  useEffect(() => {
+    refreshWallet();
+  }, [activeTab]);
 
   const handleMarkRead = async (id: string) => {
     await api.markNotificationRead(id).catch(() => {});

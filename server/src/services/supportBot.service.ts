@@ -209,7 +209,8 @@ You can share your transaction reference or attach a screenshot while you wait.`
       }
       if (bestItem && bestScore >= 2) {
         return {
-          answer: `**${bestItem.title}**\n${bestItem.answer}`,
+          // Item #12b: Return ONLY the trained answer without repeating the question title!
+          answer: bestItem.answer,
           matchedFaqId: `custom_${bestItem.id}`,
           quickPrompts: ['How do I deposit USD?', 'What is the withdrawal process?', 'Talk to a human'],
           suggestEscalation: false,

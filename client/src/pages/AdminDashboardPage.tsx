@@ -96,6 +96,7 @@ const CHANNEL_CURRENCY_OPTIONS: Array<{
 export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
   const { user, logout } = useAuth();
   const { showToast } = useToast();
+  const isSuperAdmin = user?.role === 'SUPER_ADMIN';
   const isSupportAgentOnly = user?.role === 'SUPPORT_AGENT';
   const [activeTab, setActiveTab] = useState<
     | 'kpis'
@@ -221,6 +222,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
   const [loadingGateways, setLoadingGateways] = useState(false);
   const [editingGateway, setEditingGateway] = useState<any | null>(null);
   const [savingGateway, setSavingGateway] = useState(false);
+  const [confirmDeleteGatewayId, setConfirmDeleteGatewayId] = useState<string | null>(null);
+  const [deletingGatewayId, setDeletingGatewayId] = useState<string | null>(null);
 
   // Settings
   const [settings, setSettings] = useState<any[]>([]);
@@ -1428,15 +1431,22 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
   };
 
   const handleDeleteGateway = async (gw: any) => {
-    if (!confirm(`Delete or deactivate USD payment channel "${gw.name}"?`)) return;
+    setDeletingGatewayId(gw.id);
     setActionSuccess(null);
     setActionError(null);
-    const res = await api.deleteAdminPaymentMethod(gw.id);
-    if (res.success) {
-      setActionSuccess(`Payment channel "${gw.name}" removed/deactivated.`);
-      await loadGateways();
-    } else {
-      setActionError(res.error?.message || 'Failed to delete payment channel.');
+    try {
+      const res = await api.deleteAdminPaymentMethod(gw.id);
+      if (res.success) {
+        setConfirmDeleteGatewayId(null);
+        setActionSuccess(`Payment channel "${gw.name}" permanently removed.`);
+        await loadGateways();
+      } else {
+        setActionError(res.error?.message || 'Failed to delete payment channel.');
+      }
+    } catch {
+      setActionError('Network error deleting payment channel.');
+    } finally {
+      setDeletingGatewayId(null);
     }
   };
 
@@ -1844,7 +1854,11 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
     },
   ];
 
-  const adminNavGroups = isSupportAgentOnly
+  // Retest Item #7: Strict 3-role sidebar visibility — ONLY show sections this role can actually use!
+  // - SUPER_ADMIN: full access (all sections)
+  // - ADMIN: Dashboard & KPIs, Deposits, Withdrawals, Users, Live Support
+  // - SUPPORT_AGENT: Live Support ONLY
+  const adminNavGroups: typeof allAdminNavGroups = isSupportAgentOnly
     ? [
         {
           label: 'Support Desk',
@@ -1853,7 +1867,28 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
           ],
         },
       ]
-    : allAdminNavGroups;
+    : isSuperAdmin
+    ? allAdminNavGroups
+    : [
+        {
+          label: 'Overview',
+          items: [{ id: 'kpis' as const, label: 'Dashboard & KPIs', icon: <TrendingUp className="w-4 h-4" /> }],
+        },
+        {
+          label: 'Finance & Queues',
+          items: [
+            { id: 'deposits' as const, label: 'Deposits', icon: <CreditCard className="w-4 h-4" />, badge: pendingDepositsCount },
+            { id: 'withdrawals' as const, label: 'Withdrawals', icon: <ArrowUpRight className="w-4 h-4" />, badge: pendingWithdrawalsCount },
+          ],
+        },
+        {
+          label: 'Members & Support',
+          items: [
+            { id: 'users' as const, label: 'Users', icon: <Users className="w-4 h-4" /> },
+            { id: 'support' as const, label: 'Live Support', icon: <MessageSquare className="w-4 h-4" />, badge: waitingSupportCount },
+          ],
+        },
+      ];
 
   const activeAdminItem = adminNavGroups.flatMap((g) => g.items).find((i) => i.id === activeTab);
 
@@ -3158,7 +3193,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                       {gw.instructions}
                     </div>
 
-                    <div className="pt-2 flex justify-end gap-2">
+                    <div className="pt-2 flex flex-wrap justify-end items-center gap-2">
                       <button
                         onClick={() => setEditingGateway({ ...gw, exchangeRate: gw.exchangeRate ?? 1 })}
                         className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white flex items-center gap-1.5 transition-colors shadow-2xs cursor-pointer"
@@ -3166,13 +3201,37 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                         <Edit2 className="w-3.5 h-3.5" />
                         Edit Channel
                       </button>
-                      <button
-                        onClick={() => handleDeleteGateway(gw)}
-                        className="px-3 py-2 rounded-xl text-xs font-bold bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 flex items-center gap-1 transition-colors cursor-pointer"
-                        title="Delete / Deactivate Channel"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      {isSuperAdmin && (
+                        confirmDeleteGatewayId === gw.id ? (
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={deletingGatewayId === gw.id}
+                              onClick={() => handleDeleteGateway(gw)}
+                              className="px-3 py-2 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white transition-colors cursor-pointer"
+                            >
+                              {deletingGatewayId === gw.id ? 'Deleting…' : 'Confirm Delete'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteGatewayId(null)}
+                              className="px-2.5 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteGatewayId(gw.id)}
+                            className="px-3 py-2 rounded-xl text-xs font-bold bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 flex items-center gap-1 transition-colors cursor-pointer"
+                            title="Permanently Delete Channel (Super Admin)"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Delete</span>
+                          </button>
+                        )
+                      )}
                     </div>
                   </div>
                   );
@@ -3306,7 +3365,13 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                             </span>
                           )}
                         </div>
-                        <div className="text-[11px] text-slate-500">{s.description}</div>
+                        <div className="text-[11px] text-slate-500">
+                          {s.key === 'MIN_WITHDRAWAL_USD_CENTS'
+                            ? 'Minimum USD dollar withdrawal threshold (e.g. 10 = $10.00 USD)'
+                            : s.key === 'MIN_DEPOSIT_USD_CENTS'
+                            ? 'Minimum USD dollar deposit threshold (e.g. 10 = $10.00 USD)'
+                            : s.description}
+                        </div>
                       </div>
 
                       <div className="flex items-center gap-2.5">
@@ -5650,9 +5715,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
               <div className="space-y-2">
                 {[
                   { role: 'USER', label: 'User', desc: 'Standard member (Video watching, referral, deposit/withdraw)' },
-                  { role: 'SUPPORT_AGENT', label: 'Support Agent', desc: 'Customer support desk access only (Strict 10 agents max)' },
-                  { role: 'CONTENT_ADMIN', label: 'Content Admin', desc: 'Video modules, assignments, and curriculum management' },
-                  { role: 'FINANCE_ADMIN', label: 'Finance Admin', desc: 'Deposit verification & withdrawal settlement review' },
+                  { role: 'SUPPORT_AGENT', label: 'Customer Support Agent', desc: 'Live Support desk access only (Strict 10 agents max)' },
+                  { role: 'ADMIN', label: 'Admin', desc: 'Operations access: Dashboard KPIs, Deposits, Withdrawals, Users & Live Support' },
                 ].map((r) => (
                   <button
                     key={r.role}
@@ -5673,9 +5737,9 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                     )}
                   </button>
                 ))}
-                {/* Item #22: Strictly ONLY 1 Super Admin allowed on platform */}
+                {/* Item #22 + Retest Item #7: Only 3 staff roles exist (Super Admin, Admin, Customer Support Agent) */}
                 <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-slate-500">
-                  Only one Super Admin account is permitted on the platform. Ordinary Admins can be assigned as Finance Admin or Content Admin.
+                  Full platform access belongs exclusively to Super Admin. Staff accounts can be assigned as <strong>Admin</strong> or <strong>Customer Support Agent</strong>.
                 </div>
               </div>
             </div>
@@ -6323,27 +6387,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                 )}
               </div>
 
-              {/* Individual Per-Video Reward Percentage (Applied to Video's Standard Reward — Part 3 #1) */}
-              <div className="p-3.5 rounded-2xl bg-emerald-50/50 border border-emerald-200 space-y-1.5">
-                <label className="block text-[11px] font-bold text-emerald-900">
-                  Individual Ad Reward % of Standard Reward (Optional Override)
-                </label>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="number"
-                    step="1"
-                    min="0"
-                    max="1000"
-                    placeholder="Leave blank for Global × Level % (e.g. 50 = 50% of standard reward, 150 = 150%)"
-                    value={formVideoRewardPct}
-                    onChange={(e) => setFormVideoRewardPct(e.target.value)}
-                    className="flex-1 bg-white border border-emerald-300 rounded-xl px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-emerald-600"
-                  />
-                  <span className="text-xs font-extrabold text-emerald-800 px-2">%</span>
-                </div>
-                <p className="text-[10px] text-emerald-800/80">
-                  Applies strictly to this ad&apos;s standard reward (never member deposits). Example: 50% on a $0.50 ad pays exactly $0.25 and displays +$0.25 on the card &amp; player.
-                </p>
+              {/* Retest Item #1: Unified Per-Plan, Per-Video Reward Matrix (% of Package Price) */}
+              <div className="p-3 rounded-2xl bg-emerald-50/50 border border-emerald-200 text-[11px] text-emerald-900">
+                <strong>Video Rewards:</strong> Configure each plan&apos;s exact per-video reward (% of package price) in{' '}
+                <strong>Bonuses → Per-Plan, Per-Video Reward Matrix</strong>.
               </div>
 
               {/* Item #18 & #19: Video Display Order # (Category completely removed!) & Duration */}

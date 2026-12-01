@@ -8,6 +8,7 @@ interface ThemeContextValue {
   theme: WebsiteTheme;
   defaultTheme: WebsiteTheme;
   authBannerImageUrl: string;
+  authBannerHidden: boolean;
   referralBannerImageUrl: string;
   companyInfoEnabled: boolean;
   companyInfoButtonText: string;
@@ -31,6 +32,7 @@ const ThemeContext = createContext<ThemeContextValue>({
   theme: 'orange',
   defaultTheme: 'orange',
   authBannerImageUrl: '',
+  authBannerHidden: false,
   referralBannerImageUrl: '',
   companyInfoEnabled: true,
   companyInfoButtonText: 'Verified Company Details',
@@ -56,6 +58,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const { user, refreshUser } = useAuth();
   const [defaultTheme, setDefaultTheme] = useState<WebsiteTheme>('orange');
   const [authBannerImageUrl, setAuthBannerImageUrl] = useState<string>('');
+  const [authBannerHidden, setAuthBannerHidden] = useState<boolean>(false);
   const [referralBannerImageUrl, setReferralBannerImageUrl] = useState<string>('');
   const [companyInfoEnabled, setCompanyInfoEnabled] = useState<boolean>(true);
   const [companyInfoButtonText, setCompanyInfoButtonText] = useState<string>('Verified Company Details');
@@ -86,6 +89,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         const dt: WebsiteTheme = res.data.defaultTheme === 'green' ? 'green' : 'orange';
         setDefaultTheme(dt);
         setAuthBannerImageUrl(res.data.authBannerImageUrl || '');
+        setAuthBannerHidden(Boolean(res.data.authBannerHidden));
         setReferralBannerImageUrl(res.data.referralBannerImageUrl || '');
         setCompanyInfoEnabled(res.data.companyInfoEnabled !== false);
         setCompanyInfoButtonText(res.data.companyInfoButtonText || 'Verified Company Details');
@@ -150,6 +154,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         theme: resolvedTheme,
         defaultTheme,
         authBannerImageUrl,
+        authBannerHidden,
         referralBannerImageUrl,
         companyInfoEnabled,
         companyInfoButtonText,

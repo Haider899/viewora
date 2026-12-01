@@ -49,6 +49,7 @@ export const AdminPackagesTab: React.FC<ExtraTabProps> = ({ onSuccess, onError }
   const [levelLabel, setLevelLabel] = useState('');
   const [validityLabel, setValidityLabel] = useState('Lifetime');
   const [customRewardUSD, setCustomRewardUSD] = useState('');
+  const [hideRewardPerAd, setHideRewardPerAd] = useState(false);
   const [dailyBonusPercent, setDailyBonusPercent] = useState('0');
   const [referralRateLabel, setReferralRateLabel] = useState('5%–15%');
   const [description, setDescription] = useState('');
@@ -79,6 +80,7 @@ export const AdminPackagesTab: React.FC<ExtraTabProps> = ({ onSuccess, onError }
     setLevelLabel('');
     setValidityLabel('Lifetime');
     setCustomRewardUSD('');
+    setHideRewardPerAd(false);
     setDailyBonusPercent('0');
     setReferralRateLabel('5%–15%');
     setDescription('');
@@ -95,8 +97,10 @@ export const AdminPackagesTab: React.FC<ExtraTabProps> = ({ onSuccess, onError }
     setBadge(pkg.badge || '');
     setLevelLabel(pkg.levelLabel || '');
     setValidityLabel(pkg.validityLabel || 'Lifetime');
+    const isHidden = Boolean(pkg.hideRewardPerAd || pkg.customRewardCents === -1);
+    setHideRewardPerAd(isHidden);
     setCustomRewardUSD(
-      pkg.customRewardCents !== null && pkg.customRewardCents !== undefined
+      !isHidden && pkg.customRewardCents !== null && pkg.customRewardCents !== undefined && pkg.customRewardCents >= 0
         ? (pkg.customRewardCents / 100).toFixed(2)
         : ''
     );
@@ -117,10 +121,12 @@ export const AdminPackagesTab: React.FC<ExtraTabProps> = ({ onSuccess, onError }
     e.preventDefault();
     setSaving(true);
     try {
-      const parsedCustomReward =
-        customRewardUSD.trim() !== '' && !Number.isNaN(parseFloat(customRewardUSD))
-          ? Math.max(0, Math.round(parseFloat(customRewardUSD) * 100))
-          : null;
+      // Retest Item #11: -1 sentinel completely hides "Reward per Ad" on member package cards
+      const parsedCustomReward = hideRewardPerAd
+        ? -1
+        : customRewardUSD.trim() !== '' && !Number.isNaN(parseFloat(customRewardUSD))
+        ? Math.max(0, Math.round(parseFloat(customRewardUSD) * 100))
+        : null;
       const parsedDailyBonus = Math.max(0, parseFloat(dailyBonusPercent) || 0);
       const payload = {
         name: name.trim(),
@@ -131,6 +137,7 @@ export const AdminPackagesTab: React.FC<ExtraTabProps> = ({ onSuccess, onError }
         levelLabel: levelLabel.trim() || null,
         validityLabel: validityLabel.trim() || 'Lifetime',
         customRewardCents: parsedCustomReward,
+        hideRewardPerAd,
         dailyBonusPercent: parsedDailyBonus,
         referralRateLabel: referralRateLabel.trim() || null,
         description: description.trim() || undefined,
@@ -216,9 +223,11 @@ export const AdminPackagesTab: React.FC<ExtraTabProps> = ({ onSuccess, onError }
                   </div>
                   <div>
                     Daily Ads Access: <strong>{pkg.videoLimit} ads</strong>
-                    {pkg.customRewardCents !== null && pkg.customRewardCents !== undefined && (
+                    {pkg.hideRewardPerAd || pkg.customRewardCents === -1 ? (
+                      <> • Reward/Ad: <strong className="text-slate-500">Hidden on card</strong></>
+                    ) : pkg.customRewardCents !== null && pkg.customRewardCents !== undefined ? (
                       <> • Reward: <strong>${(pkg.customRewardCents / 100).toFixed(2)}/ad</strong></>
-                    )}
+                    ) : null}
                   </div>
                   <div>
                     Referral Rate: <strong>{pkg.referralRateLabel || '5%–15%'}</strong>
@@ -323,16 +332,31 @@ export const AdminPackagesTab: React.FC<ExtraTabProps> = ({ onSuccess, onError }
                 />
               </div>
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Reward per Ad Override ($)</label>
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  value={customRewardUSD}
-                  onChange={(e) => setCustomRewardUSD(e.target.value)}
-                  placeholder="Blank = auto tier rate"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono"
-                />
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Card &ldquo;Reward per Ad&rdquo; Display
+                </label>
+                <label className="flex items-center gap-2 text-[11px] font-bold text-slate-700 mb-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={hideRewardPerAd}
+                    onChange={(e) => {
+                      setHideRewardPerAd(e.target.checked);
+                      if (e.target.checked) setCustomRewardUSD('');
+                    }}
+                  />
+                  <span>Hide &ldquo;Reward per Ad&rdquo; on member cards</span>
+                </label>
+                {!hideRewardPerAd && (
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={customRewardUSD}
+                    onChange={(e) => setCustomRewardUSD(e.target.value)}
+                    placeholder="Blank = auto (actual payouts use Reward Matrix %)"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono"
+                  />
+                )}
               </div>
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">Referral Commission Label</label>
@@ -533,12 +557,20 @@ export const AdminReferralsConfigTab: React.FC<ExtraTabProps> = ({ onSuccess, on
             </div>
             <button
               type="button"
-              onClick={() =>
+              onClick={() => {
+                const nextEnabled = !(config.firstTransactionEnabled !== false);
                 setConfig({
                   ...config,
-                  firstTransactionEnabled: !(config.firstTransactionEnabled !== false),
-                })
-              }
+                  firstTransactionEnabled: nextEnabled,
+                  purchaseTierCommissions: {
+                    ...(config.purchaseTierCommissions || DEFAULT_DOC_REFERRAL_CFG.purchaseTierCommissions),
+                    first: {
+                      ...(config.purchaseTierCommissions?.first || DEFAULT_DOC_REFERRAL_CFG.purchaseTierCommissions.first),
+                      enabled: nextEnabled,
+                    },
+                  },
+                });
+              }}
               className={`px-3.5 py-1.5 rounded-full text-xs font-extrabold border shrink-0 cursor-pointer transition-colors ${
                 config.firstTransactionEnabled !== false
                   ? 'bg-emerald-600 text-white border-emerald-600'
@@ -634,10 +666,10 @@ export const AdminReferralsConfigTab: React.FC<ExtraTabProps> = ({ onSuccess, on
           <div className="flex items-center justify-between gap-3">
             <div>
               <h3 className="text-sm font-extrabold text-slate-900">
-                2. Daily 24h Ad-Earnings Commission
+                2. Instant Video-Reward Commission
               </h3>
               <p className="text-[11px] text-slate-600 mt-0.5">
-                Credits the <strong>direct sponsor only</strong> every day at 8:00 PM based on their direct referrals&apos; verified ad earnings. Turning OFF stops all daily referral payouts &amp; previews immediately.
+                Credits the <strong>direct sponsor immediately</strong> whenever a referred member earns a video reward. Turning OFF stops all video-reward referral commissions immediately.
               </p>
             </div>
             <button
@@ -700,7 +732,7 @@ export const AdminReferralsConfigTab: React.FC<ExtraTabProps> = ({ onSuccess, on
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
           {(
             [
-              ['first', '1st Package Purchase', 'Uses depth/position rules or custom %'],
+              ['first', '1st Package Purchase', 'Own % on paid amount — credited instantly'],
               ['second', '2nd Package Purchase', 'Direct sponsor only (never uplines)'],
               ['third', '3rd Package Purchase', 'Direct sponsor only (never uplines)'],
             ] as const
@@ -720,15 +752,17 @@ export const AdminReferralsConfigTab: React.FC<ExtraTabProps> = ({ onSuccess, on
                   </div>
                   <button
                     type="button"
-                    onClick={() =>
+                    onClick={() => {
+                      const nextEnabled = !tier.enabled;
                       setConfig({
                         ...config,
+                        ...(tierKey === 'first' ? { firstTransactionEnabled: nextEnabled } : {}),
                         purchaseTierCommissions: {
                           ...(config.purchaseTierCommissions || DEFAULT_DOC_REFERRAL_CFG.purchaseTierCommissions),
-                          [tierKey]: { ...tier, enabled: !tier.enabled },
+                          [tierKey]: { ...tier, enabled: nextEnabled },
                         },
-                      })
-                    }
+                      });
+                    }}
                     className={`px-3 py-1 rounded-full text-[11px] font-extrabold border cursor-pointer shrink-0 ${
                       tier.enabled ? 'status-success-solid border-emerald-600' : 'bg-white text-slate-500 border-slate-300'
                     }`}
@@ -996,8 +1030,9 @@ export const AdminBonusesConfigTab: React.FC<ExtraTabProps> = ({ onSuccess, onEr
       const res = await api.adminSettlePackageDailyBonuses();
       if (res.success) {
         const d = res.data || {};
+        const creditedCents = d.totalCreditedCents ?? d.totalDistributedCents ?? 0;
         onSuccess(
-          `Package daily bonuses settled: ${d.settledCount ?? 0} members credited ($${((d.totalDistributedCents ?? 0) / 100).toFixed(2)} USD).`
+          `Package daily bonuses settled: ${d.settledCount ?? 0} members credited ($${(creditedCents / 100).toFixed(2)} USD).`
         );
       } else {
         onError(res.error?.message || 'Failed to settle package daily bonuses.');
@@ -2137,43 +2172,77 @@ export const AdminCmsAndNotificationsPanel: React.FC<ExtraTabProps> = ({ onSucce
                   Upload or replace the top picture shown on Login &amp; Sign Up, then click Save Landing CMS.
                 </div>
               </div>
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
                 <label className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-bold cursor-pointer">
                   Upload Image
                   <input
                     type="file"
                     accept="image/*"
-                    onChange={handleImageFieldUpload('authBannerImageUrl')}
+                    onChange={(e) => {
+                      setCms((prev: any) => ({ ...prev, authBannerHidden: false }));
+                      handleImageFieldUpload('authBannerImageUrl')(e);
+                    }}
                     className="hidden"
                   />
                 </label>
-                {cms.authBannerImageUrl && (
-                  <button
-                    type="button"
-                    onClick={() => setCms((prev: any) => ({ ...prev, authBannerImageUrl: '' }))}
-                    className="px-2.5 py-1.5 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 text-[11px] font-bold cursor-pointer"
-                  >
-                    Reset Default
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCms((prev: any) => ({ ...prev, authBannerImageUrl: '', authBannerHidden: true }))
+                  }
+                  className="px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-bold cursor-pointer"
+                >
+                  Remove
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCms((prev: any) => ({ ...prev, authBannerImageUrl: '', authBannerHidden: false }))
+                  }
+                  className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 text-[11px] font-bold cursor-pointer"
+                >
+                  Restore Default
+                </button>
               </div>
             </div>
-            {cms.authBannerImageUrl ? (
+            {cms.authBannerHidden ? (
+              <div className="rounded-xl border border-dashed border-rose-200 bg-rose-50/40 p-4 text-center space-y-1">
+                <div className="text-xs font-extrabold text-rose-700">
+                  Top Banner Removed (Hidden on Login &amp; Sign Up)
+                </div>
+                <div className="text-[11px] text-slate-500">
+                  Click <strong>Save Landing CMS</strong> to apply, or click <strong>Restore Default</strong> / <strong>Upload Image</strong> anytime.
+                </div>
+              </div>
+            ) : cms.authBannerImageUrl ? (
               <div className="rounded-xl overflow-hidden border border-slate-200 bg-white relative">
                 <img
                   src={cms.authBannerImageUrl}
                   alt="Login top banner preview"
                   className="w-full h-32 object-cover"
                 />
-                <div className="px-3 py-1.5 bg-slate-900/80 text-white text-[10px] font-semibold flex items-center justify-between">
+                <div className="px-3 py-1.5 bg-slate-900/80 text-white text-[10px] font-semibold flex items-center justify-between gap-2">
                   <span>Custom Uploaded Banner Active</span>
-                  <button
-                    type="button"
-                    onClick={() => setCms((prev: any) => ({ ...prev, authBannerImageUrl: '' }))}
-                    className="underline text-rose-300 hover:text-rose-200 font-bold cursor-pointer"
-                  >
-                    Remove &amp; Restore Default
-                  </button>
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCms((prev: any) => ({ ...prev, authBannerImageUrl: '', authBannerHidden: true }))
+                      }
+                      className="underline text-rose-300 hover:text-rose-200 font-bold cursor-pointer"
+                    >
+                      Remove
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCms((prev: any) => ({ ...prev, authBannerImageUrl: '', authBannerHidden: false }))
+                      }
+                      className="underline text-amber-300 hover:text-amber-200 font-bold cursor-pointer"
+                    >
+                      Restore Default
+                    </button>
+                  </div>
                 </div>
               </div>
             ) : (
@@ -3643,7 +3712,7 @@ export const AdminCustomerQuestionsPanel: React.FC = () => {
               {questions.map((q) => (
                 <tr key={q.id} className="hover:bg-slate-50">
                   <td className="py-3 px-4 font-bold text-slate-900 whitespace-nowrap">
-                    {q.userName || 'Guest Member'}
+                    {q.username || q.userName || 'Guest Member'}
                     {q.userEmail && (
                       <div className="text-[10px] font-normal text-slate-400">{q.userEmail}</div>
                     )}

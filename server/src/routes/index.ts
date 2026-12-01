@@ -60,6 +60,7 @@ router.get('/theme-config', async (req, res, next) => {
       data: {
         defaultTheme,
         authBannerImageUrl: lc.authBannerImageUrl || '',
+        authBannerHidden: Boolean(lc.authBannerHidden),
         referralBannerImageUrl: lc.referralBannerImageUrl || '',
         companyInfoEnabled: lc.companyInfoEnabled !== false,
         companyInfoButtonText: lc.companyInfoButtonText || 'Verified Company Details',

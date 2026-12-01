@@ -17,6 +17,8 @@ import {
   RefreshCw,
   Eye,
   X,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 
 interface DepositProps {
@@ -76,16 +78,12 @@ export const DepositPage: React.FC<DepositProps> = ({
       ]);
 
       if (methodsRes.success && Array.isArray(methodsRes.data)) {
-        // S2: Show ALL active payment channels (USD + Local Currencies PKR/INR/BDT/QAR/OMR/BHD/AED/SAR/KWD)
+        // S2 + Accordion UX: Show ALL active payment channels collapsed initially — open ONLY when user taps a channel!
         const activeMethods = methodsRes.data.filter((m: PaymentMethod) => m.isActive);
         setMethods(activeMethods);
-        if (activeMethods.length > 0) {
-          setSelectedMethod((prev) =>
-            prev && activeMethods.some((m: PaymentMethod) => m.id === prev.id) ? prev : activeMethods[0]
-          );
-        } else {
-          setSelectedMethod(null);
-        }
+        setSelectedMethod((prev) =>
+          prev && activeMethods.some((m: PaymentMethod) => m.id === prev.id) ? prev : null
+        );
       }
       if (myDepositsRes.success && myDepositsRes.data) {
         setDeposits(myDepositsRes.data);
@@ -270,96 +268,108 @@ export const DepositPage: React.FC<DepositProps> = ({
               {methods.map((method) => {
                 const isSelected = selectedMethod?.id === method.id;
                 return (
-                  <button
+                  <div
                     key={method.id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedMethod(method);
-                      setErrorMsg(null);
-                      setSuccessMsg(null);
-                      setFieldErrors({});
-                    }}
-                    className={`w-full text-left p-4 rounded-2xl border transition-all flex items-center justify-between gap-3 cursor-pointer ${
+                    className={`rounded-2xl border transition-all overflow-hidden ${
                       isSelected
-                        ? 'bg-emerald-50/70 border-emerald-500 shadow-2xs'
+                        ? 'bg-emerald-50/40 border-emerald-500 shadow-sm'
                         : 'bg-white border-slate-200 hover:border-slate-300'
                     }`}
                   >
-                    <div className="space-y-0.5">
-                      <div className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                        <span>{method.name}</span>
-                        <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
-                          {method.currency || 'USD'}
-                        </span>
-                      </div>
-                      <div className="text-[11px] text-slate-500 tabular-nums">
-                        {formatUSD(method.minAmountCents)} min · {formatUSD(method.maxAmountCents)} max
-                        {method.currency && method.currency !== 'USD' && method.exchangeRate
-                          ? ` · 1 USD = ${method.exchangeRate} ${method.currency}`
-                          : ''}
-                      </div>
-                    </div>
-                    <div
-                      className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
-                        isSelected ? 'border-emerald-600 bg-emerald-600' : 'border-slate-300'
-                      }`}
-                    >
-                      {isSelected && <div className="w-1.5 h-1.5 rounded-full bg-white" />}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          {selectedMethod && (
-            <div className="card-white p-5 space-y-4">
-              <div className="text-xs font-bold text-emerald-700 flex items-center gap-1.5">
-                <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                Recipient Details
-              </div>
-
-              <div className="space-y-3 text-xs">
-                <div>
-                  <div className="text-slate-500">Account Name</div>
-                  <div className="font-bold text-slate-900 text-sm mt-0.5">
-                    {selectedMethod.accountTitle}
-                  </div>
-                </div>
-
-                <div>
-                  <div className="text-slate-500">Wallet Address / Account Number</div>
-                  <div className="mt-1 flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 border border-slate-200 font-mono font-bold text-slate-900">
-                    <span className="break-all text-xs">{selectedMethod.accountNumber}</span>
                     <button
                       type="button"
-                      onClick={() => handleCopyAccount(selectedMethod.accountNumber)}
-                      className="btn-secondary !h-8 !px-2.5 shrink-0"
+                      onClick={() => {
+                        setSelectedMethod((prev) => (prev?.id === method.id ? null : method));
+                        setErrorMsg(null);
+                        setSuccessMsg(null);
+                        setFieldErrors({});
+                      }}
+                      className="w-full text-left p-4 flex items-center justify-between gap-3 cursor-pointer"
                     >
-                      {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-                      <span>{copied ? 'Copied' : 'Copy'}</span>
+                      <div className="space-y-0.5">
+                        <div className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                          <span>{method.name}</span>
+                          <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
+                            {method.currency || 'USD'}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-slate-500 tabular-nums">
+                          {formatUSD(method.minAmountCents)} min · {formatUSD(method.maxAmountCents)} max
+                          {method.currency && method.currency !== 'USD' && method.exchangeRate
+                            ? ` · 1 USD = ${method.exchangeRate} ${method.currency}`
+                            : ''}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="text-[11px] font-bold text-slate-500">
+                          {isSelected ? 'Selected' : 'Select'}
+                        </span>
+                        {isSelected ? (
+                          <ChevronUp className="w-4 h-4 text-emerald-600" />
+                        ) : (
+                          <ChevronDown className="w-4 h-4 text-slate-400" />
+                        )}
+                      </div>
                     </button>
-                  </div>
-                </div>
 
-                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 leading-relaxed">
-                  {selectedMethod.instructions}
-                </div>
+                    {/* Expand ONLY the selected channel's account details directly beneath it */}
+                    {isSelected && (
+                      <div className="px-4 pb-4 pt-3 border-t border-emerald-200/70 bg-white space-y-3.5 text-xs">
+                        <div className="font-bold text-emerald-700 flex items-center gap-1.5">
+                          <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                          Account Details — {method.name}
+                        </div>
 
-                {/* Item #47a/b: Optional QR Code — shown ONLY when admin uploaded one (never an empty box!) */}
-                {selectedMethod.qrCodeUrl && selectedMethod.qrCodeUrl.trim() !== '' && (
-                  <div className="pt-2 flex flex-col items-center gap-2 p-3.5 rounded-xl bg-slate-50 border border-slate-200">
-                    <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">
-                      Scan QR Code to Pay
-                    </span>
-                    <img
-                      src={selectedMethod.qrCodeUrl}
-                      alt={`${selectedMethod.name} QR Code`}
-                      className="w-40 h-40 object-contain rounded-xl bg-white p-1.5 border border-slate-200 shadow-2xs"
-                    />
+                        <div>
+                          <div className="text-slate-500">Account Name</div>
+                          <div className="font-bold text-slate-900 text-sm mt-0.5">
+                            {method.accountTitle}
+                          </div>
+                        </div>
+
+                        <div>
+                          <div className="text-slate-500">Wallet Address / Account Number</div>
+                          <div className="mt-1 flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 border border-slate-200 font-mono font-bold text-slate-900">
+                            <span className="break-all text-xs">{method.accountNumber}</span>
+                            <button
+                              type="button"
+                              onClick={() => handleCopyAccount(method.accountNumber)}
+                              className="btn-secondary !h-8 !px-2.5 shrink-0"
+                            >
+                              {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                              <span>{copied ? 'Copied' : 'Copy'}</span>
+                            </button>
+                          </div>
+                        </div>
+
+                        {method.instructions && (
+                          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 leading-relaxed">
+                            {method.instructions}
+                          </div>
+                        )}
+
+                        {method.qrCodeUrl && method.qrCodeUrl.trim() !== '' && (
+                          <div className="pt-1 flex flex-col items-center gap-2 p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                            <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">
+                              Scan QR Code to Pay
+                            </span>
+                            <img
+                              src={method.qrCodeUrl}
+                              alt={`${method.name} QR Code`}
+                              className="w-40 h-40 object-contain rounded-xl bg-white p-1.5 border border-slate-200 shadow-2xs"
+                            />
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
+                );
+              })}
+              {!selectedMethod && (
+                <p className="text-[11px] text-slate-500 text-center pt-1">
+                  Tap any bank or wallet above to view its account details.
+                </p>
+              )}
             </div>
           )}
         </div>
