@@ -35,8 +35,84 @@ interface ExtraTabProps {
 }
 
 /* =========================================================================
-   1. PACKAGES & ACCESS MANAGEMENT TAB
+   1. PACKAGES & ACCESS MANAGEMENT TAB (FULL SUPER ADMIN CARD CONTROL)
    ========================================================================= */
+interface CardFeatureLine {
+  text: string;
+  enabled: boolean;
+}
+
+interface CardDisplayState {
+  showName: boolean;
+  showBadge: boolean;
+  showLevelLine: boolean;
+  showPrice: boolean;
+  priceSuffix: string;
+  showValidity: boolean;
+  validityTitle: string;
+  showDailyAds: boolean;
+  dailyAdsTitle: string;
+  dailyAdsCustomText: string;
+  showRewardPerAd: boolean;
+  rewardPerAdTitle: string;
+  rewardPerAdValue: string;
+  showReferralCommission: boolean;
+  referralCommissionTitle: string;
+  showDailyBonus: boolean;
+  dailyBonusTitle: string;
+  showDescription: boolean;
+  showFeatures: boolean;
+  featureItems: CardFeatureLine[];
+}
+
+const DEFAULT_CARD_DISPLAY: CardDisplayState = {
+  showName: true,
+  showBadge: false,
+  showLevelLine: true,
+  showPrice: true,
+  priceSuffix: 'one-time',
+  showValidity: true,
+  validityTitle: 'Validity',
+  showDailyAds: true,
+  dailyAdsTitle: 'Daily Ads Access',
+  dailyAdsCustomText: '',
+  showRewardPerAd: true,
+  rewardPerAdTitle: 'Reward per Ad',
+  rewardPerAdValue: '0.50',
+  showReferralCommission: true,
+  referralCommissionTitle: 'Referral Commission',
+  showDailyBonus: false,
+  dailyBonusTitle: 'Daily Bonus',
+  showDescription: false,
+  showFeatures: true,
+  featureItems: [
+    { text: 'Curated USD video campaigns', enabled: true },
+    { text: 'Automatic Video Rewards Wallet credit', enabled: true },
+    { text: 'Lifetime membership — watch ads and keep earning', enabled: true },
+    { text: '95% halal advertiser revenue share', enabled: true },
+  ],
+};
+
+const CardTogglePill: React.FC<{ on: boolean; onToggle: () => void; label?: string }> = ({
+  on,
+  onToggle,
+  label,
+}) => (
+  <button
+    type="button"
+    onClick={onToggle}
+    className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold border transition-colors cursor-pointer shrink-0 ${
+      on
+        ? 'bg-emerald-600 text-white border-emerald-600'
+        : 'bg-slate-100 text-slate-500 border-slate-300 hover:bg-slate-200'
+    }`}
+    title={on ? 'Shown on member card — click to hide' : 'Hidden on member card — click to show'}
+  >
+    {label ? `${label}: ` : ''}
+    {on ? 'ON' : 'OFF'}
+  </button>
+);
+
 export const AdminPackagesTab: React.FC<ExtraTabProps> = ({ onSuccess, onError }) => {
   const [packages, setPackages] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -48,12 +124,11 @@ export const AdminPackagesTab: React.FC<ExtraTabProps> = ({ onSuccess, onError }
   const [badge, setBadge] = useState('');
   const [levelLabel, setLevelLabel] = useState('');
   const [validityLabel, setValidityLabel] = useState('Lifetime');
-  const [customRewardUSD, setCustomRewardUSD] = useState('');
-  const [hideRewardPerAd, setHideRewardPerAd] = useState(false);
   const [dailyBonusPercent, setDailyBonusPercent] = useState('0');
   const [referralRateLabel, setReferralRateLabel] = useState('5%–15%');
   const [description, setDescription] = useState('');
-  const [featuresText, setFeaturesText] = useState('');
+  const [cardCfg, setCardCfg] = useState<CardDisplayState>(DEFAULT_CARD_DISPLAY);
+  const [newFeatureInput, setNewFeatureInput] = useState('');
   const [isActive, setIsActive] = useState(true);
   const [saving, setSaving] = useState(false);
 
@@ -79,12 +154,11 @@ export const AdminPackagesTab: React.FC<ExtraTabProps> = ({ onSuccess, onError }
     setBadge('');
     setLevelLabel('');
     setValidityLabel('Lifetime');
-    setCustomRewardUSD('');
-    setHideRewardPerAd(false);
     setDailyBonusPercent('0');
     setReferralRateLabel('5%–15%');
     setDescription('');
-    setFeaturesText('Curated USD video campaigns\nAutomatic Video Rewards Wallet credit\nLifetime membership — watch ads and keep earning\n95% halal advertiser revenue share');
+    setCardCfg({ ...DEFAULT_CARD_DISPLAY, featureItems: DEFAULT_CARD_DISPLAY.featureItems.map((f) => ({ ...f })) });
+    setNewFeatureInput('');
     setIsActive(true);
     setModalOpen(true);
   };
@@ -97,37 +171,90 @@ export const AdminPackagesTab: React.FC<ExtraTabProps> = ({ onSuccess, onError }
     setBadge(pkg.badge || '');
     setLevelLabel(pkg.levelLabel || '');
     setValidityLabel(pkg.validityLabel || 'Lifetime');
-    const isHidden = Boolean(pkg.hideRewardPerAd || pkg.customRewardCents === -1);
-    setHideRewardPerAd(isHidden);
-    setCustomRewardUSD(
-      !isHidden && pkg.customRewardCents !== null && pkg.customRewardCents !== undefined && pkg.customRewardCents >= 0
-        ? (pkg.customRewardCents / 100).toFixed(2)
-        : ''
-    );
     setDailyBonusPercent(String(pkg.dailyBonusPercent ?? 0));
-    setReferralRateLabel(pkg.referralRateLabel || '5%–15%');
+    setReferralRateLabel(pkg.referralRateLabel || pkg.referralRateRange || '5%–15%');
     setDescription(pkg.description || '');
-    try {
-      const arr = Array.isArray(pkg.featuresList) ? pkg.featuresList : JSON.parse(pkg.features || '[]');
-      setFeaturesText(Array.isArray(arr) ? arr.join('\n') : '');
-    } catch {
-      setFeaturesText('');
+
+    const cc = pkg.cardConfig || {};
+    let loadedFeatures: CardFeatureLine[] = [];
+    if (Array.isArray(cc.featureItems)) {
+      loadedFeatures = cc.featureItems.map((f: any) => ({
+        text: String(f.text || ''),
+        enabled: f.enabled !== false,
+      }));
+    } else {
+      try {
+        const arr = Array.isArray(pkg.featuresList) ? pkg.featuresList : JSON.parse(pkg.features || '[]');
+        if (Array.isArray(arr)) {
+          loadedFeatures = arr.filter(Boolean).map((t: string) => ({ text: String(t), enabled: true }));
+        }
+      } catch {}
     }
+
+    const fallbackRewardStr =
+      pkg.hideRewardPerAd || pkg.customRewardCents === -1
+        ? ''
+        : typeof pkg.perVideoRewardCents === 'number' && pkg.perVideoRewardCents > 0
+        ? (pkg.perVideoRewardCents / 100).toFixed(2)
+        : '';
+
+    setCardCfg({
+      showName: cc.showName !== false,
+      showBadge: typeof cc.showBadge === 'boolean' ? cc.showBadge : Boolean(pkg.badge || pkg.name === 'Premium'),
+      showLevelLine: cc.showLevelLine !== false,
+      showPrice: cc.showPrice !== false,
+      priceSuffix: typeof cc.priceSuffix === 'string' ? cc.priceSuffix : 'one-time',
+      showValidity: cc.showValidity !== false,
+      validityTitle: cc.validityTitle || 'Validity',
+      showDailyAds: cc.showDailyAds !== false,
+      dailyAdsTitle: cc.dailyAdsTitle || 'Daily Ads Access',
+      dailyAdsCustomText: cc.dailyAdsCustomText || '',
+      showRewardPerAd: typeof cc.showRewardPerAd === 'boolean' ? cc.showRewardPerAd : !pkg.hideRewardPerAd && Boolean(fallbackRewardStr),
+      rewardPerAdTitle: cc.rewardPerAdTitle || 'Reward per Ad',
+      rewardPerAdValue: typeof cc.rewardPerAdValue === 'string' ? cc.rewardPerAdValue : fallbackRewardStr,
+      showReferralCommission: cc.showReferralCommission !== false,
+      referralCommissionTitle: cc.referralCommissionTitle || 'Referral Commission',
+      showDailyBonus: typeof cc.showDailyBonus === 'boolean' ? cc.showDailyBonus : Number(pkg.dailyBonusPercent || 0) > 0,
+      dailyBonusTitle: cc.dailyBonusTitle || 'Daily Bonus',
+      showDescription: typeof cc.showDescription === 'boolean' ? cc.showDescription : Boolean(pkg.description?.trim()),
+      showFeatures: cc.showFeatures !== false,
+      featureItems: loadedFeatures,
+    });
+    setNewFeatureInput('');
     setIsActive(Boolean(pkg.isActive));
     setModalOpen(true);
+  };
+
+  const handleAddFeatureLine = () => {
+    const text = newFeatureInput.trim();
+    if (!text) return;
+    setCardCfg((prev) => ({
+      ...prev,
+      showFeatures: true,
+      featureItems: [...prev.featureItems, { text, enabled: true }],
+    }));
+    setNewFeatureInput('');
   };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
     try {
-      // Retest Item #11: -1 sentinel completely hides "Reward per Ad" on member package cards
-      const parsedCustomReward = hideRewardPerAd
+      const cleanedRewardVal = cardCfg.rewardPerAdValue.trim();
+      const effectiveShowReward = cardCfg.showRewardPerAd && cleanedRewardVal.length > 0;
+      const numericReward = Number(cleanedRewardVal.replace(/[^0-9.]/g, ''));
+      // When OFF or cleared/empty -> store -1 sentinel so it NEVER auto-falls back to $0.50/$0.63!
+      const parsedCustomReward = !effectiveShowReward
         ? -1
-        : customRewardUSD.trim() !== '' && !Number.isNaN(parseFloat(customRewardUSD))
-        ? Math.max(0, Math.round(parseFloat(customRewardUSD) * 100))
-        : null;
+        : Number.isFinite(numericReward) && numericReward > 0
+        ? Math.round(numericReward * 100)
+        : -1;
+
       const parsedDailyBonus = Math.max(0, parseFloat(dailyBonusPercent) || 0);
+      const cleanedFeatureItems = cardCfg.featureItems
+        .map((f) => ({ text: f.text.trim(), enabled: f.enabled }))
+        .filter((f) => f.text.length > 0);
+
       const payload = {
         name: name.trim(),
         priceCents: Math.round(parseFloat(priceUSD) * 100),
@@ -135,16 +262,19 @@ export const AdminPackagesTab: React.FC<ExtraTabProps> = ({ onSuccess, onError }
         videoLimit: parseInt(videoLimit, 10) || 1,
         badge: badge.trim() || undefined,
         levelLabel: levelLabel.trim() || null,
-        validityLabel: validityLabel.trim() || 'Lifetime',
+        validityLabel: validityLabel.trim() || '',
         customRewardCents: parsedCustomReward,
-        hideRewardPerAd,
         dailyBonusPercent: parsedDailyBonus,
         referralRateLabel: referralRateLabel.trim() || null,
-        description: description.trim() || undefined,
-        features: featuresText
-          .split('\n')
-          .map((f) => f.trim())
-          .filter(Boolean),
+        description: description.trim(),
+        features: cleanedFeatureItems.filter((f) => f.enabled).map((f) => f.text),
+        cardConfig: {
+          ...cardCfg,
+          showRewardPerAd: effectiveShowReward,
+          rewardPerAdValue: effectiveShowReward ? cleanedRewardVal : '',
+          featureItems: cleanedFeatureItems,
+          featuresCustomized: true,
+        },
         isActive,
       };
       const res = editing
@@ -178,9 +308,11 @@ export const AdminPackagesTab: React.FC<ExtraTabProps> = ({ onSuccess, onError }
         <div>
           <h2 className="text-xl font-extrabold text-slate-900 flex items-center gap-2">
             <Layers className="w-5 h-5 text-orange-600" />
-            Packages &amp; Access Tiers (USD Only)
+            Packages &amp; Card Designer (USD Only)
           </h2>
-          <p className="text-xs text-slate-500">Create, edit, or deactivate USD membership packages and video limits.</p>
+          <p className="text-xs text-slate-500">
+            Full Super Admin control over every package card element — edit, remove, add, or toggle any section ON/OFF independently.
+          </p>
         </div>
         <button
           onClick={openCreate}
@@ -195,223 +327,538 @@ export const AdminPackagesTab: React.FC<ExtraTabProps> = ({ onSuccess, onError }
         <div className="p-10 text-center text-xs text-slate-400">Loading packages...</div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
-          {packages.map((pkg) => (
-            <div
-              key={pkg.id}
-              className="p-5 rounded-2xl bg-white border border-slate-200 shadow-xs flex flex-col justify-between space-y-4"
-            >
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="font-extrabold text-slate-900 text-base">{pkg.name}</span>
-                  <span
-                    className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
-                      pkg.isActive
-                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                        : 'bg-slate-100 text-slate-500 border-slate-200'
-                    }`}
+          {packages.map((pkg) => {
+            const cc = pkg.cardConfig || {};
+            const rewardVisible = cc.showRewardPerAd !== false && Boolean(cc.rewardPerAdValue || pkg.perVideoRewardCents);
+            return (
+              <div
+                key={pkg.id}
+                className="p-5 rounded-2xl bg-white border border-slate-200 shadow-xs flex flex-col justify-between space-y-4"
+              >
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-extrabold text-slate-900 text-base">{pkg.name}</span>
+                    <span
+                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                        pkg.isActive
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          : 'bg-slate-100 text-slate-500 border-slate-200'
+                      }`}
+                    >
+                      {pkg.isActive ? 'ACTIVE' : 'INACTIVE'}
+                    </span>
+                  </div>
+                  <div className="text-2xl font-black text-emerald-700">
+                    ${((pkg.priceCents || 0) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}{' '}
+                    <span className="text-xs font-semibold text-slate-400">USD</span>
+                  </div>
+                  <div className="text-[11px] font-semibold text-slate-600 space-y-0.5">
+                    <div>
+                      {pkg.levelLabel || 'Auto Level'} • Validity: <strong>{cc.showValidity === false ? 'OFF' : (pkg.validityLabel || 'Lifetime')}</strong>
+                    </div>
+                    <div>
+                      Daily Ads: <strong>{cc.showDailyAds === false ? 'OFF' : `${pkg.videoLimit} ads`}</strong> • Reward/Ad:{' '}
+                      <strong className={rewardVisible ? 'text-orange-600' : 'text-slate-400'}>
+                        {rewardVisible ? `$${cc.rewardPerAdValue || ((pkg.perVideoRewardCents || 0) / 100).toFixed(2)}` : 'OFF'}
+                      </strong>
+                    </div>
+                    <div>
+                      Referral: <strong>{cc.showReferralCommission === false ? 'OFF' : (pkg.referralRateRange || pkg.referralRateLabel || '5%–15%')}</strong>
+                      {Number(pkg.dailyBonusPercent || 0) > 0 && (
+                        <> • Daily Bonus: <strong className="status-money-in">{cc.showDailyBonus === false ? 'OFF' : `${Number(pkg.dailyBonusPercent).toFixed(2)}%/day`}</strong></>
+                      )}
+                    </div>
+                    <div className="text-[10px] text-slate-400">
+                      Features: {cc.showFeatures === false ? 'OFF' : `${(pkg.featuresList || []).length} active line(s)`}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex gap-2 pt-2 border-t border-slate-100">
+                  <button
+                    onClick={() => openEdit(pkg)}
+                    className="flex-1 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center justify-center gap-1 cursor-pointer"
                   >
-                    {pkg.isActive ? 'ACTIVE' : 'INACTIVE'}
-                  </span>
+                    <Edit2 className="w-3.5 h-3.5" /> Edit Card
+                  </button>
+                  <button
+                    onClick={() => handleDelete(pkg)}
+                    className="p-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 cursor-pointer"
+                    title="Deactivate / Delete"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
                 </div>
-                <div className="text-2xl font-black text-emerald-700">
-                  ${((pkg.priceCents || 0) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}{' '}
-                  <span className="text-xs font-semibold text-slate-400">USD</span>
-                </div>
-                <div className="text-[11px] font-semibold text-slate-600 space-y-0.5">
-                  <div>
-                    {pkg.levelLabel || 'Auto Level'} • Validity: <strong>{pkg.validityLabel || 'Lifetime'}</strong>
-                  </div>
-                  <div>
-                    Daily Ads Access: <strong>{pkg.videoLimit} ads</strong>
-                    {pkg.hideRewardPerAd || pkg.customRewardCents === -1 ? (
-                      <> • Reward/Ad: <strong className="text-slate-500">Hidden on card</strong></>
-                    ) : pkg.customRewardCents !== null && pkg.customRewardCents !== undefined ? (
-                      <> • Reward: <strong>${(pkg.customRewardCents / 100).toFixed(2)}/ad</strong></>
-                    ) : null}
-                  </div>
-                  <div>
-                    Referral Rate: <strong>{pkg.referralRateLabel || '5%–15%'}</strong>
-                    {Number(pkg.dailyBonusPercent || 0) > 0 && (
-                      <> • Daily Bonus: <strong className="status-money-in">{Number(pkg.dailyBonusPercent).toFixed(2)}%/day</strong></>
-                    )}
-                  </div>
-                </div>
-                <p className="text-[11px] text-slate-500 line-clamp-2">{pkg.description}</p>
               </div>
-              <div className="flex gap-2 pt-2 border-t border-slate-100">
-                <button
-                  onClick={() => openEdit(pkg)}
-                  className="flex-1 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold flex items-center justify-center gap-1 cursor-pointer"
-                >
-                  <Edit2 className="w-3.5 h-3.5" /> Edit
-                </button>
-                <button
-                  onClick={() => handleDelete(pkg)}
-                  className="p-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 cursor-pointer"
-                  title="Deactivate / Delete"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
       {modalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
           <form
             onSubmit={handleSave}
-            className="bg-white rounded-3xl max-w-lg w-full p-6 space-y-4 shadow-2xl border border-slate-200"
+            className="bg-white rounded-3xl max-w-2xl w-full max-h-[92vh] flex flex-col shadow-2xl border border-slate-200 overflow-hidden my-auto"
           >
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-slate-900">
-                {editing ? `Edit Package: ${editing.name}` : 'Create USD Package'}
-              </h3>
-              <button type="button" onClick={() => setModalOpen(false)} className="text-slate-400 hover:text-slate-700">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
+            {/* Header */}
+            <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between shrink-0 bg-slate-50/70">
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Package Name</label>
-                <input
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  required
-                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs"
-                />
+                <h3 className="text-base font-extrabold text-slate-900">
+                  {editing ? `Edit Package Card: ${editing.name}` : 'Create USD Package Card'}
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  Toggle any card section <strong>ON/OFF</strong>, edit text, or remove items. Hidden sections auto-collapse with zero empty space.
+                </p>
               </div>
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Price (USD)</label>
-                <input
-                  type="number"
-                  step="0.01"
-                  value={priceUSD}
-                  onChange={(e) => setPriceUSD(e.target.value)}
-                  required
-                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Video Limit</label>
-                <input
-                  type="number"
-                  min="1"
-                  value={videoLimit}
-                  onChange={(e) => setVideoLimit(e.target.value)}
-                  required
-                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Badge (Optional)</label>
-                <input
-                  value={badge}
-                  onChange={(e) => setBadge(e.target.value)}
-                  placeholder="e.g. Most Popular"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Level Label</label>
-                <input
-                  value={levelLabel}
-                  onChange={(e) => setLevelLabel(e.target.value)}
-                  placeholder="e.g. LEVEL 1 (blank = auto)"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Validity Label</label>
-                <input
-                  value={validityLabel}
-                  onChange={(e) => setValidityLabel(e.target.value)}
-                  placeholder="e.g. Lifetime"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Card &ldquo;Reward per Ad&rdquo; Display
-                </label>
-                <label className="flex items-center gap-2 text-[11px] font-bold text-slate-700 mb-1.5 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={hideRewardPerAd}
-                    onChange={(e) => {
-                      setHideRewardPerAd(e.target.checked);
-                      if (e.target.checked) setCustomRewardUSD('');
-                    }}
-                  />
-                  <span>Hide &ldquo;Reward per Ad&rdquo; on member cards</span>
-                </label>
-                {!hideRewardPerAd && (
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    value={customRewardUSD}
-                    onChange={(e) => setCustomRewardUSD(e.target.value)}
-                    placeholder="Blank = auto (actual payouts use Reward Matrix %)"
-                    className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono"
-                  />
-                )}
-              </div>
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Referral Commission Label</label>
-                <input
-                  value={referralRateLabel}
-                  onChange={(e) => setReferralRateLabel(e.target.value)}
-                  placeholder="e.g. 5%–15%"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs"
-                />
-              </div>
-              <div className="col-span-2">
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Package Daily Bonus (% of package price per day · 0 = disabled)
-                </label>
-                <input
-                  type="number"
-                  step="0.05"
-                  min="0"
-                  max="100"
-                  value={dailyBonusPercent}
-                  onChange={(e) => setDailyBonusPercent(e.target.value)}
-                  placeholder="e.g. 0.5 (for 0.5% daily bonus on this package)"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono font-bold"
-                />
-              </div>
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">Description</label>
-              <input
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
-                Features shown on Member Package Card (one per line)
-              </label>
-              <textarea
-                rows={4}
-                value={featuresText}
-                onChange={(e) => setFeaturesText(e.target.value)}
-                placeholder="One bullet point per line — displayed verbatim on member package cards"
-                className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs"
-              />
-            </div>
-            <label className="flex items-center gap-2 text-xs font-semibold text-slate-700">
-              <input type="checkbox" checked={isActive} onChange={(e) => setIsActive(e.target.checked)} />
-              Package Active &amp; Visible to Users
-            </label>
-            <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
                 onClick={() => setModalOpen(false)}
-                className="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Scrollable Body */}
+            <div className="p-5 sm:p-6 space-y-4 overflow-y-auto flex-1 text-xs">
+              <div className="p-3 rounded-xl bg-orange-50/70 border border-orange-200 text-[11px] text-orange-900">
+                <strong>Note:</strong> Card display is completely independent from backend video payouts. Actual video rewards are controlled in{' '}
+                <strong>Bonuses → Per-Plan, Per-Video Reward Matrix</strong>.
+              </div>
+
+              {/* 1. Package Name & Badge */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className={`p-3.5 rounded-2xl border space-y-2 ${cardCfg.showName ? 'bg-white border-slate-200' : 'bg-slate-50 border-dashed border-slate-300 opacity-75'}`}>
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="font-bold text-slate-800">Package Name</label>
+                    <CardTogglePill
+                      on={cardCfg.showName}
+                      onToggle={() => setCardCfg((c) => ({ ...c, showName: !c.showName }))}
+                    />
+                  </div>
+                  <input
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    required
+                    placeholder="e.g. Starter"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold"
+                  />
+                </div>
+
+                <div className={`p-3.5 rounded-2xl border space-y-2 ${cardCfg.showBadge ? 'bg-white border-slate-200' : 'bg-slate-50 border-dashed border-slate-300 opacity-75'}`}>
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="font-bold text-slate-800">Top Badge / Tag</label>
+                    <div className="flex items-center gap-1.5">
+                      {badge && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setBadge('');
+                            setCardCfg((c) => ({ ...c, showBadge: false }));
+                          }}
+                          className="text-[10px] font-bold text-rose-600 hover:underline cursor-pointer"
+                        >
+                          Remove
+                        </button>
+                      )}
+                      <CardTogglePill
+                        on={cardCfg.showBadge}
+                        onToggle={() => setCardCfg((c) => ({ ...c, showBadge: !c.showBadge }))}
+                      />
+                    </div>
+                  </div>
+                  <input
+                    value={badge}
+                    onChange={(e) => setBadge(e.target.value)}
+                    placeholder="e.g. Recommended / Most Popular"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs"
+                  />
+                </div>
+              </div>
+
+              {/* 2. Price & Level Subtitle Line */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className={`p-3.5 rounded-2xl border space-y-2 ${cardCfg.showPrice ? 'bg-white border-slate-200' : 'bg-slate-50 border-dashed border-slate-300 opacity-75'}`}>
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="font-bold text-slate-800">Price (USD) &amp; Suffix</label>
+                    <CardTogglePill
+                      on={cardCfg.showPrice}
+                      onToggle={() => setCardCfg((c) => ({ ...c, showPrice: !c.showPrice }))}
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={priceUSD}
+                      onChange={(e) => setPriceUSD(e.target.value)}
+                      required
+                      placeholder="Price USD"
+                      className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono font-bold"
+                    />
+                    <input
+                      value={cardCfg.priceSuffix}
+                      onChange={(e) => setCardCfg((c) => ({ ...c, priceSuffix: e.target.value }))}
+                      placeholder="Suffix (e.g. one-time)"
+                      className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs"
+                    />
+                  </div>
+                </div>
+
+                <div className={`p-3.5 rounded-2xl border space-y-2 ${cardCfg.showLevelLine ? 'bg-white border-slate-200' : 'bg-slate-50 border-dashed border-slate-300 opacity-75'}`}>
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="font-bold text-slate-800">Level Subtitle Line</label>
+                    <CardTogglePill
+                      on={cardCfg.showLevelLine}
+                      onToggle={() => setCardCfg((c) => ({ ...c, showLevelLine: !c.showLevelLine }))}
+                    />
+                  </div>
+                  <input
+                    value={levelLabel}
+                    onChange={(e) => setLevelLabel(e.target.value)}
+                    placeholder="e.g. LEVEL 1 (blank = auto)"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs"
+                  />
+                </div>
+              </div>
+
+              {/* 3. Card Benefits Box Rows — Each Row Has Own ON/OFF Switch + Editable Label + Editable Value! */}
+              <div className="p-4 rounded-2xl bg-slate-50/70 border border-slate-200 space-y-3">
+                <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+                  Card Details Rows (Turn any row OFF to hide it completely)
+                </div>
+
+                {/* Row A: Validity */}
+                <div className={`p-3 rounded-xl border space-y-2 ${cardCfg.showValidity ? 'bg-white border-slate-200' : 'bg-slate-100/70 border-dashed border-slate-300 opacity-70'}`}>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-slate-800">Validity Line</span>
+                    <div className="flex items-center gap-2">
+                      {validityLabel && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setValidityLabel('');
+                            setCardCfg((c) => ({ ...c, showValidity: false }));
+                          }}
+                          className="text-[10px] font-bold text-rose-600 hover:underline cursor-pointer"
+                        >
+                          Remove
+                        </button>
+                      )}
+                      <CardTogglePill
+                        on={cardCfg.showValidity}
+                        onToggle={() => setCardCfg((c) => ({ ...c, showValidity: !c.showValidity }))}
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      value={cardCfg.validityTitle}
+                      onChange={(e) => setCardCfg((c) => ({ ...c, validityTitle: e.target.value }))}
+                      placeholder="Label (e.g. Validity)"
+                      className="px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs"
+                    />
+                    <input
+                      value={validityLabel}
+                      onChange={(e) => setValidityLabel(e.target.value)}
+                      placeholder="Value (e.g. Lifetime)"
+                      className="px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs font-semibold"
+                    />
+                  </div>
+                </div>
+
+                {/* Row B: Daily Ads Access (videoLimit always controls actual limit; display toggle controls card line) */}
+                <div className={`p-3 rounded-xl border space-y-2 ${cardCfg.showDailyAds ? 'bg-white border-slate-200' : 'bg-slate-100/70 border-dashed border-slate-300 opacity-70'}`}>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-slate-800">Daily Ads Access Line &amp; Video Limit</span>
+                    <CardTogglePill
+                      on={cardCfg.showDailyAds}
+                      onToggle={() => setCardCfg((c) => ({ ...c, showDailyAds: !c.showDailyAds }))}
+                    />
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <input
+                      value={cardCfg.dailyAdsTitle}
+                      onChange={(e) => setCardCfg((c) => ({ ...c, dailyAdsTitle: e.target.value }))}
+                      placeholder="Label (Daily Ads Access)"
+                      className="px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs"
+                    />
+                    <input
+                      type="number"
+                      min="1"
+                      value={videoLimit}
+                      onChange={(e) => setVideoLimit(e.target.value)}
+                      required
+                      placeholder="Video Limit"
+                      title="Actual daily video limit granted by this package"
+                      className="px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs font-mono font-bold"
+                    />
+                    <input
+                      value={cardCfg.dailyAdsCustomText}
+                      onChange={(e) => setCardCfg((c) => ({ ...c, dailyAdsCustomText: e.target.value }))}
+                      placeholder="Display text (blank = X ads)"
+                      className="px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs"
+                    />
+                  </div>
+                </div>
+
+                {/* Row C: Reward per Ad (Dollars — Clear/Remove or OFF NEVER auto-fills!) */}
+                <div className={`p-3 rounded-xl border space-y-2 ${cardCfg.showRewardPerAd ? 'bg-white border-orange-200' : 'bg-slate-100/70 border-dashed border-slate-300 opacity-70'}`}>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-slate-800">Reward per Ad Line ($ USD)</span>
+                    <div className="flex items-center gap-2">
+                      {cardCfg.rewardPerAdValue && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCardCfg((c) => ({ ...c, rewardPerAdValue: '', showRewardPerAd: false }))
+                          }
+                          className="text-[10px] font-bold text-rose-600 hover:underline cursor-pointer"
+                        >
+                          Remove
+                        </button>
+                      )}
+                      <CardTogglePill
+                        on={cardCfg.showRewardPerAd}
+                        onToggle={() =>
+                          setCardCfg((c) => ({ ...c, showRewardPerAd: !c.showRewardPerAd }))
+                        }
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      value={cardCfg.rewardPerAdTitle}
+                      onChange={(e) => setCardCfg((c) => ({ ...c, rewardPerAdTitle: e.target.value }))}
+                      placeholder="Label (e.g. Reward per Ad)"
+                      className="px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs"
+                    />
+                    <input
+                      type="text"
+                      value={cardCfg.rewardPerAdValue}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setCardCfg((c) => ({
+                          ...c,
+                          rewardPerAdValue: val,
+                          showRewardPerAd: val.trim().length > 0 ? true : false,
+                        }));
+                      }}
+                      placeholder="e.g. 0.50 (blank = hidden, never auto-filled!)"
+                      className="px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs font-mono font-bold"
+                    />
+                  </div>
+                  <p className="text-[10px] text-slate-500">
+                    Leave blank or switch <strong>OFF</strong> to completely hide Reward per Ad from member cards — system will never auto-insert a fallback amount.
+                  </p>
+                </div>
+
+                {/* Row D: Referral Commission */}
+                <div className={`p-3 rounded-xl border space-y-2 ${cardCfg.showReferralCommission ? 'bg-white border-slate-200' : 'bg-slate-100/70 border-dashed border-slate-300 opacity-70'}`}>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-slate-800">Referral Commission Line</span>
+                    <div className="flex items-center gap-2">
+                      {referralRateLabel && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReferralRateLabel('');
+                            setCardCfg((c) => ({ ...c, showReferralCommission: false }));
+                          }}
+                          className="text-[10px] font-bold text-rose-600 hover:underline cursor-pointer"
+                        >
+                          Remove
+                        </button>
+                      )}
+                      <CardTogglePill
+                        on={cardCfg.showReferralCommission}
+                        onToggle={() =>
+                          setCardCfg((c) => ({ ...c, showReferralCommission: !c.showReferralCommission }))
+                        }
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      value={cardCfg.referralCommissionTitle}
+                      onChange={(e) => setCardCfg((c) => ({ ...c, referralCommissionTitle: e.target.value }))}
+                      placeholder="Label (e.g. Referral Commission)"
+                      className="px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs"
+                    />
+                    <input
+                      value={referralRateLabel}
+                      onChange={(e) => setReferralRateLabel(e.target.value)}
+                      placeholder="e.g. 5%–15%"
+                      className="px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs font-semibold"
+                    />
+                  </div>
+                </div>
+
+                {/* Row E: Daily Bonus */}
+                <div className={`p-3 rounded-xl border space-y-2 ${cardCfg.showDailyBonus ? 'bg-white border-slate-200' : 'bg-slate-100/70 border-dashed border-slate-300 opacity-70'}`}>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-slate-800">Package Daily Bonus (% per day)</span>
+                    <CardTogglePill
+                      on={cardCfg.showDailyBonus}
+                      onToggle={() => setCardCfg((c) => ({ ...c, showDailyBonus: !c.showDailyBonus }))}
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      value={cardCfg.dailyBonusTitle}
+                      onChange={(e) => setCardCfg((c) => ({ ...c, dailyBonusTitle: e.target.value }))}
+                      placeholder="Label (e.g. Daily Bonus)"
+                      className="px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs"
+                    />
+                    <input
+                      type="number"
+                      step="0.05"
+                      min="0"
+                      max="100"
+                      value={dailyBonusPercent}
+                      onChange={(e) => setDailyBonusPercent(e.target.value)}
+                      placeholder="0 = disabled (e.g. 0.5)"
+                      className="px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs font-mono font-bold"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* 4. Description Line */}
+              <div className={`p-3.5 rounded-2xl border space-y-2 ${cardCfg.showDescription ? 'bg-white border-slate-200' : 'bg-slate-50 border-dashed border-slate-300 opacity-75'}`}>
+                <div className="flex items-center justify-between gap-2">
+                  <label className="font-bold text-slate-800">Card Description Text</label>
+                  <div className="flex items-center gap-2">
+                    {description && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDescription('');
+                          setCardCfg((c) => ({ ...c, showDescription: false }));
+                        }}
+                        className="text-[10px] font-bold text-rose-600 hover:underline cursor-pointer"
+                      >
+                        Remove
+                      </button>
+                    )}
+                    <CardTogglePill
+                      on={cardCfg.showDescription}
+                      onToggle={() => setCardCfg((c) => ({ ...c, showDescription: !c.showDescription }))}
+                    />
+                  </div>
+                </div>
+                <input
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder="Optional short description shown on card"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs"
+                />
+              </div>
+
+              {/* 5. Features List Builder — Master ON/OFF + Per-Line Edit, ON/OFF, Remove, and Add! */}
+              <div className={`p-4 rounded-2xl border space-y-3 ${cardCfg.showFeatures ? 'bg-white border-slate-200' : 'bg-slate-50 border-dashed border-slate-300 opacity-75'}`}>
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="font-bold text-slate-800">Card Features List (Bullet Lines)</div>
+                    <div className="text-[10px] text-slate-500">
+                      Add, edit, remove, or toggle individual lines ON/OFF. Turn section OFF to hide all bullets.
+                    </div>
+                  </div>
+                  <CardTogglePill
+                    label="Section"
+                    on={cardCfg.showFeatures}
+                    onToggle={() => setCardCfg((c) => ({ ...c, showFeatures: !c.showFeatures }))}
+                  />
+                </div>
+
+                {cardCfg.featureItems.length === 0 ? (
+                  <div className="p-3 rounded-xl bg-slate-50 border border-dashed border-slate-200 text-center text-[11px] text-slate-400">
+                    No feature lines — card will display cleanly with zero bullets.
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {cardCfg.featureItems.map((item, idx) => (
+                      <div key={idx} className="flex items-center gap-2">
+                        <CardTogglePill
+                          on={item.enabled}
+                          onToggle={() =>
+                            setCardCfg((prev) => ({
+                              ...prev,
+                              featureItems: prev.featureItems.map((it, i) =>
+                                i === idx ? { ...it, enabled: !it.enabled } : it
+                              ),
+                            }))
+                          }
+                        />
+                        <input
+                          value={item.text}
+                          onChange={(e) =>
+                            setCardCfg((prev) => ({
+                              ...prev,
+                              featureItems: prev.featureItems.map((it, i) =>
+                                i === idx ? { ...it, text: e.target.value } : it
+                              ),
+                            }))
+                          }
+                          className={`flex-1 px-2.5 py-1.5 rounded-lg border text-xs ${
+                            item.enabled
+                              ? 'bg-slate-50 border-slate-200 text-slate-800'
+                              : 'bg-slate-100 border-slate-200 text-slate-400 line-through'
+                          }`}
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCardCfg((prev) => ({
+                              ...prev,
+                              featureItems: prev.featureItems.filter((_, i) => i !== idx),
+                            }))
+                          }
+                          className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 cursor-pointer shrink-0"
+                          title="Remove feature line"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="flex items-center gap-2 pt-1">
+                  <input
+                    value={newFeatureInput}
+                    onChange={(e) => setNewFeatureInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddFeatureLine();
+                      }
+                    }}
+                    placeholder="Add new feature line..."
+                    className="flex-1 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddFeatureLine}
+                    className="px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center gap-1 cursor-pointer shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Add
+                  </button>
+                </div>
+              </div>
+
+              <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 pt-1 cursor-pointer">
+                <input type="checkbox" checked={isActive} onChange={(e) => setIsActive(e.target.checked)} />
+                Package Active &amp; Visible to Members
+              </label>
+            </div>
+
+            {/* Footer */}
+            <div className="px-6 py-4 border-t border-slate-100 bg-slate-50/70 flex justify-end gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setModalOpen(false)}
+                className="px-4 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer"
               >
                 Cancel
               </button>

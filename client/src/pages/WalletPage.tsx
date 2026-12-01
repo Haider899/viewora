@@ -333,6 +333,23 @@ export const WalletPage: React.FC<WalletPageProps> = ({ navigate, referralRank =
             const isOwnedOrLower = Boolean(pkg.isOwnedOrLower);
             const isUpgrade = Boolean(pkg.isUpgrade);
             const costCents = isUpgrade ? (pkg.upgradeDiffCents ?? pkg.priceCents) : pkg.priceCents;
+            const cc = pkg.cardConfig;
+            const showName = cc ? cc.showName !== false : true;
+            const showPrice = cc ? cc.showPrice !== false : true;
+            const validityVal = (pkg.validityLabel || 'Lifetime').trim();
+            const showValidity = (cc ? cc.showValidity !== false : true) && validityVal.length > 0;
+            const showDailyAds = cc ? cc.showDailyAds !== false : true;
+            const rawRewardVal = cc ? (cc.rewardPerAdValue || '').trim() : '';
+            const showReward = cc
+              ? cc.showRewardPerAd && rawRewardVal.length > 0
+              : !pkg.hideRewardPerAd && pkg.perVideoRewardCents != null && pkg.perVideoRewardCents > 0;
+            const rewardText = showReward
+              ? cc && rawRewardVal
+                ? /^\d+(\.\d+)?$/.test(rawRewardVal)
+                  ? `$${Number(rawRewardVal).toFixed(2)}/ad`
+                  : rawRewardVal
+                : `${formatUSD(pkg.perVideoRewardCents || 0)}/ad`
+              : '';
 
             return (
               <div
@@ -344,32 +361,40 @@ export const WalletPage: React.FC<WalletPageProps> = ({ navigate, referralRank =
                 }`}
               >
                 <div className="space-y-1">
-                  <div className="flex items-center justify-between gap-1">
-                    <span className="text-xs font-extrabold text-slate-900">{pkg.name}</span>
-                    {isCurrent ? (
-                      <span className="text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded-full bg-orange-600 text-white">
-                        Active
-                      </span>
-                    ) : (
-                      <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-white border border-slate-200 text-slate-600">
-                        Lifetime
-                      </span>
-                    )}
-                  </div>
-                  <div className="text-lg font-black text-slate-900 tabular-nums">
-                    {formatUSD(pkg.priceCents)}
-                  </div>
-                  <div className="text-[10px] text-slate-600 space-y-0.5">
-                    <div>
-                      <strong className="text-slate-800">{pkg.unlockedAdsCount ?? pkg.videoLimit}</strong> Ads
-                      {!pkg.hideRewardPerAd && pkg.perVideoRewardCents != null && pkg.perVideoRewardCents > 0 && (
-                        <>
-                          {' '}·{' '}
-                          <strong className="text-emerald-700">{formatUSD(pkg.perVideoRewardCents)}</strong>/ad
-                        </>
-                      )}
+                  {(showName || isCurrent || showValidity) && (
+                    <div className="flex items-center justify-between gap-1">
+                      {showName && <span className="text-xs font-extrabold text-slate-900">{pkg.name}</span>}
+                      {isCurrent ? (
+                        <span className="text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded-full bg-orange-600 text-white">
+                          Active
+                        </span>
+                      ) : showValidity ? (
+                        <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-white border border-slate-200 text-slate-600">
+                          {validityVal}
+                        </span>
+                      ) : null}
                     </div>
-                  </div>
+                  )}
+                  {showPrice && (
+                    <div className="text-lg font-black text-slate-900 tabular-nums">
+                      {formatUSD(pkg.priceCents)}
+                    </div>
+                  )}
+                  {(showDailyAds || showReward) && (
+                    <div className="text-[10px] text-slate-600 space-y-0.5">
+                      <div>
+                        {showDailyAds && (
+                          <>
+                            <strong className="text-slate-800">
+                              {cc?.dailyAdsCustomText?.trim() || `${pkg.unlockedAdsCount ?? pkg.videoLimit} Ads`}
+                            </strong>
+                          </>
+                        )}
+                        {showDailyAds && showReward && ' · '}
+                        {showReward && <strong className="text-emerald-700">{rewardText}</strong>}
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 {isCurrent ? (

@@ -1504,4 +1504,65 @@ describe('U-Ads API & RBAC Integration Tests', () => {
       }
     }
   });
+
+  it('35. Super Admin Package Card Designer: per-section ON/OFF toggles, blank Reward per Ad never auto-fills, per-line feature ON/OFF & remove', async () => {
+    const pkgsRes = await request(app)
+      .get('/api/v1/admin/packages')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(pkgsRes.status).toBe(200);
+    const starter = pkgsRes.body.data.find((p: any) => p.name === 'Starter') || pkgsRes.body.data[0];
+    const origCardConfig = starter.cardConfig;
+
+    try {
+      const saveRes = await request(app)
+        .put(`/api/v1/admin/packages/${starter.id}`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          customRewardCents: -1,
+          cardConfig: {
+            showName: true,
+            showBadge: false,
+            showLevelLine: false,
+            showPrice: true,
+            priceSuffix: 'flat',
+            showValidity: false,
+            showDailyAds: true,
+            dailyAdsTitle: 'Included Ads',
+            dailyAdsCustomText: '2 Premium Ads',
+            showRewardPerAd: true,
+            rewardPerAdValue: '', // Blank MUST stay hidden — NEVER auto-fills $0.50!
+            showReferralCommission: false,
+            showDailyBonus: false,
+            showDescription: false,
+            showFeatures: true,
+            featureItems: [
+              { text: 'Visible Custom Feature', enabled: true },
+              { text: 'Disabled Feature Line', enabled: false },
+            ],
+            featuresCustomized: true,
+          },
+        });
+      expect(saveRes.status).toBe(200);
+
+      const pubRes = await request(app).get('/api/v1/packages');
+      const updated = pubRes.body.data.find((p: any) => p.id === starter.id);
+      expect(updated.cardConfig.showValidity).toBe(false);
+      expect(updated.cardConfig.showLevelLine).toBe(false);
+      expect(updated.cardConfig.showReferralCommission).toBe(false);
+      expect(updated.cardConfig.showRewardPerAd).toBe(false);
+      expect(updated.cardConfig.rewardPerAdValue).toBe('');
+      expect(updated.perVideoRewardCents).toBeNull();
+      expect(updated.hideRewardPerAd).toBe(true);
+      expect(updated.cardConfig.dailyAdsCustomText).toBe('2 Premium Ads');
+      expect(updated.featuresList).toEqual(['Visible Custom Feature']);
+    } finally {
+      await request(app)
+        .put(`/api/v1/admin/packages/${starter.id}`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          customRewardCents: starter.customRewardCents ?? null,
+          cardConfig: origCardConfig,
+        });
+    }
+  });
 });

@@ -73,6 +73,35 @@ export interface AccountLevelConfig {
   isActive: boolean;
 }
 
+export interface PackageFeatureItem {
+  text: string;
+  enabled: boolean;
+}
+
+export interface PackageCardConfig {
+  showName: boolean;
+  showBadge: boolean;
+  showLevelLine: boolean;
+  showPrice: boolean;
+  priceSuffix: string;
+  showValidity: boolean;
+  validityTitle: string;
+  showDailyAds: boolean;
+  dailyAdsTitle: string;
+  dailyAdsCustomText: string;
+  showRewardPerAd: boolean;
+  rewardPerAdTitle: string;
+  rewardPerAdValue: string;
+  showReferralCommission: boolean;
+  referralCommissionTitle: string;
+  showDailyBonus: boolean;
+  dailyBonusTitle: string;
+  showDescription: boolean;
+  showFeatures: boolean;
+  featureItems: PackageFeatureItem[];
+  featuresCustomized?: boolean;
+}
+
 export interface Package {
   id: string;
   name: string;
@@ -88,6 +117,7 @@ export interface Package {
   validityLabel?: string;
   customRewardCents?: number | null;
   hideRewardPerAd?: boolean;
+  cardConfig?: PackageCardConfig;
   dailyBonusPercent?: number;
   videoRewardPercentsMap?: Record<string, number>;
   referralRateLabel?: string;

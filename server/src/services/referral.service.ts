@@ -121,7 +121,7 @@ export class ReferralService {
       try {
         const parsed = JSON.parse(bonusSetting.value);
         if (parsed?.referralBonus?.enabled === false) globalRefEnabled = false;
-      } catch {}
+      } catch { }
     }
 
     const tierCfg = config.purchaseTierCommissions || {
@@ -241,9 +241,9 @@ export class ReferralService {
 
         const explicitFirstRate =
           tierCfg?.first?.ratePercent !== null &&
-          tierCfg?.first?.ratePercent !== undefined &&
-          String(tierCfg.first.ratePercent).trim() !== '' &&
-          Number.isFinite(Number(tierCfg.first.ratePercent))
+            tierCfg?.first?.ratePercent !== undefined &&
+            String(tierCfg.first.ratePercent).trim() !== '' &&
+            Number.isFinite(Number(tierCfg.first.ratePercent))
             ? Math.max(0, Number(tierCfg.first.ratePercent))
             : null;
 
@@ -268,8 +268,8 @@ export class ReferralService {
             depth === 1 && explicitFirstRate !== null
               ? explicitFirstRate
               : useDepthMode
-              ? Number(depthRates[depth - 1] ?? 0)
-              : this.resolvePositionRate(directPosition, config);
+                ? Number(depthRates[depth - 1] ?? 0)
+                : this.resolvePositionRate(directPosition, config);
 
           // Item #10: Record $0 — limit reached in Commission History when capped by Total Referral Limit!
           if (depth === 1 && !allowedByCap) {
@@ -349,9 +349,8 @@ export class ReferralService {
                     depth === 1
                       ? 'Referral Qualified & Commission Credited'
                       : `Level ${depth} Referral Commission Credited`,
-                  message: `${sourceUser.fullName} activated a qualifying package! +$${(commissionCents / 100).toFixed(2)} USD (${ratePercent}%${
-                    useDepthMode ? ` — Level ${depth}` : ` — Position #${directPosition}`
-                  }) credited to My Earnings.`,
+                  message: `${sourceUser.fullName} activated a qualifying package! +$${(commissionCents / 100).toFixed(2)} USD (${ratePercent}%${useDepthMode ? ` — Level ${depth}` : ` — Position #${directPosition}`
+                    }) credited to My Earnings.`,
                   type: 'SUCCESS',
                 },
               });
@@ -399,7 +398,7 @@ export class ReferralService {
         if (parsed?.referralBonus?.enabled === false) {
           return null;
         }
-      } catch {}
+      } catch { }
     }
 
     const config = await this.getReferralConfig();
@@ -577,7 +576,7 @@ export class ReferralService {
         if (parsed?.referralBonus?.enabled === false) {
           return { settledCount: 0, totalCommissionCents: 0, cycleKey: null, skipped: 'PAUSED' };
         }
-      } catch {}
+      } catch { }
     }
 
     const resetHour = await AccountLevelService.getDailyResetHour();
@@ -613,9 +612,9 @@ export class ReferralService {
     const instantKeys = claims.map((c) => `INSTANT-${c.id}`);
     const alreadyInstant = instantKeys.length
       ? await prisma.referralCommission.findMany({
-          where: { cycleKey: { in: instantKeys } },
-          select: { cycleKey: true },
-        })
+        where: { cycleKey: { in: instantKeys } },
+        select: { cycleKey: true },
+      })
       : [];
     const instantSet = new Set(alreadyInstant.map((r) => r.cycleKey));
 
@@ -1104,15 +1103,15 @@ export class ReferralService {
     const qualifiedIds = qualifiedAsc.map((r) => r.id);
     const todayClaims = qualifiedIds.length
       ? await prisma.rewardClaim.findMany({
-          where: {
-            userId: { in: qualifiedIds },
-            OR: [
-              { cycleKey: cycle.cycleKey },
-              { claimedAt: { gte: cycle.windowStart, lt: cycle.windowEnd } },
-            ],
-          },
-          select: { userId: true, amountCents: true },
-        })
+        where: {
+          userId: { in: qualifiedIds },
+          OR: [
+            { cycleKey: cycle.cycleKey },
+            { claimedAt: { gte: cycle.windowStart, lt: cycle.windowEnd } },
+          ],
+        },
+        select: { userId: true, amountCents: true },
+      })
       : [];
     const todayEarnedByRef = new Map<string, number>();
     for (const cl of todayClaims) {
@@ -1127,17 +1126,10 @@ export class ReferralService {
       rankProgress.config?.dailyCommissionEnabled !== false &&
       (dailyFlatRate === null || dailyFlatRate > 0);
 
-    // Video reward commissions are credited instantly now — show today's credited video commissions (0 when OFF)
-    const todayCreditedCommissionCents = dailyEnabled
-      ? user.referralCommissions
-          .filter(
-            (c) =>
-              c.commissionType === 'VIDEO_REWARD_COMMISSION' &&
-              c.createdAt >= cycle.windowStart &&
-              c.createdAt < cycle.windowEnd
-          )
-          .reduce((sum, c) => sum + c.commissionCents, 0)
-      : 0;
+    // Video reward commissions are credited instantly now — show today's already-credited total (never stuck as pending!)
+    const todayCreditedCommissionCents = user.referralCommissions
+      .filter((c) => c.createdAt >= cycle.windowStart && c.createdAt < cycle.windowEnd)
+      .reduce((sum, c) => sum + c.commissionCents, 0);
     const todayPendingCommissionCents = todayCreditedCommissionCents;
 
     // Sort referrals: qualified first by their true qualification position, then pending by join date

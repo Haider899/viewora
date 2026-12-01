@@ -323,53 +323,91 @@ export const HomePage: React.FC<HomePageProps> = ({ navigate }) => {
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
           {packages.map((pkg) => {
+            const cc = pkg.cardConfig;
             const adsCount = pkg.unlockedAdsCount ?? pkg.videoLimit;
-            const perAdUSD = ((pkg.perVideoRewardCents ?? 50) / 100).toFixed(2);
-            const refRange = pkg.referralRateRange || '5%–15%';
-            const isRecommended = pkg.name === 'Premium';
+            const badgeText = (pkg.badge || (pkg.name === 'Premium' ? 'Recommended' : '')).trim();
+            const showBadge =
+              (cc ? cc.showBadge : Boolean(pkg.badge || pkg.name === 'Premium')) && badgeText.length > 0;
+            const showName = cc ? cc.showName !== false : true;
+            const showPrice = cc ? cc.showPrice !== false : true;
+            const validityVal = (pkg.validityLabel || 'Lifetime').trim();
+            const showValidity = (cc ? cc.showValidity !== false : true) && validityVal.length > 0;
+            const showDailyAds = cc ? cc.showDailyAds !== false : true;
+            const rawRewardVal = cc ? (cc.rewardPerAdValue || '').trim() : '';
+            const showReward = cc
+              ? cc.showRewardPerAd && rawRewardVal.length > 0
+              : !pkg.hideRewardPerAd && pkg.perVideoRewardCents != null && pkg.perVideoRewardCents > 0;
+            const rewardLabel = showReward
+              ? cc && rawRewardVal
+                ? /^\d+(\.\d+)?$/.test(rawRewardVal)
+                  ? `Earn $${Number(rawRewardVal).toFixed(2)} USD per ad watched`
+                  : rawRewardVal
+                : `Earn $${((pkg.perVideoRewardCents || 0) / 100).toFixed(2)} USD per ad watched`
+              : '';
+            const refRange = (pkg.referralRateLabel || pkg.referralRateRange || '').trim();
+            const showReferral = (cc ? cc.showReferralCommission !== false : true) && refRange.length > 0;
+            const showFeatures = cc ? cc.showFeatures !== false : true;
+            const customFeatures: string[] = !showFeatures
+              ? []
+              : cc?.featuresCustomized
+              ? Array.isArray(pkg.featuresList)
+                ? pkg.featuresList
+                : []
+              : [
+                  ...(rewardLabel ? [rewardLabel] : []),
+                  ...(showValidity ? [`${validityVal} subscription · Pay difference to upgrade`] : []),
+                  ...(showReferral ? [`${refRange} Referral Commission eligibility`] : []),
+                ];
+
             return (
               <div
                 key={pkg.id}
                 className={`p-6 rounded-2xl bg-white border flex flex-col justify-between space-y-5 relative transition-all card-hover ${
-                  isRecommended
+                  showBadge
                     ? 'border-2 border-orange-500 ring-4 ring-orange-500/10 shadow-md'
                     : 'border-slate-200/90 shadow-xs'
                 }`}
               >
-                {isRecommended && (
+                {showBadge && (
                   <div className="absolute -top-3 left-1/2 -translate-x-1/2 px-3 py-0.5 rounded-full bg-orange-500 text-white text-[10px] font-bold uppercase tracking-wider shadow-xs">
-                    Recommended
+                    {badgeText}
                   </div>
                 )}
                 <div className="space-y-3">
-                  <h4 className="text-lg font-extrabold text-slate-900">{pkg.name}</h4>
-                  <div className="flex items-baseline gap-1">
-                    <span className="text-3xl font-black text-slate-900 tabular-nums">
-                      ${(pkg.priceCents / 100).toFixed(0)}
-                    </span>
-                    <span className="text-xs font-semibold text-slate-400">USD · Lifetime</span>
-                  </div>
-                  <div className="text-xs font-bold text-slate-700 bg-orange-50/70 border border-orange-200 rounded-xl px-3 py-1.5">
-                    Unlocks {adsCount} Daily Ad{adsCount === 1 ? '' : 's'}
-                  </div>
-                  <ul className="space-y-1.5 text-xs text-slate-600">
-                    <li className="flex items-start gap-1.5">
-                      <Check className="w-3.5 h-3.5 text-orange-600 shrink-0 mt-0.5" />
-                      <span>Earn ${perAdUSD} USD per ad watched</span>
-                    </li>
-                    <li className="flex items-start gap-1.5">
-                      <Check className="w-3.5 h-3.5 text-orange-600 shrink-0 mt-0.5" />
-                      <span>Lifetime subscription · Pay difference to upgrade</span>
-                    </li>
-                    <li className="flex items-start gap-1.5">
-                      <Check className="w-3.5 h-3.5 text-orange-600 shrink-0 mt-0.5" />
-                      <span>{refRange} Referral Commission eligibility</span>
-                    </li>
-                  </ul>
+                  {showName && <h4 className="text-lg font-extrabold text-slate-900">{pkg.name}</h4>}
+                  {showPrice && (
+                    <div className="flex items-baseline gap-1">
+                      <span className="text-3xl font-black text-slate-900 tabular-nums">
+                        ${(pkg.priceCents / 100).toFixed(0)}
+                      </span>
+                      <span className="text-xs font-semibold text-slate-400">
+                        USD{showValidity ? ` · ${validityVal}` : ''}
+                      </span>
+                    </div>
+                  )}
+                  {showDailyAds && (
+                    <div className="text-xs font-bold text-slate-700 bg-orange-50/70 border border-orange-200 rounded-xl px-3 py-1.5">
+                      {cc?.dailyAdsCustomText?.trim() ||
+                        `Unlocks ${adsCount} Daily Ad${adsCount === 1 ? '' : 's'}`}
+                    </div>
+                  )}
+                  {cc?.showDescription && pkg.description?.trim() && (
+                    <p className="text-xs text-slate-600">{pkg.description}</p>
+                  )}
+                  {customFeatures.length > 0 && (
+                    <ul className="space-y-1.5 text-xs text-slate-600">
+                      {customFeatures.map((line, i) => (
+                        <li key={i} className="flex items-start gap-1.5">
+                          <Check className="w-3.5 h-3.5 text-orange-600 shrink-0 mt-0.5" />
+                          <span>{line}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
                 <button
                   onClick={() => navigate('packages')}
-                  className={isRecommended ? 'btn-primary w-full' : 'btn-secondary w-full'}
+                  className={showBadge ? 'btn-primary w-full' : 'btn-secondary w-full'}
                 >
                   Select {pkg.name}
                 </button>

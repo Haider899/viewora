@@ -6,9 +6,146 @@ import { AccountType, Currency, EntryType, LedgerTransactionType } from '../type
 import { ReferralService } from './referral.service.js';
 import { DEFAULT_BONUS_SETTINGS } from './bootstrap.service.js';
 
+export interface PackageFeatureItem {
+  text: string;
+  enabled: boolean;
+}
+
+export interface PackageCardConfig {
+  showName: boolean;
+  showBadge: boolean;
+  showLevelLine: boolean;
+  showPrice: boolean;
+  priceSuffix: string;
+  showValidity: boolean;
+  validityTitle: string;
+  showDailyAds: boolean;
+  dailyAdsTitle: string;
+  dailyAdsCustomText: string;
+  showRewardPerAd: boolean;
+  rewardPerAdTitle: string;
+  rewardPerAdValue: string;
+  showReferralCommission: boolean;
+  referralCommissionTitle: string;
+  showDailyBonus: boolean;
+  dailyBonusTitle: string;
+  showDescription: boolean;
+  showFeatures: boolean;
+  featureItems: PackageFeatureItem[];
+  featuresCustomized?: boolean;
+}
+
+const PACKAGE_CARD_CONFIGS_KEY = 'PACKAGE_CARD_CONFIGS';
+
 export class PackageService {
+  static async getCardConfigsMap(): Promise<Record<string, Partial<PackageCardConfig>>> {
+    const row = await prisma.systemSetting.findUnique({ where: { key: PACKAGE_CARD_CONFIGS_KEY } });
+    if (!row) return {};
+    try {
+      const parsed = JSON.parse(row.value);
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  static async savePackageCardConfig(packageId: string, cardConfig: Partial<PackageCardConfig>) {
+    const all = await this.getCardConfigsMap();
+    all[packageId] = cardConfig;
+    await prisma.systemSetting.upsert({
+      where: { key: PACKAGE_CARD_CONFIGS_KEY },
+      update: { value: JSON.stringify(all), updatedAt: new Date() },
+      create: {
+        key: PACKAGE_CARD_CONFIGS_KEY,
+        value: JSON.stringify(all),
+        description: 'Per-package Super Admin card display controls (ON/OFF toggles, editable labels, features)',
+      },
+    });
+    return all[packageId];
+  }
+
+  static buildResolvedCardConfig(
+    pkg: any,
+    rawCfg: Partial<PackageCardConfig> | undefined,
+    fallbackPerVideoCents: number,
+    parsedFeatures: string[],
+    legacyHideReward: boolean
+  ): PackageCardConfig {
+    const hasSaved = Boolean(rawCfg && typeof rawCfg === 'object' && Object.keys(rawCfg).length > 0);
+    const defaultRewardStr = legacyHideReward ? '' : (fallbackPerVideoCents / 100).toFixed(2);
+
+    const rewardVal =
+      rawCfg && typeof rawCfg.rewardPerAdValue === 'string'
+        ? rawCfg.rewardPerAdValue.trim()
+        : defaultRewardStr;
+
+    const showRewardPerAd =
+      rawCfg && typeof rawCfg.showRewardPerAd === 'boolean'
+        ? rawCfg.showRewardPerAd && rewardVal.length > 0
+        : !legacyHideReward && rewardVal.length > 0;
+
+    let featureItems: PackageFeatureItem[] = [];
+    if (rawCfg && Array.isArray(rawCfg.featureItems)) {
+      featureItems = rawCfg.featureItems
+        .filter((item) => item && typeof item.text === 'string' && item.text.trim().length > 0)
+        .map((item) => ({ text: item.text.trim(), enabled: item.enabled !== false }));
+    } else if (parsedFeatures.length > 0) {
+      featureItems = parsedFeatures.map((text) => ({ text, enabled: true }));
+    }
+
+    return {
+      showName: rawCfg?.showName !== false,
+      showBadge:
+        typeof rawCfg?.showBadge === 'boolean'
+          ? rawCfg.showBadge
+          : Boolean(pkg.badge || pkg.name === 'Premium'),
+      showLevelLine: rawCfg?.showLevelLine !== false,
+      showPrice: rawCfg?.showPrice !== false,
+      priceSuffix:
+        typeof rawCfg?.priceSuffix === 'string' ? rawCfg.priceSuffix : 'one-time',
+      showValidity: rawCfg?.showValidity !== false,
+      validityTitle:
+        typeof rawCfg?.validityTitle === 'string' && rawCfg.validityTitle.trim()
+          ? rawCfg.validityTitle.trim()
+          : 'Validity',
+      showDailyAds: rawCfg?.showDailyAds !== false,
+      dailyAdsTitle:
+        typeof rawCfg?.dailyAdsTitle === 'string' && rawCfg.dailyAdsTitle.trim()
+          ? rawCfg.dailyAdsTitle.trim()
+          : 'Daily Ads Access',
+      dailyAdsCustomText:
+        typeof rawCfg?.dailyAdsCustomText === 'string' ? rawCfg.dailyAdsCustomText.trim() : '',
+      showRewardPerAd,
+      rewardPerAdTitle:
+        typeof rawCfg?.rewardPerAdTitle === 'string' && rawCfg.rewardPerAdTitle.trim()
+          ? rawCfg.rewardPerAdTitle.trim()
+          : 'Reward per Ad',
+      rewardPerAdValue: rewardVal,
+      showReferralCommission: rawCfg?.showReferralCommission !== false,
+      referralCommissionTitle:
+        typeof rawCfg?.referralCommissionTitle === 'string' && rawCfg.referralCommissionTitle.trim()
+          ? rawCfg.referralCommissionTitle.trim()
+          : 'Referral Commission',
+      showDailyBonus:
+        typeof rawCfg?.showDailyBonus === 'boolean'
+          ? rawCfg.showDailyBonus
+          : Number(pkg.dailyBonusPercent ?? 0) > 0,
+      dailyBonusTitle:
+        typeof rawCfg?.dailyBonusTitle === 'string' && rawCfg.dailyBonusTitle.trim()
+          ? rawCfg.dailyBonusTitle.trim()
+          : 'Daily Bonus',
+      showDescription:
+        typeof rawCfg?.showDescription === 'boolean'
+          ? rawCfg.showDescription
+          : Boolean(pkg.description && String(pkg.description).trim().length > 0),
+      showFeatures: rawCfg?.showFeatures !== false,
+      featureItems,
+      featuresCustomized: Boolean(rawCfg?.featuresCustomized || hasSaved),
+    };
+  }
+
   static async getAllPackages(onlyActive = true, userId?: string) {
-    const [packages, bonusRow, refConfig, activePurchase, publishedVideos] = await Promise.all([
+    const [packages, bonusRow, refConfig, activePurchase, publishedVideos, cardConfigsMap] = await Promise.all([
       prisma.package.findMany({
         where: onlyActive ? { isActive: true } : {},
         orderBy: { priceCents: 'asc' },
@@ -26,6 +163,7 @@ export class PackageService {
         where: { isPublished: true, assignedUserId: null },
         select: { minAccountLevel: true, minPackageTier: true, rewardAmountCents: true, isLocked: true },
       }),
+      this.getCardConfigsMap(),
     ]);
 
     let bonusSettings = DEFAULT_BONUS_SETTINGS;
@@ -101,6 +239,27 @@ export class PackageService {
           ? Math.max(1, Math.round((pkg.priceCents * configuredPctVals[0]) / 100))
           : perVideoRewardCents;
 
+      const resolvedCardConfig = this.buildResolvedCardConfig(
+        pkg,
+        cardConfigsMap[pkg.id],
+        effectivePerVideoCents,
+        parsedFeatures,
+        hideRewardPerAd
+      );
+
+      // Derive display perVideoRewardCents strictly from cardConfig (when OFF or cleared -> null, NEVER auto-filled!)
+      let displayPerVideoCents: number | null = null;
+      if (resolvedCardConfig.showRewardPerAd && resolvedCardConfig.rewardPerAdValue) {
+        const cleanedNum = Number(resolvedCardConfig.rewardPerAdValue.replace(/[^0-9.]/g, ''));
+        if (Number.isFinite(cleanedNum) && cleanedNum > 0) {
+          displayPerVideoCents = Math.round(cleanedNum * 100);
+        }
+      }
+
+      const enabledFeaturesList = resolvedCardConfig.showFeatures
+        ? resolvedCardConfig.featureItems.filter((f) => f.enabled).map((f) => f.text)
+        : [];
+
       return {
         ...pkg,
         levelKey,
@@ -108,9 +267,10 @@ export class PackageService {
         validityLabel: (pkg as any).validityLabel || 'Lifetime',
         dailyBonusPercent: Number((pkg as any).dailyBonusPercent ?? 0),
         videoRewardPercentsMap: parsedVideoRewardPercents,
-        hideRewardPerAd,
+        cardConfig: resolvedCardConfig,
+        hideRewardPerAd: !resolvedCardConfig.showRewardPerAd,
         isLifetime: true,
-        perVideoRewardCents: hideRewardPerAd ? null : effectivePerVideoCents,
+        perVideoRewardCents: displayPerVideoCents,
         // S9: Honor the Admin's exact configured videoLimit (e.g. 15 ads shows 15 ads, never capped at 10!)
         unlockedAdsCount: pkg.videoLimit,
         // Item #9: Always sync commission range with Admin position-rate table unless custom non-legacy label set
@@ -118,7 +278,7 @@ export class PackageService {
           (pkg as any).referralRateLabel && (pkg as any).referralRateLabel !== '5%–15%'
             ? (pkg as any).referralRateLabel
             : dynamicReferralRange,
-        featuresList: parsedFeatures,
+        featuresList: enabledFeaturesList,
         isCurrentPlan,
         isOwnedOrLower,
         isUpgrade,
@@ -430,7 +590,7 @@ export class PackageService {
     };
   }
 
-  // Admin package CRUD management (S8 & S9 + Item #6 & #7: dailyBonusPercent & per-video reward %)
+  // Admin package CRUD management (S8 & S9 + Full Per-Section Card Display Control)
   static async createPackage(adminId: string, data: {
     name: string;
     priceCents: number;
@@ -444,6 +604,7 @@ export class PackageService {
     videoRewardPercents?: Record<string, number>;
     referralRateLabel?: string;
     features?: string[];
+    cardConfig?: Partial<PackageCardConfig>;
     isActive?: boolean;
   }) {
     const created = await prisma.package.create({
@@ -469,6 +630,13 @@ export class PackageService {
         isActive: data.isActive !== undefined ? data.isActive : true,
       },
     });
+
+    if (data.cardConfig && typeof data.cardConfig === 'object') {
+      await this.savePackageCardConfig(created.id, {
+        ...data.cardConfig,
+        featuresCustomized: true,
+      });
+    }
 
     await prisma.auditLog.create({
       data: {
@@ -496,9 +664,12 @@ export class PackageService {
     videoRewardPercents: Record<string, number>;
     referralRateLabel: string;
     features: string[];
+    cardConfig: Partial<PackageCardConfig>;
+    hideRewardPerAd: boolean;
     isActive: boolean;
   }>) {
-    const updateData: any = { ...data, currency: 'USD' };
+    const { cardConfig, hideRewardPerAd: _unusedHide, ...rest } = data as any;
+    const updateData: any = { ...rest, currency: 'USD' };
     if (Array.isArray(data.features)) {
       updateData.features = JSON.stringify(data.features);
     }
@@ -521,6 +692,28 @@ export class PackageService {
       where: { id },
       data: updateData,
     });
+
+    if (cardConfig && typeof cardConfig === 'object') {
+      await this.savePackageCardConfig(id, {
+        ...cardConfig,
+        featuresCustomized: true,
+      });
+    } else if ('customRewardCents' in data) {
+      // Keep cardConfig synced if legacy API call toggled customRewardCents (-1 / null / >0)
+      const all = await this.getCardConfigsMap();
+      if (all[id]) {
+        all[id] = {
+          ...all[id],
+          showRewardPerAd: data.customRewardCents !== -1,
+          ...(data.customRewardCents === -1
+            ? { rewardPerAdValue: '' }
+            : typeof data.customRewardCents === 'number' && data.customRewardCents > 0
+            ? { rewardPerAdValue: (data.customRewardCents / 100).toFixed(2) }
+            : {}),
+        };
+        await this.savePackageCardConfig(id, all[id]);
+      }
+    }
 
     await prisma.auditLog.create({
       data: {

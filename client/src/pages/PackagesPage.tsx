@@ -224,23 +224,109 @@ export const PackagesPage: React.FC<PackagesProps> = ({
             const isOwnedOrLower = Boolean(pkg.isOwnedOrLower);
             const isUpgrade = Boolean(pkg.isUpgrade);
             const upgradeDiffCents = pkg.upgradeDiffCents ?? pkg.priceCents;
-            const isRecommended = pkg.name === 'Premium';
+            const cc = pkg.cardConfig;
+            const badgeText = (pkg.badge || (pkg.name === 'Premium' ? 'Recommended' : '')).trim();
+            const showBadge =
+              (cc ? cc.showBadge : Boolean(pkg.badge || pkg.name === 'Premium')) &&
+              !isCurrent &&
+              badgeText.length > 0;
+            const isRecommended = showBadge || pkg.name === 'Premium';
             const adsCount = pkg.unlockedAdsCount ?? pkg.videoLimit;
-            const hidePerAd = Boolean(pkg.hideRewardPerAd || pkg.perVideoRewardCents == null);
-            const perAdCents = pkg.perVideoRewardCents ?? 0;
-            const validityText = pkg.validityLabel || 'Lifetime';
-            const levelText = pkg.levelLabel || (pkg.levelKey || 'LEVEL_1').replace('_', ' ');
-            const featureBullets =
-              Array.isArray(pkg.featuresList) && pkg.featuresList.length > 0
+            const validityText = (pkg.validityLabel || '').trim();
+            const levelText = (pkg.levelLabel || (pkg.levelKey || 'LEVEL_1').replace('_', ' ')).trim();
+            const showName = cc ? cc.showName !== false : true;
+            const showLevelLine = cc ? cc.showLevelLine !== false : true;
+            const showPrice = cc ? cc.showPrice !== false : true;
+            const priceSuffix = cc ? cc.priceSuffix : 'one-time';
+            const showValidity = (cc ? cc.showValidity !== false : true) && validityText.length > 0;
+            const showDailyAds = cc ? cc.showDailyAds !== false : true;
+            const dailyAdsValue = cc?.dailyAdsCustomText?.trim() || `${adsCount} ads`;
+
+            // Reward per Ad: STRICTLY hidden when OFF or empty — NEVER auto-falls back!
+            const rawRewardVal = cc ? (cc.rewardPerAdValue || '').trim() : '';
+            const showRewardPerAd = cc
+              ? cc.showRewardPerAd && rawRewardVal.length > 0
+              : !pkg.hideRewardPerAd && pkg.perVideoRewardCents != null && pkg.perVideoRewardCents > 0;
+            const rewardPerAdDisplay = (() => {
+              if (!showRewardPerAd) return '';
+              if (cc && rawRewardVal) {
+                if (/^\d+(\.\d+)?$/.test(rawRewardVal)) {
+                  return `$${Number(rawRewardVal).toFixed(2)} / ad`;
+                }
+                return rawRewardVal;
+              }
+              return `${formatUSD(pkg.perVideoRewardCents || 0)} / ad`;
+            })();
+
+            const referralVal = (pkg.referralRateLabel || pkg.referralRateRange || '').trim();
+            const showReferral = (cc ? cc.showReferralCommission !== false : true) && referralVal.length > 0;
+            const showDailyBonus =
+              (cc ? cc.showDailyBonus : Number(pkg.dailyBonusPercent || 0) > 0) &&
+              Number(pkg.dailyBonusPercent || 0) > 0;
+            const showDescription = Boolean(cc?.showDescription && pkg.description && pkg.description.trim());
+
+            const benefitRows: Array<{ label: string; value: string; valueCls: string }> = [];
+            if (showValidity) {
+              benefitRows.push({
+                label: cc?.validityTitle || 'Validity',
+                value: validityText,
+                valueCls: 'font-extrabold text-emerald-700',
+              });
+            }
+            if (showDailyAds) {
+              benefitRows.push({
+                label: cc?.dailyAdsTitle || 'Daily Ads Access',
+                value: dailyAdsValue,
+                valueCls: 'font-extrabold text-slate-900 tabular-nums',
+              });
+            }
+            if (showRewardPerAd && rewardPerAdDisplay) {
+              benefitRows.push({
+                label: cc?.rewardPerAdTitle || 'Reward per Ad',
+                value: rewardPerAdDisplay,
+                valueCls: 'font-extrabold text-orange-600 tabular-nums',
+              });
+            }
+            if (showReferral) {
+              benefitRows.push({
+                label: cc?.referralCommissionTitle || 'Referral Commission',
+                value: referralVal,
+                valueCls: 'font-extrabold text-slate-900',
+              });
+            }
+            if (showDailyBonus) {
+              benefitRows.push({
+                label: cc?.dailyBonusTitle || 'Daily Bonus',
+                value: `${Number(pkg.dailyBonusPercent).toFixed(2)}% / day`,
+                valueCls: 'font-extrabold status-money-in tabular-nums',
+              });
+            }
+
+            // Features: Once Super Admin configures card, empty or OFF means ZERO bullets (no auto-fallback!)
+            const showFeatures = cc ? cc.showFeatures !== false : true;
+            const featureBullets: string[] = !showFeatures
+              ? []
+              : cc?.featuresCustomized
+              ? Array.isArray(pkg.featuresList)
                 ? pkg.featuresList
-                : [
-                    `Unlocks ${adsCount} ads (${levelText} & below)`,
-                    ...(!hidePerAd && perAdCents > 0
-                      ? [`Earn ${formatUSD(perAdCents)} per verified ad watch (8 PM – 7:59 PM cycle)`]
-                      : []),
-                    `${validityText} membership — watch ads and keep earning`,
-                    `95% halal advertiser revenue share`,
-                  ];
+                : []
+              : Array.isArray(pkg.featuresList) && pkg.featuresList.length > 0
+              ? pkg.featuresList
+              : [
+                  `Unlocks ${adsCount} ads (${levelText} & below)`,
+                  ...(showRewardPerAd && rewardPerAdDisplay
+                    ? [`Earn ${rewardPerAdDisplay} per verified ad watch`]
+                    : []),
+                  ...(validityText ? [`${validityText} membership — watch ads and keep earning`] : []),
+                  `95% halal advertiser revenue share`,
+                ];
+
+            const subtitleParts = [
+              showLevelLine && levelText ? levelText : null,
+              showLevelLine && showValidity && validityText ? validityText : null,
+            ].filter(Boolean);
+            const hasHeaderSection = showName || subtitleParts.length > 0 || isCurrent;
+            const hasPriceSection = showPrice || isUpgrade;
 
             return (
               <div
@@ -253,85 +339,80 @@ export const PackagesPage: React.FC<PackagesProps> = ({
                     : 'border border-slate-200 shadow-2xs card-hover'
                 }`}
               >
-                {isRecommended && !isCurrent && (
+                {showBadge && (
                   <div className="absolute -top-3 left-1/2 -translate-x-1/2 px-3 py-0.5 rounded-full bg-orange-600 text-white text-[10px] font-bold uppercase tracking-wider shadow-xs whitespace-nowrap">
-                    {pkg.badge || 'Recommended'}
+                    {badgeText}
                   </div>
                 )}
 
-                <div className="space-y-4">
-                  <div className="flex items-start justify-between gap-2 min-h-[44px]">
-                    <div>
-                      <h3 className="text-lg font-extrabold text-slate-900">{pkg.name}</h3>
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-orange-600">
-                        {levelText} · {validityText}
-                      </span>
-                    </div>
-                    {isCurrent && (
-                      <span className="px-2 py-0.5 rounded-full bg-orange-50 border border-orange-200 text-orange-700 text-[10px] font-bold shrink-0">
-                        Active
-                      </span>
-                    )}
-                  </div>
-
-                  {/* Round 7 Part 8 #3: Fixed min-height & single-line upgrade badge so all 4 cards align evenly */}
-                  <div className="min-h-[64px] flex flex-col justify-start">
-                    <div className="flex items-baseline gap-1.5">
-                      <span className="text-3xl font-black text-slate-900 tabular-nums">
-                        {formatUSD(pkg.priceCents)}
-                      </span>
-                      <span className="text-xs font-semibold text-slate-400">one-time</span>
-                    </div>
-                    {isUpgrade && (
-                      <div className="mt-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10.5px] font-bold tabular-nums whitespace-nowrap w-fit">
-                        <Sparkles className="w-3 h-3 shrink-0" />
-                        <span>Upgrade: {formatUSD(upgradeDiffCents)} (diff only)</span>
+                {/* Auto-reflowing body: hidden sections vanish completely with zero empty gaps! */}
+                <div className="space-y-3.5">
+                  {hasHeaderSection && (
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        {showName && (
+                          <h3 className="text-lg font-extrabold text-slate-900">{pkg.name}</h3>
+                        )}
+                        {subtitleParts.length > 0 && (
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-orange-600">
+                            {subtitleParts.join(' · ')}
+                          </span>
+                        )}
                       </div>
-                    )}
-                  </div>
-
-                  {/* Complete Dynamic Package Benefits Table (S8 & S9: 100% Admin Editable!) */}
-                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2 text-xs">
-                    <div className="flex items-center justify-between">
-                      <span className="text-slate-500">Validity</span>
-                      <span className="font-extrabold text-emerald-700">{validityText}</span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-slate-500">Daily Ads Access</span>
-                      <span className="font-extrabold text-slate-900 tabular-nums">{adsCount} ads</span>
-                    </div>
-                    {!hidePerAd && perAdCents > 0 && (
-                      <div className="flex items-center justify-between">
-                        <span className="text-slate-500">Reward per Ad</span>
-                        <span className="font-extrabold text-orange-600 tabular-nums">
-                          {formatUSD(perAdCents)} / ad
+                      {isCurrent && (
+                        <span className="px-2 py-0.5 rounded-full bg-orange-50 border border-orange-200 text-orange-700 text-[10px] font-bold shrink-0">
+                          Active
                         </span>
-                      </div>
-                    )}
-                    <div className="flex items-center justify-between">
-                      <span className="text-slate-500">Referral Commission</span>
-                      <span className="font-extrabold text-slate-900">
-                        {pkg.referralRateRange || '5%–15%'}
-                      </span>
+                      )}
                     </div>
-                    {Number(pkg.dailyBonusPercent || 0) > 0 && (
-                      <div className="flex items-center justify-between">
-                        <span className="text-slate-500">Daily Bonus</span>
-                        <span className="font-extrabold status-money-in tabular-nums">
-                          {Number(pkg.dailyBonusPercent).toFixed(2)}% / day
-                        </span>
-                      </div>
-                    )}
-                  </div>
+                  )}
 
-                  <ul className="space-y-1.5 pt-0.5">
-                    {featureBullets.map((feat, i) => (
-                      <li key={i} className="flex items-start gap-2 text-[11px] text-slate-600 leading-snug">
-                        <Check className="w-3.5 h-3.5 text-orange-500 shrink-0 mt-0.5" />
-                        <span>{feat}</span>
-                      </li>
-                    ))}
-                  </ul>
+                  {hasPriceSection && (
+                    <div className="flex flex-col justify-start">
+                      {showPrice && (
+                        <div className="flex items-baseline gap-1.5">
+                          <span className="text-3xl font-black text-slate-900 tabular-nums">
+                            {formatUSD(pkg.priceCents)}
+                          </span>
+                          {priceSuffix.trim() !== '' && (
+                            <span className="text-xs font-semibold text-slate-400">{priceSuffix}</span>
+                          )}
+                        </div>
+                      )}
+                      {isUpgrade && (
+                        <div className="mt-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10.5px] font-bold tabular-nums whitespace-nowrap w-fit">
+                          <Sparkles className="w-3 h-3 shrink-0" />
+                          <span>Upgrade: {formatUSD(upgradeDiffCents)} (diff only)</span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {showDescription && (
+                    <p className="text-xs text-slate-600 leading-relaxed">{pkg.description}</p>
+                  )}
+
+                  {benefitRows.length > 0 && (
+                    <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2 text-xs">
+                      {benefitRows.map((row, idx) => (
+                        <div key={idx} className="flex items-center justify-between gap-2">
+                          <span className="text-slate-500">{row.label}</span>
+                          <span className={row.valueCls}>{row.value}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {featureBullets.length > 0 && (
+                    <ul className="space-y-1.5 pt-0.5">
+                      {featureBullets.map((feat, i) => (
+                        <li key={i} className="flex items-start gap-2 text-[11px] text-slate-600 leading-snug">
+                          <Check className="w-3.5 h-3.5 text-orange-500 shrink-0 mt-0.5" />
+                          <span>{feat}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
 
                 <div className="pt-5">
