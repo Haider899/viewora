@@ -435,7 +435,7 @@ export const WalletPage: React.FC<WalletPageProps> = ({ navigate, referralRank =
               const isUnlocked = Boolean(video.hasAccess);
               const isClaimedThisCycle = Boolean(video.hasClaimedReward);
               const limitReached = Boolean(video.dailyLimitReached) && !isClaimedThisCycle;
-              const orderBadge = `#${video.orderIndex || idx + 1}`;
+              const orderBadge = `#${idx + 1}`;
 
               if (!isUnlocked) {
                 // Rule 6 & Rule 9: Locked video card is DARK GREY & DIMMED, names unlocking package, clicks DIRECTLY to buy that package!

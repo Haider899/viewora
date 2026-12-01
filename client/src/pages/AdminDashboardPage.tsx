@@ -722,7 +722,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
     setFormVideoUrl('');
     setFormVideoDescription('');
     setFormVideoCategory('General');
-    setFormVideoOrderIndex(adminVideos.length + 1);
+    const starterCount = adminVideos.filter(
+      (v) => (v.minPackageTier || '').toLowerCase() === 'starter'
+    ).length;
+    setFormVideoOrderIndex(starterCount + 1);
     setFormVideoTier('Starter');
     setFormVideoMinLevel('LEVEL_1');
     setFormVideoIsPublished(true);
@@ -6240,9 +6243,18 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                               Starter: 'LEVEL_1',
                               Basic: 'LEVEL_2',
                               Premium: 'LEVEL_3',
-                              VIP: 'LEVEL_4',
+                              Gold: 'LEVEL_4',
+                              Platinum: 'LEVEL_5',
+                              VIP: 'LEVEL_6',
+                              'VIP Member': 'LEVEL_6',
                             };
                             if (map[nextTier]) setFormVideoMinLevel(map[nextTier]);
+                            if (!editingVideo) {
+                              const tierCount = adminVideos.filter(
+                                (v) => (v.minPackageTier || '').toLowerCase() === nextTier.toLowerCase()
+                              ).length;
+                              setFormVideoOrderIndex(tierCount + 1);
+                            }
                           }}
                           className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-semibold text-slate-900 focus:outline-none focus:border-purple-500"
                         >
@@ -6337,7 +6349,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
               {/* Item #18 & #19: Video Display Order # (Category completely removed!) & Duration */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                 <div className="space-y-1">
-                  <label className="block font-bold text-slate-800">Video Order # (1, 2, 3…)</label>
+                  <label className="block font-bold text-slate-800">Position # Inside This Package (1, 2, 3…)</label>
                   <input
                     type="number"
                     min="1"
@@ -6347,7 +6359,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                     className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 text-xs font-mono font-bold text-slate-900"
                   />
                   <span className="text-[10px] text-slate-400">
-                    Controls exact display sequence for members (1 = first ad shown).
+                    Video stays grouped with its selected package and appears at this exact position inside that package.
                   </span>
                 </div>
 

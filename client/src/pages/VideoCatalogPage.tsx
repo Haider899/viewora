@@ -192,7 +192,7 @@ export const VideoCatalogPage: React.FC<VideoCatalogProps> = ({ navigate }) => {
             const isUnlocked = Boolean(video.hasAccess);
             const isClaimedThisCycle = Boolean(video.hasClaimedReward);
             const limitReached = Boolean(video.dailyLimitReached) && !isClaimedThisCycle;
-            const orderBadge = `#${video.orderIndex || idx + 1}`;
+            const orderBadge = `#${idx + 1}`;
 
             if (!isUnlocked) {
               // Rule 6 & Rule 9: Whole locked card is DARK GREY & DIMMED, names unlocking package/level, clicks DIRECTLY to buy that package!

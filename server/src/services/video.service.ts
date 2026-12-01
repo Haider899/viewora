@@ -150,6 +150,43 @@ export class VideoService {
     return AccountLevelService.getDailyWindow(resetHour);
   }
 
+  /**
+   * Groups videos cleanly by their Package Tier (Starter -> Basic -> Premium -> Gold -> Platinum -> VIP,
+   * dynamically ordered by package price), and within each package sorts strictly by Admin's orderIndex ASC!
+   * Guarantees a newly added Starter video NEVER drops to the bottom after VIP!
+   */
+  static async sortVideosByPackageAndOrder<
+    T extends { minPackageTier?: string | null; minAccountLevel?: string | null; orderIndex?: number | null; createdAt?: Date | string }
+  >(videos: T[]): Promise<T[]> {
+    const pkgs = await prisma.package.findMany({
+      orderBy: [{ priceCents: 'asc' }, { createdAt: 'asc' }],
+      select: { name: true, priceCents: true },
+    });
+    const tierRankMap = new Map<string, number>();
+    pkgs.forEach((p, idx) => {
+      tierRankMap.set(p.name.trim().toLowerCase(), idx + 1);
+    });
+
+    const getPkgRank = (v: T): number => {
+      const tierName = (v.minPackageTier || '').trim().toLowerCase();
+      if (tierName && tierRankMap.has(tierName)) {
+        return tierRankMap.get(tierName)!;
+      }
+      const lvl = v.minAccountLevel || TIER_TO_LEVEL[v.minPackageTier || ''] || 'LEVEL_1';
+      return LEVEL_RANK[lvl] ?? 99;
+    };
+
+    return [...videos].sort((a, b) => {
+      const rankDiff = getPkgRank(a) - getPkgRank(b);
+      if (rankDiff !== 0) return rankDiff;
+      const orderDiff = (a.orderIndex ?? 9999) - (b.orderIndex ?? 9999);
+      if (orderDiff !== 0) return orderDiff;
+      const aTime = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+      const bTime = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+      return aTime - bTime;
+    });
+  }
+
   static async getVideos(
     userId?: string,
     filters?: { category?: string; search?: string }
@@ -240,16 +277,18 @@ export class VideoService {
       });
     }
 
-    const videos = await prisma.video.findMany({
+    const rawVideos = await prisma.video.findMany({
       where: { AND: conditions },
       include: {
         assignedUser: {
           select: { id: true, fullName: true, email: true },
         },
       },
-      // Item #18: Strict admin-defined video order (same order for every member)
       orderBy: [{ orderIndex: 'asc' }, { createdAt: 'asc' }],
     });
+
+    // Always group by Package Tier first (Starter -> Basic -> Premium -> ... -> VIP), then Admin's orderIndex within that package!
+    const videos = await this.sortVideosByPackageAndOrder(rawVideos);
 
     const dailyClaimsLimit =
       userActivePurchase?.package?.videoLimit ?? userActivePurchase?.videoLimitGranted ?? 0;
@@ -877,7 +916,7 @@ export class VideoService {
 
     const where = conditions.length > 0 ? { AND: conditions } : {};
 
-    const videos = await prisma.video.findMany({
+    const rawVideos = await prisma.video.findMany({
       where,
       include: {
         assignedUser: {
@@ -889,6 +928,8 @@ export class VideoService {
       },
       orderBy: [{ orderIndex: 'asc' }, { createdAt: 'asc' }],
     });
+
+    const videos = await this.sortVideosByPackageAndOrder(rawVideos);
 
     return videos.map((v) => ({
       ...v,
@@ -922,11 +963,14 @@ export class VideoService {
       thumbnail = 'https://images.unsplash.com/photo-1518770660439-4636190af475?auto=format&fit=crop&w=800&q=80';
     }
 
-    const count = await prisma.video.count();
-
     // Keep minPackageTier and minAccountLevel synchronized so changing either enforces actual access!
     const resolvedLevel = data.minAccountLevel || TIER_TO_LEVEL[data.minPackageTier || 'Starter'] || 'LEVEL_1';
     const resolvedTier = data.minPackageTier || LEVEL_TO_TIER[resolvedLevel] || 'Starter';
+
+    // Default orderIndex to next position WITHIN this video's package tier (NOT global end after VIP!)
+    const tierCount = await prisma.video.count({
+      where: { minPackageTier: resolvedTier },
+    });
 
     // Part 6: Always probe real video duration from file/URL when adding a video
     const probedDuration = await probeVideoDurationSeconds(data.videoUrl);
@@ -944,10 +988,10 @@ export class VideoService {
         thumbnailUrl: thumbnail,
         videoUrl: data.videoUrl,
         durationSeconds: resolvedDuration,
-        category: data.category || 'Special Assignment',
+        category: data.category || 'General',
         minPackageTier: resolvedTier,
         minAccountLevel: resolvedLevel,
-        orderIndex: data.orderIndex ?? count + 1,
+        orderIndex: data.orderIndex ?? tierCount + 1,
         rewardEligible: data.rewardEligible ?? true,
         rewardAmountCents: data.rewardAmountCents ?? 50,
         rewardPercentageBps: data.rewardPercentageBps ?? null,
