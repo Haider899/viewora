@@ -10,7 +10,7 @@ export const withdrawalRequestSchema = z.object({
   bankName: z.string().optional(),
   accountTitle: z.string().min(2),
   accountNumber: z.string().min(4),
-  sourceWallet: z.enum(['USER_AVAILABLE', 'USER_VIDEO_REWARDS', 'USER_REFERRAL', 'USER_OTHER_REWARDS']).optional(),
+  sourceWallet: z.enum(['USER_AVAILABLE', 'USER_VIDEO_REWARDS', 'USER_REFERRAL', 'USER_OTHER_REWARDS', 'COMBINED_EARNINGS']).optional(),
 });
 
 export class WithdrawalController {

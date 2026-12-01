@@ -18,6 +18,7 @@ router.post('/login', validateRequest(loginSchema), AuthController.login);
 router.post('/forgot-password', validateRequest(forgotPasswordSchema), AuthController.forgotPassword);
 router.post('/reset-password', validateRequest(resetPasswordSchema), AuthController.resetPassword);
 router.get('/me', authenticate, AuthController.me);
+router.post('/refresh-token', authenticate, AuthController.refreshToken);
 router.patch('/profile', authenticate, validateRequest(updateProfileSchema), AuthController.updateProfile);
 router.patch('/theme', authenticate, AuthController.updateTheme);
 router.post('/change-password', authenticate, validateRequest(changePasswordSchema), AuthController.changePassword);

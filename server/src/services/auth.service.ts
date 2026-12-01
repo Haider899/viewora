@@ -3,7 +3,9 @@ import jwt from 'jsonwebtoken';
 import prisma from '../lib/prisma.js';
 import { env } from '../config/env.js';
 import { AccountLevelService } from './accountLevel.service.js';
-import { JWTPayload, UserRole, UserStatus } from '../types/index.js';
+import { BootstrapService } from './bootstrap.service.js';
+import { LedgerService } from './ledger.service.js';
+import { AccountType, Currency, EntryType, JWTPayload, LedgerTransactionType, UserRole, UserStatus } from '../types/index.js';
 
 export class AuthService {
   static async register(input: {
@@ -59,8 +61,21 @@ export class AuthService {
 
     const passwordHash = await bcrypt.hash(input.password, 10);
     const randomSuffix = Math.random().toString(36).substring(2, 8).toUpperCase();
-    const userReferralCode = 'UAD-' + randomSuffix;
-    const memberCode = 'UID-' + randomSuffix;
+    // Item #46: Every user's referral code is a unique numeric-only code (up to 5 digits)
+    const userReferralCode = await BootstrapService.generateUniqueNumericReferralCode();
+    const memberCode = 'UAD-' + randomSuffix;
+
+    // Item #3: Check Super Admin Automatic Welcome Credit setting
+    let autoCreditCents = 0;
+    const autoCreditRow = await prisma.systemSetting.findUnique({ where: { key: 'NEW_USER_AUTO_CREDIT' } });
+    if (autoCreditRow) {
+      try {
+        const cfg = JSON.parse(autoCreditRow.value);
+        if (cfg?.enabled === true && Number(cfg.amountUSD) > 0) {
+          autoCreditCents = Math.round(Number(cfg.amountUSD) * 100);
+        }
+      } catch {}
+    }
 
     const user = await prisma.$transaction(async (tx) => {
       const newUser = await tx.user.create({
@@ -71,17 +86,18 @@ export class AuthService {
           phone: input.phone || null,
           role: UserRole.USER,
           status: UserStatus.ACTIVE,
-          emailVerified: true, // auto-verified for seamless evaluation
+          emailVerified: true,
           referralCode: userReferralCode,
           memberCode,
           referredById: referrer?.id || null,
           registrationIp: input.ipAddress || null,
           lastLoginIp: input.ipAddress || null,
           lastSeenAt: new Date(),
+          adminCreditCents: autoCreditCents, // Item #8: Welcome credit is admin-given, excluded from referral commissions
         },
       });
 
-      // Initialize USD-only separate wallets: Main Account, Video Rewards, Other Rewards, Reserved, Referral
+      // Initialize USD wallets
       await tx.walletAccount.createMany({
         data: [
           { userId: newUser.id, accountType: 'USER_AVAILABLE', currency: 'USD', balanceCents: 0 },
@@ -92,12 +108,34 @@ export class AuthService {
         ],
       });
 
+      // Item #3: Post double-entry credit into Credit Balance if New User Auto-Credit is ON
+      if (autoCreditCents > 0) {
+        const creditAccount = await LedgerService.getOrCreateAccount(tx, AccountType.USER_AVAILABLE, Currency.USD, newUser.id);
+        const sysAdjAccount = await LedgerService.getOrCreateAccount(tx, AccountType.SYSTEM_ADJUSTMENT, Currency.USD, null);
+        await LedgerService.postTransaction(
+          {
+            reference: `WELCOME-CREDIT-${newUser.id.slice(0, 8)}-${Date.now()}`,
+            transactionType: LedgerTransactionType.ADJUSTMENT,
+            currency: Currency.USD,
+            description: `Welcome Credit Balance bonus ($${(autoCreditCents / 100).toFixed(2)} USD — usable for packages)`,
+            entries: [
+              { accountId: sysAdjAccount.id, entryType: EntryType.DEBIT, amountCents: autoCreditCents },
+              { accountId: creditAccount.id, entryType: EntryType.CREDIT, amountCents: autoCreditCents },
+            ],
+          },
+          tx
+        );
+      }
+
       // Create Registration Notification
       await tx.notification.create({
         data: {
           userId: newUser.id,
           title: 'Welcome to U-Ads!',
-          message: `Your U-Ads account (${memberCode}) is active. Complete a qualifying deposit or select an access plan to start watching videos and earning USD rewards.`,
+          message:
+            autoCreditCents > 0
+              ? `Your U-Ads account (${memberCode}) is active with $${(autoCreditCents / 100).toFixed(2)} USD automatic welcome Credit Balance! Choose a lifetime plan to start watching ads and earning.`
+              : `Your U-Ads account (${memberCode}) is active. Complete a qualifying deposit or select an access plan to start watching ads and earning USD rewards.`,
           type: 'SUCCESS',
         },
       });
@@ -467,6 +505,23 @@ export class AuthService {
     ]);
 
     return { reset: true };
+  }
+
+  /** Item #24: Silently renew session token for active users/admins so pages never expire empty */
+  static async refreshSession(userId: string) {
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, email: true, role: true, status: true },
+    });
+    if (!user || user.status !== UserStatus.ACTIVE) {
+      throw { statusCode: 401, code: 'SESSION_INVALID', message: 'Session is no longer active.' };
+    }
+    const token = this.generateToken({
+      userId: user.id,
+      email: user.email,
+      role: user.role as UserRole,
+    });
+    return { token };
   }
 
   private static generateToken(payload: JWTPayload): string {

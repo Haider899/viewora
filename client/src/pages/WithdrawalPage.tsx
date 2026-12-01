@@ -24,11 +24,6 @@ interface WithdrawalProps {
   navigate?: (route: string) => void;
 }
 
-type SourceWalletKey =
-  | 'USER_VIDEO_REWARDS'
-  | 'USER_REFERRAL'
-  | 'USER_OTHER_REWARDS';
-
 const MIN_WITHDRAWAL_USD = 10;
 
 const LOCAL_BANK_COUNTRIES = [
@@ -43,12 +38,47 @@ const LOCAL_BANK_COUNTRIES = [
   'Kuwait',
 ];
 
+function validatePayoutAddressClient(
+  payoutMethod: string,
+  accountNumber: string
+): string | null {
+  const num = accountNumber.trim();
+  if (!num) {
+    return payoutMethod === 'CRYPTO_USDT'
+      ? 'Enter your USDT TRC-20 wallet address (starts with T, 34 characters).'
+      : payoutMethod === 'BINANCE'
+      ? 'Enter your Binance Pay ID / UID (6–15 digits) or registered email.'
+      : payoutMethod === 'LOCAL_BANK'
+      ? 'Enter your local bank IBAN or account number (8–40 characters).'
+      : 'Enter your bank account / IBAN and SWIFT details (min 8 characters).';
+  }
+  if (payoutMethod === 'CRYPTO_USDT') {
+    if (!/^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(num)) {
+      return 'Invalid USDT TRC-20 wallet address. It must start with "T" and be exactly 34 valid Base58 characters.';
+    }
+  } else if (payoutMethod === 'BINANCE') {
+    const isUid = /^\d{6,15}$/.test(num);
+    const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(num);
+    if (!isUid && !isEmail) {
+      return 'Invalid Binance destination. Enter a 6–15 digit Binance Pay ID / UID or a valid email address.';
+    }
+  } else if (payoutMethod === 'LOCAL_BANK') {
+    const cleaned = num.replace(/\s+/g, '');
+    if (!/^[A-Za-z0-9-]{8,40}$/.test(cleaned)) {
+      return 'Invalid IBAN / Bank Account Number. Use 8–40 letters or digits.';
+    }
+  } else {
+    if (num.length < 8) {
+      return 'Please enter a valid bank account / IBAN & SWIFT number (minimum 8 characters).';
+    }
+  }
+  return null;
+}
+
 export const WithdrawalPage: React.FC<WithdrawalProps> = () => {
   const { user, wallet, refreshWallet, refreshUser } = useAuth();
   const { showToast } = useToast();
 
-  // Part 1 Rule 3 & Part 3 #3: ONLY earned wallets can be withdrawn (NEVER deposited subscription money!)
-  const [sourceWallet, setSourceWallet] = useState<SourceWalletKey>('USER_VIDEO_REWARDS');
   // Part 3 #8 & S2: Auto-fill saved payout details (including Local Bank Country & Bank Name)
   const [payoutMethod, setPayoutMethod] = useState(user?.savedPayoutMethod || 'CRYPTO_USDT');
   const [country, setCountry] = useState(user?.savedCountry || 'Pakistan');
@@ -98,32 +128,30 @@ export const WithdrawalPage: React.FC<WithdrawalProps> = () => {
     if (user?.savedAccountNumber) setAccountNumber(user.savedAccountNumber);
   }, [user?.savedPayoutMethod, user?.savedCountry, user?.savedBankName, user?.savedAccountTitle, user?.savedAccountNumber]);
 
-  const walletBalances: Record<SourceWalletKey, { label: string; cents: number }> = {
-    USER_VIDEO_REWARDS: { label: 'Video Ad Rewards', cents: wallet?.USD?.videoRewardsCents ?? 0 },
-    USER_REFERRAL: { label: 'Referral Earnings', cents: wallet?.USD?.referralCents ?? 0 },
-    USER_OTHER_REWARDS: { label: 'Bonus Rewards', cents: wallet?.USD?.otherRewardsCents ?? 0 },
-  };
+  // Item #1: Unified "My Earnings" withdrawable balance (Video Ad Rewards + Referrals + Bonuses pooled together!)
+  const videoRewardsCents = wallet?.USD?.videoRewardsCents ?? 0;
+  const referralCents = wallet?.USD?.referralCents ?? 0;
+  const otherRewardsCents = wallet?.USD?.otherRewardsCents ?? 0;
+  const availableBalanceCents = videoRewardsCents + referralCents + otherRewardsCents;
 
-  const availableBalanceCents = walletBalances[sourceWallet].cents;
-
-  // Round 7 Part 6: Status MUST follow admin's real decision (Approved shows Approved, Paid shows Completed!)
+  // Item #41: Strict status colors (Approved/Completed ALWAYS green!)
   const getStatusBadge = (status: string) => {
     switch (status) {
       case 'PAID':
       case 'COMPLETED':
-        return { label: 'Completed', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' };
+        return { label: 'Completed', cls: 'status-success-pill' };
       case 'APPROVED':
-        return { label: 'Approved', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' };
+        return { label: 'Approved', cls: 'status-success-pill' };
       case 'REJECTED':
       case 'FAILED':
       case 'CANCELLED':
-        return { label: status === 'CANCELLED' ? 'Cancelled' : 'Rejected', cls: 'bg-rose-50 text-rose-700 border-rose-200' };
+        return { label: status === 'CANCELLED' ? 'Cancelled' : 'Rejected', cls: 'status-error-pill' };
       case 'PROCESSING':
-        return { label: 'Processing', cls: 'bg-amber-50 text-amber-700 border-amber-200' };
+        return { label: 'Processing', cls: 'status-pending-pill' };
       case 'UNDER_REVIEW':
-        return { label: 'In Review', cls: 'bg-amber-50 text-amber-700 border-amber-200' };
+        return { label: 'In Review', cls: 'status-pending-pill' };
       default:
-        return { label: 'Pending', cls: 'bg-amber-50 text-amber-700 border-amber-200' };
+        return { label: 'Pending', cls: 'status-pending-pill' };
     }
   };
 
@@ -147,9 +175,7 @@ export const WithdrawalPage: React.FC<WithdrawalProps> = () => {
     } else if (parsedAmount < MIN_WITHDRAWAL_USD) {
       errs.amount = `Minimum withdrawal is $${MIN_WITHDRAWAL_USD.toFixed(2)} USD.`;
     } else if (Math.round(parsedAmount * 100) > availableBalanceCents) {
-      errs.amount = `Exceeds available ${walletBalances[sourceWallet].label} balance (${formatUSD(
-        availableBalanceCents
-      )}).`;
+      errs.amount = `Exceeds available My Earnings balance (${formatUSD(availableBalanceCents)}).`;
     }
 
     if (payoutMethod === 'LOCAL_BANK' && !bankName.trim()) {
@@ -158,15 +184,9 @@ export const WithdrawalPage: React.FC<WithdrawalProps> = () => {
     if (!accountTitle.trim()) {
       errs.title = 'Enter the recipient account holder name.';
     }
-    if (!accountNumber.trim()) {
-      errs.number =
-        payoutMethod === 'CRYPTO_USDT'
-          ? 'Enter your USDT TRC-20 wallet address.'
-          : payoutMethod === 'BINANCE'
-          ? 'Enter your Binance Pay ID, UID, or registered email.'
-          : payoutMethod === 'LOCAL_BANK'
-          ? 'Enter your local bank IBAN or account number.'
-          : 'Enter your bank account / IBAN and SWIFT details.';
+    const addrError = validatePayoutAddressClient(payoutMethod, accountNumber);
+    if (addrError) {
+      errs.number = addrError;
     }
 
     if (Object.keys(errs).length > 0) {
@@ -186,7 +206,7 @@ export const WithdrawalPage: React.FC<WithdrawalProps> = () => {
         bankName: payoutMethod === 'LOCAL_BANK' ? bankName.trim() : undefined,
         accountTitle: accountTitle.trim(),
         accountNumber: accountNumber.trim(),
-        sourceWallet,
+        sourceWallet: 'COMBINED_EARNINGS',
       });
 
       if (res.success) {
@@ -214,42 +234,38 @@ export const WithdrawalPage: React.FC<WithdrawalProps> = () => {
           <div>
             <h3 className="text-base font-bold text-slate-900">Request a USD Payout</h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              Minimum withdrawal: <strong className="text-slate-800">${MIN_WITHDRAWAL_USD}.00 USD</strong> · Available in selected wallet:{' '}
-              <strong className="text-emerald-700 tabular-nums">{formatUSD(availableBalanceCents)}</strong>
+              Minimum withdrawal: <strong className="text-slate-800">${MIN_WITHDRAWAL_USD}.00 USD</strong> from your combined My Earnings balance.
             </p>
           </div>
 
-          {/* Source Wallet Selector — EARNED WALLETS ONLY (Rule 3) */}
-          <div>
-            <label className="block text-xs font-bold text-slate-700 mb-2">
-              Withdraw From Earnings Wallet <span className="text-rose-600">*</span>
-            </label>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-              {(['USER_VIDEO_REWARDS', 'USER_REFERRAL', 'USER_OTHER_REWARDS'] as SourceWalletKey[]).map(
-                (key) => (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => {
-                      setSourceWallet(key);
-                      setFieldErrors((f) => ({ ...f, amount: undefined }));
-                    }}
-                    className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
-                      sourceWallet === key
-                        ? 'bg-orange-50 border-orange-500 text-orange-950'
-                        : 'bg-slate-50 border-slate-200 text-slate-600 hover:border-slate-300'
-                    }`}
-                  >
-                    <div className="text-[11px] font-bold">{walletBalances[key].label}</div>
-                    <div className="font-extrabold text-sm mt-0.5 tabular-nums text-slate-900">
-                      {formatUSD(walletBalances[key].cents)}
-                    </div>
-                  </button>
-                )
-              )}
+          {/* Item #1: ONE Unified "My Earnings" Withdrawable Balance Card */}
+          <div className="p-4 rounded-2xl bg-orange-50/70 border border-orange-200 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-extrabold uppercase tracking-wider text-orange-700">
+                My Earnings (Withdrawable)
+              </span>
+              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white border border-orange-200 text-slate-700">
+                All Earnings Pooled
+              </span>
             </div>
-            <p className="mt-2 text-[11px] text-slate-500">
-              Only earned money (Video Ad Rewards, Referral Commissions, and Bonuses) is withdrawable. Package subscription payments are non-withdrawable.
+            <div className="text-3xl font-black text-slate-900 tabular-nums">
+              {formatUSD(availableBalanceCents)}
+            </div>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-600 pt-1.5 border-t border-orange-200/70 tabular-nums">
+              <span>
+                Video Ads: <strong className="status-money-in">{formatUSD(videoRewardsCents)}</strong>
+              </span>
+              <span>·</span>
+              <span>
+                Referrals: <strong className="status-money-in">{formatUSD(referralCents)}</strong>
+              </span>
+              <span>·</span>
+              <span>
+                Bonuses: <strong className="status-money-in">{formatUSD(otherRewardsCents)}</strong>
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-500">
+              All earned money is combined into one withdrawable balance. Subscription Credit Balance (deposits) is non-withdrawable.
             </p>
           </div>
 

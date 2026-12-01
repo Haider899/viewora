@@ -31,6 +31,7 @@ export const HomePage: React.FC<HomePageProps> = ({ navigate }) => {
   const [previewVideos, setPreviewVideos] = useState<VideoItem[]>([]);
   const [packages, setPackages] = useState<Package[]>([]);
   const [content, setContent] = useState<LandingContent>({});
+  const [refRangeLabel, setRefRangeLabel] = useState<string>('5% – 15%');
 
   useEffect(() => {
     Promise.allSettled([
@@ -38,7 +39,8 @@ export const HomePage: React.FC<HomePageProps> = ({ navigate }) => {
       api.getLandingContent(),
       api.getVideos(),
       api.getPackages(),
-    ]).then(([docsRes, cmsRes, vidsRes, pkgRes]) => {
+      api.getPublicReferralRates(),
+    ]).then(([docsRes, cmsRes, vidsRes, pkgRes, ratesRes]) => {
       if (docsRes.status === 'fulfilled' && docsRes.value.success && docsRes.value.data) {
         setDocuments(docsRes.value.data);
       }
@@ -50,6 +52,12 @@ export const HomePage: React.FC<HomePageProps> = ({ navigate }) => {
       }
       if (pkgRes.status === 'fulfilled' && pkgRes.value.success && Array.isArray(pkgRes.value.data)) {
         setPackages(pkgRes.value.data);
+      }
+      if (ratesRes.status === 'fulfilled' && ratesRes.value.success && ratesRes.value.data) {
+        const { minRatePercent, maxRatePercent } = ratesRes.value.data;
+        setRefRangeLabel(
+          minRatePercent === maxRatePercent ? `${maxRatePercent}%` : `${minRatePercent}% – ${maxRatePercent}%`
+        );
       }
     });
   }, []);
@@ -171,8 +179,8 @@ export const HomePage: React.FC<HomePageProps> = ({ navigate }) => {
             <div className="text-xs text-slate-500 mt-0.5">Ad Rewards, Referrals &amp; Bonuses</div>
           </div>
           <div className="p-6 rounded-2xl bg-white border border-slate-200/90 shadow-xs text-left">
-            <div className="text-3xl font-extrabold text-slate-900">5% – 15%</div>
-            <div className="text-xs font-bold text-purple-600 mt-1 uppercase tracking-wider">
+            <div className="text-3xl font-extrabold text-slate-900">{refRangeLabel}</div>
+            <div className="text-xs font-bold text-emerald-700 mt-1 uppercase tracking-wider">
               Referral Tiers
             </div>
             <div className="text-xs text-slate-500 mt-0.5">Plus milestone USD bonuses</div>
@@ -232,7 +240,7 @@ export const HomePage: React.FC<HomePageProps> = ({ navigate }) => {
                     )}
                   </div>
                   <div className="p-5 space-y-2">
-                    <div className="text-[10px] font-bold uppercase text-orange-600">{vid.category}</div>
+                    <div className="text-[10px] font-bold uppercase text-slate-500">Ad #{vid.orderIndex || 1}</div>
                     <h3 className="text-sm font-bold text-slate-900 line-clamp-1">{vid.title}</h3>
                     <p className="text-xs text-slate-500 line-clamp-2">{vid.description}</p>
                   </div>
@@ -288,7 +296,7 @@ export const HomePage: React.FC<HomePageProps> = ({ navigate }) => {
             </div>
             <h4 className="text-lg font-bold text-slate-900">Tiered Referrals &amp; Milestones</h4>
             <p className="text-xs text-slate-600 leading-relaxed">
-              Earn 5% to 15% USD commission on each invited member&apos;s first qualifying package, plus automatic rank milestone rewards in your Referral Wallet.
+              Earn {refRangeLabel} USD commission on each invited member&apos;s qualifying package, plus automatic rank milestone rewards in My Earnings.
             </p>
           </div>
         </div>
@@ -504,7 +512,7 @@ export const HomePage: React.FC<HomePageProps> = ({ navigate }) => {
               <Phone className="w-5 h-5 text-emerald-400 shrink-0" />
               <div>
                 <div className="text-[10px] uppercase text-slate-400 font-bold">Support Desk</div>
-                <div className="font-semibold text-white">{content.contactPhone || '+1 (800) 555-0199'}</div>
+                <div className="font-semibold text-white">{content.contactPhone || '+1 (800) 555-0194'}</div>
               </div>
             </div>
             <div className="p-4 rounded-2xl bg-white/5 border border-white/10 flex items-center gap-3">

@@ -56,6 +56,7 @@ import {
   VolumeX,
   FileBarChart,
   Gift,
+  KeyRound,
 } from 'lucide-react';
 import { extractYouTubeId, getYouTubeEmbedUrl, getYouTubeThumbnail } from '../utils/youtube.js';
 import {
@@ -67,6 +68,8 @@ import {
   AdminCmsAndNotificationsPanel,
   AdminSupportAgentsPanel,
   AdminLivePopupsTab,
+  AdminBotKnowledgePanel,
+  AdminCustomerQuestionsPanel,
 } from '../components/AdminExtraTabs.js';
 
 interface AdminDashboardProps {
@@ -152,6 +155,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
   const [adminPackagesDropdown, setAdminPackagesDropdown] = useState<any[]>([]);
 
   // Live Support Desk State
+  const [supportSubTab, setSupportSubTab] = useState<'chats' | 'bot' | 'questions'>('chats');
   const [supportConversations, setSupportConversations] = useState<SupportConversation[]>([]);
   const [loadingSupport, setLoadingSupport] = useState(false);
   const [supportFilter, setSupportFilter] = useState<'ALL' | 'WAITING_FOR_AGENT' | 'AGENT_ACTIVE' | 'RESOLVED'>('ALL');
@@ -167,9 +171,30 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
   const [supportAgentsList, setSupportAgentsList] = useState<any[]>([]);
   const [assigningAgent, setAssigningAgent] = useState(false);
 
-  // Live Notification Badges (polled continuously)
+  // Live Notification Badges (polled continuously) + Deposit Arrival Ring Alert (#31)
   const [pendingDepositsCount, setPendingDepositsCount] = useState(0);
   const [pendingWithdrawalsCount, setPendingWithdrawalsCount] = useState(0);
+  const prevPendingDepositsCountRef = React.useRef<number | null>(null);
+  const [ringingDepositAlert, setRingingDepositAlert] = useState(false);
+
+  // Payment Channel Change Logs (#47c)
+  const [gatewayLogs, setGatewayLogs] = useState<any[]>([]);
+  const [showGatewayLogs, setShowGatewayLogs] = useState(false);
+
+  // User Delete (#21) & Change Password (#23a,b) State
+  const [confirmDeleteUserId, setConfirmDeleteUserId] = useState<string | null>(null);
+  const [deletingUserId, setDeletingUserId] = useState<string | null>(null);
+  const [changePasswordModal, setChangePasswordModal] = useState<{
+    userId: string;
+    fullName: string;
+    role: string;
+  } | null>(null);
+  const [newPasswordInput, setNewPasswordInput] = useState('');
+  const [savingPasswordChange, setSavingPasswordChange] = useState(false);
+
+  // Video Order # (#18) & Inline Delete Confirm (#20)
+  const [formVideoOrderIndex, setFormVideoOrderIndex] = useState<number>(1);
+  const [confirmDeleteVideoId, setConfirmDeleteVideoId] = useState<string | null>(null);
 
   // KPI Data
   const [kpis, setKpis] = useState<AdminKpiData | null>(null);
@@ -375,7 +400,13 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
       ]);
 
       if (depRes.status === 'fulfilled' && depRes.value.success && depRes.value.data) {
-        setPendingDepositsCount(depRes.value.data.length);
+        const nextCount = depRes.value.data.length;
+        // Item #31: Ring Admin whenever a brand new pending deposit arrives!
+        if (prevPendingDepositsCountRef.current !== null && nextCount > prevPendingDepositsCountRef.current && soundAlertsEnabled) {
+          setRingingDepositAlert(true);
+        }
+        prevPendingDepositsCountRef.current = nextCount;
+        setPendingDepositsCount(nextCount);
       }
       if (wdrRes.status === 'fulfilled' && wdrRes.value.success && wdrRes.value.data) {
         const pending = Array.isArray(wdrRes.value.data)
@@ -388,7 +419,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
         if (activeTab !== 'support') {
           setSupportConversations(supRes.value.data);
         }
-        const waiting = supRes.value.data.filter((c: any) => c.status === 'WAITING_FOR_AGENT').length;
+        // Item #26: Count both WAITING_FOR_AGENT and ESCALATED_TO_ADMIN so Super Admin always sees & hears escalated chats!
+        const waiting = supRes.value.data.filter(
+          (c: any) => c.status === 'WAITING_FOR_AGENT' || c.status === 'ESCALATED_TO_ADMIN'
+        ).length;
         setWaitingSupportCount(waiting);
       }
     } catch {
@@ -576,9 +610,15 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
   const loadGateways = async () => {
     setLoadingGateways(true);
     try {
-      const res = await api.getAdminPaymentMethods();
+      const [res, logRes] = await Promise.all([
+        api.getAdminPaymentMethods(),
+        api.getAdminPaymentMethodLogs().catch(() => ({ success: false, data: [] })),
+      ]);
       if (res.success && res.data) {
         setGateways(res.data);
+      }
+      if (logRes.success && Array.isArray(logRes.data)) {
+        setGatewayLogs(logRes.data);
       }
     } catch (err) {
       console.error(err);
@@ -586,6 +626,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
       setLoadingGateways(false);
     }
   };
+
+  const DOLLAR_SETTING_KEYS = new Set(['MIN_WITHDRAWAL_USD_CENTS', 'MIN_DEPOSIT_USD_CENTS']);
 
   const loadSettings = async () => {
     setLoadingSettings(true);
@@ -595,7 +637,13 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
         setSettings(res.data);
         const map: Record<string, string> = {};
         res.data.forEach((s: any) => {
-          map[s.key] = s.value;
+          // Item #42: Show & edit monetary thresholds strictly in Dollars (never cents!)
+          if (DOLLAR_SETTING_KEYS.has(s.key)) {
+            const cents = Number(s.value || 0);
+            map[s.key] = (cents / 100).toFixed(2);
+          } else {
+            map[s.key] = s.value;
+          }
         });
         setSettingEdits(map);
       }
@@ -673,7 +721,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
     setFormVideoTitle('');
     setFormVideoUrl('');
     setFormVideoDescription('');
-    setFormVideoCategory('Special Assignment');
+    setFormVideoCategory('General');
+    setFormVideoOrderIndex(adminVideos.length + 1);
     setFormVideoTier('Starter');
     setFormVideoMinLevel('LEVEL_1');
     setFormVideoIsPublished(true);
@@ -692,7 +741,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
     setFormVideoTitle(vid.title);
     setFormVideoUrl(vid.videoUrl);
     setFormVideoDescription(vid.description);
-    setFormVideoCategory(vid.category);
+    setFormVideoCategory(vid.category || 'General');
+    setFormVideoOrderIndex(vid.orderIndex || 1);
     setFormVideoTier(vid.minPackageTier);
     setFormVideoMinLevel(vid.minAccountLevel || 'LEVEL_1');
     setFormVideoIsPublished(vid.isPublished !== false);
@@ -757,7 +807,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
         title: formVideoTitle.trim(),
         description: formVideoDescription.trim() || 'Verified U-Ads video campaign',
         videoUrl: formVideoUrl.trim(),
-        category: formVideoCategory,
+        category: 'General',
+        orderIndex: Math.max(1, Number(formVideoOrderIndex) || 1),
         minPackageTier: formVideoTier,
         minAccountLevel: formVideoMinLevel,
         isPublished: formVideoIsPublished,
@@ -788,8 +839,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
     }
   };
 
-  const handleDeleteVideo = async (id: string) => {
-    if (!window.confirm('Are you sure you want to delete this video module?')) return;
+  // Item #20: Reliable inline-confirmed Delete Video (NO window.confirm!)
+  const handleDeleteVideoConfirmed = async (id: string) => {
     setDeletingVideoId(id);
     setActionSuccess(null);
     setActionError(null);
@@ -797,6 +848,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
       const res = await api.adminDeleteVideo(id);
       if (res.success) {
         setActionSuccess('Video removed successfully.');
+        setConfirmDeleteVideoId(null);
         loadAdminVideos();
       } else {
         setActionError(res.error?.message || 'Failed to delete video.');
@@ -1112,7 +1164,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
         selectedConvoId !== convo.id;
       const isUnopenedWaiting =
         !prevTs &&
-        convo.status === 'WAITING_FOR_AGENT' &&
+        (convo.status === 'WAITING_FOR_AGENT' || convo.status === 'ESCALATED_TO_ADMIN') &&
         selectedConvoId !== convo.id;
 
       lastSeenConvoTimeRef.current[convo.id] = convo.lastMessageAt;
@@ -1121,6 +1173,37 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
       }
     }
   }, [supportConversations, mutedConvoIds, selectedConvoId, soundAlertsEnabled]);
+
+  // Item #31: Play 10-second chime when a NEW Deposit Request arrives!
+  useEffect(() => {
+    if (!soundAlertsEnabled || !ringingDepositAlert) return;
+    const playDepositTone = () => {
+      try {
+        const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+        if (!AudioCtx) return;
+        const ctx = new AudioCtx();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(659.25, ctx.currentTime);
+        osc.frequency.setValueAtTime(987.77, ctx.currentTime + 0.14);
+        gain.gain.setValueAtTime(0.11, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.45);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.46);
+        setTimeout(() => ctx.close().catch(() => {}), 600);
+      } catch {}
+    };
+    playDepositTone();
+    const t = setInterval(playDepositTone, 1400);
+    const stop = setTimeout(() => setRingingDepositAlert(false), 10000);
+    return () => {
+      clearInterval(t);
+      clearTimeout(stop);
+    };
+  }, [ringingDepositAlert, soundAlertsEnabled]);
 
   // Play 10-second ringing tone until opened or 10 seconds elapse (Part 6 #3)
   useEffect(() => {
@@ -1314,6 +1397,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
         exchangeRate: parsedRate,
         accountTitle: editingGateway.accountTitle,
         accountNumber: editingGateway.accountNumber,
+        qrCodeUrl: editingGateway.qrCodeUrl && String(editingGateway.qrCodeUrl).trim() ? String(editingGateway.qrCodeUrl).trim() : null,
         instructions: editingGateway.instructions,
         minAmountCents: parseInt(editingGateway.minAmountCents) || 2000,
         maxAmountCents: parseInt(editingGateway.maxAmountCents) || 5000000,
@@ -1379,13 +1463,17 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
   };
 
   const handleSaveSetting = async (key: string) => {
-    const value = settingEdits[key];
-    if (value === undefined) return;
+    const rawValue = settingEdits[key];
+    if (rawValue === undefined) return;
+    // Item #42: Convert dollar input cleanly to cents when saving MIN_*_USD_CENTS
+    const valueToSave = DOLLAR_SETTING_KEYS.has(key)
+      ? String(Math.max(0, Math.round((parseFloat(rawValue) || 0) * 100)))
+      : rawValue;
     setSavingSettingKey(key);
     setActionSuccess(null);
     setActionError(null);
     try {
-      const res = await api.updateSystemSetting(key, value);
+      const res = await api.updateSystemSetting(key, valueToSave);
       if (res.success) {
         setActionSuccess(`System parameter "${key}" saved successfully!`);
         await loadSettings();
@@ -1408,6 +1496,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
       if (res.success) {
         setActionSuccess('Deposit approved and atomic ledger credit posted successfully!');
         loadDeposits();
+        loadIpGroups(userSearch);
         refreshNotificationBadges();
       } else {
         setActionError(res.error?.message || 'Approval failed.');
@@ -1428,6 +1517,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
         if (res.success) {
           setActionSuccess('Deposit rejected.');
           loadDeposits();
+          loadIpGroups(userSearch);
           refreshNotificationBadges();
         } else {
           setActionError(res.error?.message || 'Action failed.');
@@ -1439,6 +1529,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
         if (res.success) {
           setActionSuccess('Withdrawal rejected. Reserved hold balance returned to user.');
           loadWithdrawals();
+          loadIpGroups(userSearch);
           refreshNotificationBadges();
         } else {
           setActionError(res.error?.message || 'Action failed.');
@@ -1464,6 +1555,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
       if (res.success) {
         setActionSuccess('Withdrawal marked as completed with confirmed external payout reference & proof.');
         loadWithdrawals();
+        loadIpGroups(userSearch);
         refreshNotificationBadges();
         setCompleteModal(null);
         setPayoutRefInput('');
@@ -1474,6 +1566,54 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
       }
     } catch {
       setActionError('Error completing payout.');
+    }
+  };
+
+  // Item #21: Super Admin Hard Delete User
+  const handleDeleteUserConfirmed = async (targetUserId: string, fullName: string) => {
+    setDeletingUserId(targetUserId);
+    setActionSuccess(null);
+    setActionError(null);
+    try {
+      const res = await api.adminDeleteUser(targetUserId);
+      if (res.success) {
+        setActionSuccess(`User "${fullName}" permanently deleted.`);
+        setConfirmDeleteUserId(null);
+        loadIpGroups(userSearch);
+        loadUsers();
+      } else {
+        setActionError(res.error?.message || 'Failed to delete user.');
+      }
+    } catch {
+      setActionError('Error deleting user.');
+    } finally {
+      setDeletingUserId(null);
+    }
+  };
+
+  // Item #23a,b: Admin / Super Admin Change User Password
+  const handleConfirmChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!changePasswordModal || newPasswordInput.trim().length < 8) {
+      setActionError('New password must be at least 8 characters.');
+      return;
+    }
+    setSavingPasswordChange(true);
+    setActionSuccess(null);
+    setActionError(null);
+    try {
+      const res = await api.adminChangeUserPassword(changePasswordModal.userId, newPasswordInput.trim());
+      if (res.success) {
+        setActionSuccess(`Password updated for ${changePasswordModal.fullName}.`);
+        setChangePasswordModal(null);
+        setNewPasswordInput('');
+      } else {
+        setActionError(res.error?.message || 'Failed to change password.');
+      }
+    } catch {
+      setActionError('Error changing password.');
+    } finally {
+      setSavingPasswordChange(false);
     }
   };
 
@@ -2770,6 +2910,28 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                                   <Send className="w-3 h-3 text-slate-500" />
                                   Message
                                 </button>
+                                {/* Item #23a,b: Super Admin can change ANY password; ordinary Admin can change USER & SUPPORT_AGENT */}
+                                {u.id !== user?.id &&
+                                  (user?.role === 'SUPER_ADMIN' ||
+                                    u.role === 'USER' ||
+                                    u.role === 'SUPPORT_AGENT') && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setChangePasswordModal({
+                                          userId: u.id,
+                                          fullName: u.fullName,
+                                          role: u.role,
+                                        });
+                                        setNewPasswordInput('');
+                                      }}
+                                      className="px-2 py-1 rounded-lg text-[11px] font-semibold bg-white text-slate-700 border border-slate-200 hover:bg-slate-100 cursor-pointer inline-flex items-center gap-1 transition-colors"
+                                      title="Change this user's password"
+                                    >
+                                      <KeyRound className="w-3 h-3 text-slate-500" />
+                                      Password
+                                    </button>
+                                  )}
                                 {user?.role === 'SUPER_ADMIN' && u.id !== user.id && (
                                   <>
                                     <button
@@ -2806,11 +2968,42 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                                       className={`px-2 py-1 rounded-lg text-[11px] font-semibold cursor-pointer transition-colors ${
                                         u.status === 'ACTIVE'
                                           ? 'bg-white hover:bg-rose-50 text-rose-600 border border-slate-200 hover:border-rose-200'
-                                          : 'bg-emerald-600 text-white hover:bg-emerald-500'
+                                          : 'status-success-solid'
                                       }`}
                                     >
                                       {u.status === 'ACTIVE' ? 'Suspend' : 'Unsuspend'}
                                     </button>
+                                    {/* Item #21: Super Admin-Only Permanent Delete User (inline confirm, never window.confirm!) */}
+                                    {u.role !== 'SUPER_ADMIN' &&
+                                      (confirmDeleteUserId === u.id ? (
+                                        <div className="inline-flex items-center gap-1">
+                                          <button
+                                            type="button"
+                                            disabled={deletingUserId === u.id}
+                                            onClick={() => handleDeleteUserConfirmed(u.id, u.fullName)}
+                                            className="px-2 py-1 rounded-lg text-[10px] font-bold bg-rose-600 text-white hover:bg-rose-700 cursor-pointer"
+                                          >
+                                            {deletingUserId === u.id ? 'Deleting…' : 'Confirm Delete'}
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => setConfirmDeleteUserId(null)}
+                                            className="px-2 py-1 rounded-lg text-[10px] font-bold bg-slate-200 text-slate-700 cursor-pointer"
+                                          >
+                                            Cancel
+                                          </button>
+                                        </div>
+                                      ) : (
+                                        <button
+                                          type="button"
+                                          onClick={() => setConfirmDeleteUserId(u.id)}
+                                          className="px-2 py-1 rounded-lg text-[11px] font-semibold bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 cursor-pointer inline-flex items-center gap-1"
+                                          title="Permanently delete this user (Super Admin only)"
+                                        >
+                                          <Trash2 className="w-3 h-3" />
+                                          Delete
+                                        </button>
+                                      ))}
                                   </>
                                 )}
                               </div>
@@ -2935,6 +3128,26 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                           Max: <strong>${(gw.maxAmountCents / 100).toLocaleString()} USD</strong>
                         </span>
                       </div>
+
+                      {/* Item #47d: Per-Wallet Deposit Totals */}
+                      {gw.depositStats && (
+                        <div className="pt-2 mt-1 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                          <span className="text-slate-600 font-semibold">
+                            Deposits: <strong>{gw.depositStats.approvedCount} approved</strong> / {gw.depositStats.totalCount} total
+                            {gw.depositStats.pendingCount > 0 ? ` (${gw.depositStats.pendingCount} pending)` : ''}
+                          </span>
+                          <span className="font-mono font-extrabold status-money-in tabular-nums">
+                            ${((gw.depositStats.approvedAmountCents || 0) / 100).toLocaleString('en-US', { minimumFractionDigits: 2 })} USD
+                          </span>
+                        </div>
+                      )}
+
+                      {gw.qrCodeUrl && (
+                        <div className="pt-1.5 flex items-center gap-2 text-[10px] font-bold text-slate-600">
+                          <img src={gw.qrCodeUrl} alt="QR" className="w-8 h-8 rounded border border-slate-200 bg-white object-contain" />
+                          <span>QR Code active for member deposits</span>
+                        </div>
+                      )}
                     </div>
 
                     <div className="text-[11px] text-slate-500 line-clamp-2">
@@ -2963,6 +3176,50 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                 })}
               </div>
             )}
+
+            {/* Item #47c: Payment Channel Change Logs */}
+            <div className="rounded-3xl bg-white border border-slate-200/90 shadow-xs overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setShowGatewayLogs((v) => !v)}
+                className="w-full px-6 py-4 flex items-center justify-between text-left hover:bg-slate-50 cursor-pointer"
+              >
+                <div>
+                  <div className="text-sm font-bold text-slate-900">
+                    Payment Channel Change Logs ({gatewayLogs.length})
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    Full audit history of who added, edited, or deleted any payment wallet/channel.
+                  </div>
+                </div>
+                <span className="text-xs font-bold text-orange-600">
+                  {showGatewayLogs ? 'Hide Logs' : 'View Change Logs'}
+                </span>
+              </button>
+              {showGatewayLogs && (
+                <div className="border-t border-slate-100 divide-y divide-slate-100 max-h-72 overflow-y-auto text-xs">
+                  {gatewayLogs.length === 0 ? (
+                    <div className="p-6 text-center text-slate-400">No payment channel changes logged yet.</div>
+                  ) : (
+                    gatewayLogs.map((log: any) => (
+                      <div key={log.id} className="px-6 py-3 flex flex-wrap items-start justify-between gap-2">
+                        <div className="space-y-0.5 min-w-0">
+                          <div className="font-bold text-slate-900">
+                            {log.action} · <span className="font-normal text-slate-600">{log.user?.fullName || 'Admin'} ({log.user?.email || 'system'})</span>
+                          </div>
+                          {log.details && (
+                            <div className="text-[11px] font-mono text-slate-500 break-all">{log.details}</div>
+                          )}
+                        </div>
+                        <span className="text-[10px] text-slate-400 whitespace-nowrap">
+                          {new Date(log.createdAt).toLocaleString()}
+                        </span>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
           </div>
         )}
 
@@ -3007,15 +3264,18 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                       'LANDING_CONTENT',
                       'LIVE_POPUP_SETTINGS',
                       'DEFAULT_THEME',
+                      'NEW_USER_AUTO_CREDIT',
+                      'CHAT_RETENTION_SETTINGS',
+                      'COMMUNITY_BUTTONS',
                     ].includes(s.key)
                 )
                 .map((s) => {
-                  const humanMeta: Record<string, { title: string; unit?: string; isBool?: boolean; isGuarded?: boolean }> = {
+                  const humanMeta: Record<string, { title: string; unit?: string; isBool?: boolean; isGuarded?: boolean; isDollar?: boolean }> = {
                     REWARDS_ENABLED: { title: 'Video Watch Rewards', isBool: true },
                     COMMISSIONS_ENABLED: { title: 'Referral Commissions', isBool: true },
                     MAINTENANCE_MODE: { title: 'Maintenance Mode (Emergency Pause)', isBool: true, isGuarded: true },
-                    MIN_WITHDRAWAL_USD_CENTS: { title: 'Minimum Withdrawal Amount', unit: 'USD cents (1000 = $10.00)' },
-                    MIN_DEPOSIT_USD_CENTS: { title: 'Minimum Deposit Amount', unit: 'USD cents (2000 = $20.00)' },
+                    MIN_WITHDRAWAL_USD_CENTS: { title: 'Minimum Withdrawal Amount ($ USD)', unit: 'USD Dollars', isDollar: true },
+                    MIN_DEPOSIT_USD_CENTS: { title: 'Minimum Deposit Amount ($ USD)', unit: 'USD Dollars', isDollar: true },
                     DEPOSIT_VERIFICATION_TIME_TEXT: { title: 'Expected Deposit Verification Time', unit: 'Display label' },
                     SUPPORT_REASSIGN_TIMEOUT_SECONDS: { title: 'Support Auto-Reassign Timeout', unit: 'Seconds' },
                     DAILY_RESET_HOUR: { title: 'Daily Ad Claim Cycle Cutoff Hour (0–23 PKT)', unit: '20 = 8:00 PM PKT to next 7:59:59 PM PKT' },
@@ -3065,6 +3325,20 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                             <option value="true">Enabled</option>
                             <option value="false">Disabled</option>
                           </select>
+                        ) : meta.isDollar ? (
+                          <div className="relative flex items-center">
+                            <span className="absolute left-3 text-xs font-bold text-slate-500">$</span>
+                            <input
+                              type="number"
+                              step="0.5"
+                              min="0"
+                              value={currentVal}
+                              onChange={(e) =>
+                                setSettingEdits({ ...settingEdits, [s.key]: e.target.value })
+                              }
+                              className="h-9 pl-7 pr-3 rounded-[10px] bg-white border border-slate-200 font-mono font-bold text-slate-900 text-xs w-36"
+                            />
+                          </div>
                         ) : (
                           <input
                             type="text"
@@ -3109,6 +3383,51 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
         {/* ------------------------------------------------------------- */}
         {activeTab === 'support' && (
           <div className="space-y-6">
+            {/* Items #29 & #30: Live Support Sub-Tabs (Live Chats | AI Bot Trainer | Customer Questions) */}
+            {!isSupportAgentOnly && (
+              <div className="flex flex-wrap items-center gap-2 bg-white p-2 rounded-2xl border border-slate-200 shadow-2xs w-fit">
+                {(
+                  [
+                    ['chats', 'Live Support Chats'],
+                    ['bot', 'AI Bot Trainer'],
+                    ['questions', 'Customer Questions Feed'],
+                  ] as const
+                ).map(([subKey, label]) => (
+                  <button
+                    key={subKey}
+                    type="button"
+                    onClick={() => setSupportSubTab(subKey)}
+                    className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                      supportSubTab === subKey
+                        ? 'bg-orange-600 text-white shadow-xs'
+                        : 'text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {supportSubTab === 'bot' && !isSupportAgentOnly && (
+              <AdminBotKnowledgePanel
+                onSuccess={(m) => {
+                  setActionError(null);
+                  setActionSuccess(m);
+                }}
+                onError={(m) => {
+                  setActionSuccess(null);
+                  setActionError(m);
+                }}
+              />
+            )}
+
+            {supportSubTab === 'questions' && !isSupportAgentOnly && (
+              <AdminCustomerQuestionsPanel />
+            )}
+
+            {supportSubTab === 'chats' && (
+              <>
             {user?.role === 'SUPER_ADMIN' && (
               <AdminSupportAgentsPanel
                 onSuccess={(m) => {
@@ -3642,6 +3961,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                 )}
               </div>
             </div>
+              </>
+            )}
           </div>
         )}
 
@@ -3825,11 +4146,11 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                         </div>
                       </div>
 
-                      {/* Content Details */}
+                      {/* Content Details (Item #18: Display Order # + Item #19: Category removed!) */}
                       <div className="p-4 space-y-3">
                         <div className="space-y-1">
-                          <div className="text-[10px] font-bold text-purple-700 uppercase tracking-wider">
-                            {video.category}
+                          <div className="text-[10px] font-extrabold text-orange-600 uppercase tracking-wider">
+                            Ad Order #{video.orderIndex || 1}
                           </div>
                           <h4 className="text-xs font-bold text-slate-900 line-clamp-1">
                             {video.title}
@@ -3920,19 +4241,41 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                         </button>
                         <button
                           onClick={() => openEditVideoModal(video)}
-                          className="p-1.5 rounded-lg text-slate-500 hover:text-purple-700 hover:bg-slate-200 transition-colors cursor-pointer"
+                          className="p-1.5 rounded-lg text-slate-500 hover:text-orange-700 hover:bg-slate-200 transition-colors cursor-pointer"
                           title="Edit Video or Reassign"
                         >
                           <Edit2 className="w-3.5 h-3.5" />
                         </button>
-                        <button
-                          onClick={() => handleDeleteVideo(video.id)}
-                          disabled={deletingVideoId === video.id}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
-                          title="Delete Video"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        {/* Item #20: Inline Confirm/Cancel Delete Video (never window.confirm!) */}
+                        {confirmDeleteVideoId === video.id ? (
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={deletingVideoId === video.id}
+                              onClick={() => handleDeleteVideoConfirmed(video.id)}
+                              className="px-2 py-1 rounded-lg bg-rose-600 text-white text-[10px] font-bold cursor-pointer"
+                            >
+                              {deletingVideoId === video.id ? 'Deleting…' : 'Confirm'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteVideoId(null)}
+                              className="px-2 py-1 rounded-lg bg-slate-200 text-slate-700 text-[10px] font-bold cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteVideoId(video.id)}
+                            disabled={deletingVideoId === video.id}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                            title="Delete Video"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -4271,13 +4614,65 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                 </div>
               </div>
 
+              {/* Item #47a,b: Optional QR Code Image Upload (Never blank on user side if left empty!) */}
+              <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="font-bold text-slate-800">QR Code Image (Optional)</div>
+                    <div className="text-[10px] text-slate-500">
+                      Upload a QR image for this payment channel. If empty, nothing is shown on the Deposit page.
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <label className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-bold cursor-pointer">
+                      Upload QR
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          if (file.size > 3 * 1024 * 1024) {
+                            setActionError('QR image must be under 3 MB.');
+                            return;
+                          }
+                          const reader = new FileReader();
+                          reader.onload = () =>
+                            setEditingGateway({ ...editingGateway, qrCodeUrl: reader.result as string });
+                          reader.readAsDataURL(file);
+                        }}
+                      />
+                    </label>
+                    {editingGateway.qrCodeUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setEditingGateway({ ...editingGateway, qrCodeUrl: '' })}
+                        className="px-2.5 py-1.5 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 text-[11px] font-bold cursor-pointer"
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {editingGateway.qrCodeUrl && (
+                  <div className="flex justify-center pt-1">
+                    <img
+                      src={editingGateway.qrCodeUrl}
+                      alt="Channel QR Preview"
+                      className="w-28 h-28 object-contain rounded-xl bg-white p-1 border border-slate-200"
+                    />
+                  </div>
+                )}
+              </div>
+
               <div className="flex items-center gap-2 pt-1">
                 <input
                   type="checkbox"
                   id="gw-active-toggle"
                   checked={editingGateway.isActive}
                   onChange={(e) => setEditingGateway({ ...editingGateway, isActive: e.target.checked })}
-                  className="rounded border-slate-300 text-purple-600 focus:ring-purple-500 w-4 h-4"
+                  className="rounded border-slate-300 text-orange-600 focus:ring-orange-500 w-4 h-4"
                 />
                 <label htmlFor="gw-active-toggle" className="font-semibold text-slate-700">
                   Channel Active &amp; Available for User Deposits
@@ -4295,7 +4690,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                 <button
                   type="submit"
                   disabled={savingGateway}
-                  className="flex-1 py-2.5 rounded-xl font-bold bg-purple-600 hover:bg-purple-500 text-white shadow-sm flex items-center justify-center gap-2 cursor-pointer"
+                  className="btn-primary flex-1 !h-10"
                 >
                   <Save className="w-4 h-4" />
                   {savingGateway ? 'Saving Changes...' : 'Save Channel'}
@@ -5255,7 +5650,6 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                   { role: 'SUPPORT_AGENT', label: 'Support Agent', desc: 'Customer support desk access only (Strict 10 agents max)' },
                   { role: 'CONTENT_ADMIN', label: 'Content Admin', desc: 'Video modules, assignments, and curriculum management' },
                   { role: 'FINANCE_ADMIN', label: 'Finance Admin', desc: 'Deposit verification & withdrawal settlement review' },
-                  { role: 'SUPER_ADMIN', label: 'Super Admin', desc: 'Full unrestricted governance & security control' },
                 ].map((r) => (
                   <button
                     key={r.role}
@@ -5263,7 +5657,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                     onClick={() => setSelectedNewRole(r.role)}
                     className={`w-full p-3 rounded-2xl border text-left transition-all cursor-pointer flex items-center justify-between ${
                       selectedNewRole === r.role
-                        ? 'bg-purple-50 border-purple-500 ring-2 ring-purple-500/20'
+                        ? 'bg-orange-50 border-orange-500 ring-2 ring-orange-500/20'
                         : 'bg-white border-slate-200 hover:bg-slate-50'
                     }`}
                   >
@@ -5272,10 +5666,14 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                       <span className="text-[10px] text-slate-500">{r.desc}</span>
                     </div>
                     {selectedNewRole === r.role && (
-                      <Check className="w-4 h-4 text-purple-600" />
+                      <Check className="w-4 h-4 text-orange-600" />
                     )}
                   </button>
                 ))}
+                {/* Item #22: Strictly ONLY 1 Super Admin allowed on platform */}
+                <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-slate-500">
+                  Only one Super Admin account is permitted on the platform. Ordinary Admins can be assigned as Finance Admin or Content Admin.
+                </div>
               </div>
             </div>
 
@@ -5286,7 +5684,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                 placeholder="e.g. Onboarded to Customer Support team"
                 value={roleReason}
                 onChange={(e) => setRoleReason(e.target.value)}
-                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2 text-xs text-slate-900 focus:outline-none focus:border-purple-500"
+                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2 text-xs text-slate-900 focus:outline-none focus:border-orange-500"
               />
             </div>
 
@@ -5302,12 +5700,67 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                 type="button"
                 disabled={savingRoleChange}
                 onClick={handleConfirmChangeRole}
-                className="flex-1 py-2.5 rounded-xl text-xs font-bold bg-purple-600 hover:bg-purple-500 text-white cursor-pointer shadow-sm"
+                className="btn-primary flex-1 !h-10"
               >
                 {savingRoleChange ? 'Updating...' : 'Save Role Assignment'}
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Item #23a,b: CHANGE USER / STAFF PASSWORD MODAL */}
+      {changePasswordModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+          <form
+            onSubmit={handleConfirmChangePassword}
+            className="w-full max-w-md rounded-3xl bg-white border border-slate-200 p-6 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-start justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-orange-50 border border-orange-200 text-orange-600 flex items-center justify-center">
+                  <KeyRound className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">Change Account Password</h3>
+                  <p className="text-[11px] text-slate-500">
+                    For <strong>{changePasswordModal.fullName}</strong> ({changePasswordModal.role.replace(/_/g, ' ')})
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setChangePasswordModal(null)}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">New Password (min 8 characters)</label>
+              <input
+                type="password"
+                minLength={8}
+                required
+                value={newPasswordInput}
+                onChange={(e) => setNewPasswordInput(e.target.value)}
+                placeholder="Enter new strong password"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-300 text-xs"
+              />
+            </div>
+            <div className="flex gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setChangePasswordModal(null)}
+                className="btn-secondary flex-1"
+              >
+                Cancel
+              </button>
+              <button type="submit" disabled={savingPasswordChange} className="btn-primary flex-1">
+                {savingPasswordChange ? 'Saving…' : 'Update Password'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 
@@ -5881,23 +6334,21 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                 </p>
               </div>
 
-              {/* Category & Real Video Duration Auto-Probe (Part 4 #3) */}
+              {/* Item #18 & #19: Video Display Order # (Category completely removed!) & Duration */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                 <div className="space-y-1">
-                  <label className="block font-bold text-slate-800">Category</label>
-                  <select
-                    value={formVideoCategory}
-                    onChange={(e) => setFormVideoCategory(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 text-xs text-slate-900"
-                  >
-                    <option value="Special Assignment">Special Assignment</option>
-                    <option value="AI & Systems Architecture">AI & Systems Architecture</option>
-                    <option value="Quantitative Finance & Ledgering">Quantitative Finance & Ledgering</option>
-                    <option value="Full-Stack Software Engineering">Full-Stack Software Engineering</option>
-                    <option value="Venture Creation & Scaling">Venture Creation & Scaling</option>
-                    <option value="Cybersecurity & Cryptography">Cybersecurity & Cryptography</option>
-                    <option value="Executive Leadership & Strategy">Executive Leadership & Strategy</option>
-                  </select>
+                  <label className="block font-bold text-slate-800">Video Order # (1, 2, 3…)</label>
+                  <input
+                    type="number"
+                    min="1"
+                    max="999"
+                    value={formVideoOrderIndex}
+                    onChange={(e) => setFormVideoOrderIndex(Math.max(1, parseInt(e.target.value, 10) || 1))}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 text-xs font-mono font-bold text-slate-900"
+                  />
+                  <span className="text-[10px] text-slate-400">
+                    Controls exact display sequence for members (1 = first ad shown).
+                  </span>
                 </div>
 
                 <div className="space-y-1">

@@ -24,7 +24,8 @@ function resolveInitialPublicRoute(): string {
   const ref = params.get('ref');
   const path = window.location.pathname.toLowerCase().replace(/\/+$/, '');
 
-  // Part 1 #2: ANY referral link (u-ads.com/signup?ref=... or u-ads.com/?ref=...) goes DIRECTLY to Create New Account!
+  // Item #13 & #33: Most recent ?ref=... link wins and opens Create Account directly;
+  // visiting without ?ref= clears any stale pending code so direct signups stay direct!
   if (ref && ref.trim().length > 0) {
     try {
       sessionStorage.setItem('uads_pending_ref', ref.trim().toUpperCase());
@@ -39,7 +40,10 @@ function resolveInitialPublicRoute(): string {
   if (path === '/privacy') return 'privacy';
   if (path === '/about' || path === '/landing') return 'home';
 
-  // Part 1 #1: Main website link opens DIRECTLY on the clean Login screen!
+  // Visiting main link without a referral code opens Login directly (Item #33) and clears stale referral attribution (Item #13)
+  try {
+    sessionStorage.removeItem('uads_pending_ref');
+  } catch {}
   return 'login';
 }
 

@@ -132,9 +132,9 @@ export class SupportService {
 
       if (!user) return null;
 
-      let referralRank = 'New';
-      if (qualifiedReferrals >= 501) referralRank = 'Ambassador';
-      else if (qualifiedReferrals >= 101) referralRank = 'Emerald';
+      let referralRank = 'New Member';
+      if (qualifiedReferrals >= 501) referralRank = 'Rank 5';
+      else if (qualifiedReferrals >= 101) referralRank = 'Rank 4';
       else if (qualifiedReferrals >= 11) referralRank = 'Diamond';
       else if (qualifiedReferrals >= 6) referralRank = 'Platinum';
       else if (qualifiedReferrals >= 1) referralRank = 'Gold';
@@ -193,8 +193,42 @@ export class SupportService {
       estimatedWaitMinutes,
     };
   }
+  private static async getChatRetention() {
+    const row = await prisma.systemSetting.findUnique({ where: { key: 'CHAT_RETENTION_SETTINGS' } });
+    if (!row) return { memberRetentionHours: 24, adminRetentionDays: 7 };
+    try {
+      const p = JSON.parse(row.value);
+      return {
+        memberRetentionHours: Math.max(1, Number(p.memberRetentionHours ?? 24) || 24),
+        adminRetentionDays: Math.max(1, Number(p.adminRetentionDays ?? 7) || 7),
+      };
+    } catch {
+      return { memberRetentionHours: 24, adminRetentionDays: 7 };
+    }
+  }
+
+  /** Item #28: Auto-remove expired chats from admin side after configured adminRetentionDays (default 7d) */
+  public static async purgeExpiredChats() {
+    const { adminRetentionDays } = await this.getChatRetention();
+    const adminCutoff = new Date(Date.now() - adminRetentionDays * 24 * 60 * 60 * 1000);
+    await prisma.supportConversation.deleteMany({
+      where: { lastMessageAt: { lt: adminCutoff } },
+    }).catch(() => {});
+  }
+
+  /** Item #29 helper: load active custom bot knowledge entries */
+  private static async loadCustomBotKnowledge() {
+    return await prisma.supportBotKnowledge.findMany({
+      where: { isActive: true },
+      select: { id: true, title: true, keywords: true, answer: true },
+      orderBy: { createdAt: 'desc' },
+    }).catch(() => []);
+  }
+
   /**
-   * Retrieves active conversation for a user or creates a new one
+   * Retrieves active conversation for a user or creates a new one.
+   * Item #27: RESOLVED / memberClearedAt chats are closed for members so next session starts fresh.
+   * Item #28: Chats older than memberRetentionHours (default 24h) auto-clear on the member side.
    */
   public static async getOrCreateConversation(params: {
     userId?: string;
@@ -202,7 +236,10 @@ export class SupportService {
     guestEmail?: string;
     conversationId?: string;
   }) {
-    // 1. If explicit conversationId is provided, try to find it
+    const { memberRetentionHours } = await this.getChatRetention();
+    const memberCutoff = new Date(Date.now() - memberRetentionHours * 60 * 60 * 1000);
+
+    // 1. If explicit conversationId is provided, return ONLY if not resolved/cleared and within member retention window
     if (params.conversationId) {
       const existing = await prisma.supportConversation.findUnique({
         where: { id: params.conversationId },
@@ -218,15 +255,24 @@ export class SupportService {
           },
         },
       });
-      if (existing) return existing;
+      if (
+        existing &&
+        existing.status !== 'RESOLVED' &&
+        !existing.memberClearedAt &&
+        existing.lastMessageAt >= memberCutoff
+      ) {
+        return existing;
+      }
     }
 
-    // 2. If authenticated user, find their most recent unresolved conversation or create a fresh one
+    // 2. If authenticated user, find their most recent active (non-resolved, within 24h) conversation
     if (params.userId) {
       const activeConvo = await prisma.supportConversation.findFirst({
         where: {
           userId: params.userId,
-          status: { in: ['BOT', 'WAITING_FOR_AGENT', 'AGENT_ACTIVE'] },
+          status: { in: ['BOT', 'WAITING_FOR_AGENT', 'AGENT_ACTIVE', 'ESCALATED_TO_ADMIN'] },
+          memberClearedAt: null,
+          lastMessageAt: { gte: memberCutoff },
         },
         orderBy: { updatedAt: 'desc' },
         include: {
@@ -334,13 +380,30 @@ Ask a question below or select **Talk to a human** to connect with a specialist.
     attachmentUrl?: string;
     attachmentName?: string;
   }) {
-    const convo = await prisma.supportConversation.findUnique({
+    let convo = await prisma.supportConversation.findUnique({
       where: { id: params.conversationId },
       include: { user: true },
     });
 
     if (!convo) {
       throw { statusCode: 404, code: 'NOT_FOUND', message: 'Conversation not found.' };
+    }
+
+    // Item #27: If the previous conversation was RESOLVED, automatically start a brand-new session for the member!
+    let targetConversationId = params.conversationId;
+    if (convo.status === 'RESOLVED' || convo.memberClearedAt) {
+      const fresh = await prisma.supportConversation.create({
+        data: {
+          userId: params.userId || convo.userId || null,
+          guestName: convo.guestName || (params.userId ? undefined : 'Guest Visitor'),
+          guestEmail: convo.guestEmail || null,
+          status: 'BOT',
+          subject: 'General Support Inquiry',
+        },
+        include: { user: true },
+      });
+      convo = fresh;
+      targetConversationId = fresh.id;
     }
 
     // Determine sender name
@@ -353,7 +416,7 @@ Ask a question below or select **Talk to a human** to connect with a specialist.
     // 1. Record User Message
     const userMessage = await prisma.supportMessage.create({
       data: {
-        conversationId: params.conversationId,
+        conversationId: targetConversationId,
         senderType: 'USER',
         senderId: params.userId || null,
         senderName,
@@ -363,32 +426,68 @@ Ask a question below or select **Talk to a human** to connect with a specialist.
       },
     });
 
+    // Item #30: Log every customer question with username in CustomerQuestion table
+    if (params.message && params.message.trim().length > 0) {
+      const displayUsername = convo.user?.memberCode
+        ? `${convo.user.fullName} (${convo.user.memberCode})`
+        : senderName;
+      await prisma.customerQuestion.create({
+        data: {
+          conversationId: targetConversationId,
+          userId: params.userId || convo.userId || null,
+          username: displayUsername,
+          userEmail: convo.user?.email || convo.guestEmail || null,
+          question: params.message.trim(),
+        },
+      }).catch(() => {});
+    }
+
     let botMessage = null;
     let newStatus = convo.status;
+    let nextAssignedToId = convo.assignedToId;
 
     // Check if user requested human escalation
     const isEscalation = SupportBotService.isEscalationRequest(params.message);
-    const ticketNum = `TKT-${convo.id.replace(/-/g, '').slice(0, 8).toUpperCase()}`;
+    const ticketNum = `TKT-${targetConversationId.replace(/-/g, '').slice(0, 8).toUpperCase()}`;
+    const customKnowledge = await this.loadCustomBotKnowledge();
 
     if (convo.status === 'BOT' || isEscalation) {
       const accountCtx = await this.buildAccountContext(params.userId || convo.userId);
-      const botResult = SupportBotService.matchFaq(params.message, accountCtx);
+      const botResult = SupportBotService.matchFaq(params.message, accountCtx, customKnowledge);
 
       if (botResult.suggestEscalation || isEscalation) {
-        newStatus = 'WAITING_FOR_AGENT';
+        // Item #26: Route to live online agent if available, otherwise fall back directly to SUPER_ADMIN!
+        const onlineCutoff = new Date(Date.now() - 5 * 60 * 1000);
+        const liveAgents = await prisma.user.findMany({
+          where: {
+            role: 'SUPPORT_AGENT',
+            status: 'ACTIVE',
+            agentAvailability: 'ONLINE',
+            lastSeenAt: { gte: onlineCutoff },
+          },
+          select: { id: true },
+        });
+        if (liveAgents.length > 0) {
+          newStatus = 'WAITING_FOR_AGENT';
+          nextAssignedToId = liveAgents[0].id;
+        } else {
+          const superAdmin = await prisma.user.findFirst({ where: { role: 'SUPER_ADMIN' }, select: { id: true } });
+          newStatus = 'ESCALATED_TO_ADMIN';
+          nextAssignedToId = superAdmin?.id || nextAssignedToId;
+        }
       }
 
       // Record Bot Reply
       botMessage = await prisma.supportMessage.create({
         data: {
-          conversationId: params.conversationId,
+          conversationId: targetConversationId,
           senderType: 'BOT',
           senderName: 'U-Ads Support Assistant',
           message: botResult.answer,
         },
       });
     } else if (convo.status === 'WAITING_FOR_AGENT' || convo.status === 'ESCALATED_TO_ADMIN') {
-      // Round 7 Part 5 #1: Escalated tickets must NEVER go silent before an agent joins!
+      // Escalated tickets must NEVER go silent before staff joins!
       const onlineCutoff = new Date(Date.now() - 5 * 60 * 1000);
       const liveOnlineCount = await prisma.user.count({
         where: {
@@ -400,11 +499,11 @@ Ask a question below or select **Talk to a human** to connect with a specialist.
       });
 
       const accountCtx = await this.buildAccountContext(params.userId || convo.userId);
-      const botResult = SupportBotService.matchFaq(params.message, accountCtx);
+      const botResult = SupportBotService.matchFaq(params.message, accountCtx, customKnowledge);
       const agentNote =
         liveOnlineCount > 0
           ? `Your ticket (${ticketNum}) is in our live agent queue — a specialist will join shortly (usually within 5–10 minutes).`
-          : `Your ticket (${ticketNum}) has been logged for our support team. No live agent is online right now; expected reply time is within 15–30 minutes.`;
+          : `Your ticket (${ticketNum}) has been routed directly to Platform Administration. A team member will reply shortly.`;
 
       const replyText = botResult.matchedFaqId
         ? `${botResult.answer}\n\n---\n${agentNote}`
@@ -412,7 +511,7 @@ Ask a question below or select **Talk to a human** to connect with a specialist.
 
       botMessage = await prisma.supportMessage.create({
         data: {
-          conversationId: params.conversationId,
+          conversationId: targetConversationId,
           senderType: 'BOT',
           senderName: 'U-Ads Support Assistant',
           message: replyText,
@@ -422,9 +521,10 @@ Ask a question below or select **Talk to a human** to connect with a specialist.
 
     // Update conversation last message timestamp & status
     const updatedConvo = await prisma.supportConversation.update({
-      where: { id: params.conversationId },
+      where: { id: targetConversationId },
       data: {
         status: newStatus,
+        assignedToId: nextAssignedToId,
         lastMessageAt: new Date(),
       },
       include: {
@@ -478,12 +578,14 @@ Feel free to share your transaction reference or attach a receipt screenshot.`,
       },
     });
 
-    // Strict Rule: Automatically assign ONLY to active ONLINE Support Agents (least-loaded)
+    // Item #26: Assign to a LIVE ONLINE Support Agent (active in last 5m); if NONE are online, fall back to SUPER_ADMIN!
+    const onlineCutoff = new Date(Date.now() - 5 * 60 * 1000);
     const availableAgents = await prisma.user.findMany({
       where: {
         role: 'SUPPORT_AGENT',
         status: 'ACTIVE',
         agentAvailability: 'ONLINE',
+        lastSeenAt: { gte: onlineCutoff },
       },
       include: {
         assignedSupportTickets: {
@@ -493,15 +595,25 @@ Feel free to share your transaction reference or attach a receipt screenshot.`,
     });
 
     let assignedAgentId = convo.assignedToId;
-    if (!assignedAgentId && availableAgents.length > 0) {
+    let nextStatus: 'WAITING_FOR_AGENT' | 'ESCALATED_TO_ADMIN' = 'WAITING_FOR_AGENT';
+    if (availableAgents.length > 0) {
       availableAgents.sort((a, b) => a.assignedSupportTickets.length - b.assignedSupportTickets.length);
       assignedAgentId = availableAgents[0].id;
+      nextStatus = 'WAITING_FOR_AGENT';
+    } else {
+      // No support agent is online -> fall back directly to Admin!
+      const superAdmin = await prisma.user.findFirst({
+        where: { role: 'SUPER_ADMIN', status: 'ACTIVE' },
+        select: { id: true },
+      });
+      assignedAgentId = superAdmin?.id || assignedAgentId;
+      nextStatus = 'ESCALATED_TO_ADMIN';
     }
 
     const updated = await prisma.supportConversation.update({
       where: { id: params.conversationId },
       data: {
-        status: 'WAITING_FOR_AGENT',
+        status: nextStatus,
         assignedToId: assignedAgentId,
         lastMessageAt: new Date(),
       },
@@ -634,18 +746,45 @@ Feel free to share your transaction reference or attach a receipt screenshot.`,
 
     if (staleChats.length === 0) return;
 
+    const onlineCutoff = new Date(Date.now() - 5 * 60 * 1000);
     const onlineAgents = await prisma.user.findMany({
-      where: { role: 'SUPPORT_AGENT', status: 'ACTIVE', agentAvailability: 'ONLINE' },
+      where: {
+        role: 'SUPPORT_AGENT',
+        status: 'ACTIVE',
+        agentAvailability: 'ONLINE',
+        lastSeenAt: { gte: onlineCutoff },
+      },
       include: {
         assignedSupportTickets: {
           where: { status: { in: ['WAITING_FOR_AGENT', 'AGENT_ACTIVE'] } },
         },
       },
     });
+    const superAdmin = await prisma.user.findFirst({
+      where: { role: 'SUPER_ADMIN', status: 'ACTIVE' },
+      select: { id: true, fullName: true },
+    });
 
     for (const chat of staleChats) {
       const candidates = onlineAgents.filter((a) => a.id !== chat.assignedToId);
-      if (candidates.length === 0) continue;
+      if (candidates.length === 0) {
+        // Item #26: If no other online support agent exists on timeout, fall back directly to ADMIN!
+        if (superAdmin && chat.assignedToId !== superAdmin.id) {
+          await prisma.supportConversation.update({
+            where: { id: chat.id },
+            data: { status: 'ESCALATED_TO_ADMIN', assignedToId: superAdmin.id, lastMessageAt: new Date() },
+          });
+          await prisma.supportMessage.create({
+            data: {
+              conversationId: chat.id,
+              senderType: 'BOT',
+              senderName: 'System Router',
+              message: `Chat automatically routed to Platform Administration because no support agent was available.`,
+            },
+          });
+        }
+        continue;
+      }
 
       candidates.sort((a, b) => a.assignedSupportTickets.length - b.assignedSupportTickets.length);
       const nextAgent = candidates[0];
@@ -688,6 +827,7 @@ Feel free to share your transaction reference or attach a receipt screenshot.`,
     status?: string;
     search?: string;
   }) {
+    await this.purgeExpiredChats().catch(() => {});
     await this.reassignTimedOutChats().catch(() => {});
     const where: any = {};
 
@@ -831,10 +971,12 @@ Feel free to share your transaction reference or attach a receipt screenshot.`,
       throw { statusCode: 404, code: 'NOT_FOUND', message: 'Conversation not found.' };
     }
 
+    // Item #27: When marked RESOLVED, set memberClearedAt so member's chat closes & clears, while Admin keeps full history!
     const updated = await prisma.supportConversation.update({
       where: { id: params.conversationId },
       data: {
         status: params.status,
+        ...(params.status === 'RESOLVED' ? { memberClearedAt: new Date() } : {}),
         ...(params.assignedToId ? { assignedToId: params.assignedToId } : {}),
       },
       include: {

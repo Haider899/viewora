@@ -2,6 +2,33 @@ import prisma from '../lib/prisma.js';
 import { AccountLevelService } from './accountLevel.service.js';
 import { CompanyDocumentService } from './companyDocument.service.js';
 
+export const DEFAULT_NEW_USER_AUTO_CREDIT = {
+  enabled: false,
+  amountUSD: 0,
+};
+
+export const DEFAULT_CHAT_RETENTION = {
+  memberRetentionHours: 24,
+  adminRetentionDays: 7,
+};
+
+export const DEFAULT_COMMUNITY_BUTTONS = [
+  { id: 'whatsapp', name: 'WhatsApp Channel', url: '', icon: 'whatsapp', enabled: false },
+  { id: 'telegram', name: 'Telegram Group', url: '', icon: 'telegram', enabled: false },
+  { id: 'facebook', name: 'Facebook Group', url: '', icon: 'facebook', enabled: false },
+  { id: 'youtube', name: 'YouTube Channel', url: '', icon: 'youtube', enabled: false },
+  { id: 'instagram', name: 'Instagram Page', url: '', icon: 'instagram', enabled: false },
+];
+
+export const CANONICAL_RANKS = [
+  { key: 'NEW', name: 'New Member', minQualified: 0, maxQualified: 0, milestoneAt: 0, milestoneRewardUSD: 0 },
+  { key: 'GOLD', name: 'Gold', minQualified: 1, maxQualified: 5, milestoneAt: 5, milestoneRewardUSD: 20 },
+  { key: 'PLATINUM', name: 'Platinum', minQualified: 6, maxQualified: 10, milestoneAt: 10, milestoneRewardUSD: 100 },
+  { key: 'DIAMOND', name: 'Diamond', minQualified: 11, maxQualified: 100, milestoneAt: 100, milestoneRewardUSD: 500 },
+  { key: 'RANK_4', name: 'Rank 4', minQualified: 101, maxQualified: 500, milestoneAt: 500, milestoneRewardUSD: 1000 },
+  { key: 'RANK_5', name: 'Rank 5', minQualified: 501, maxQualified: 10000, milestoneAt: 1000, milestoneRewardUSD: 2500 },
+];
+
 export const DEFAULT_REFERRAL_CONFIG = {
   minQualifyingUSD: 20,
   maxCommissionReferrals: 0, // 0 = unlimited; Admin can cap e.g. 2 or 3 referrals that earn commission
@@ -11,6 +38,11 @@ export const DEFAULT_REFERRAL_CONFIG = {
   depthLevels: 3,                // Number of depth levels paid on first deposit/package (1..5)
   depthRates: [20, 5, 2],        // % per depth level [Level 1 Direct, Level 2 Upline, Level 3 Upline]; 0 disables that level
   dailyDirectRatePercent: null as number | null, // Optional flat % for direct sponsor's daily ad earnings (null = use position table, 0 = OFF)
+  purchaseTierCommissions: {
+    first: { enabled: true, ratePercent: null as number | null },  // null = follow position/depth rate table; number = explicit direct %
+    second: { enabled: false, ratePercent: 5 },                    // 2nd package purchase — direct sponsor only (Item #45)
+    third: { enabled: false, ratePercent: 3 },                     // 3rd package purchase — direct sponsor only (Item #45)
+  },
   commissionRates: {
     pos1: 5,
     pos2: 7,
@@ -22,14 +54,7 @@ export const DEFAULT_REFERRAL_CONFIG = {
     range101to500: 15,
     range501Plus: 15,
   },
-  ranks: [
-    { key: 'NEW', name: 'New', minQualified: 0, maxQualified: 0, milestoneAt: 0, milestoneRewardUSD: 0 },
-    { key: 'GOLD', name: 'Gold', minQualified: 1, maxQualified: 5, milestoneAt: 5, milestoneRewardUSD: 20 },
-    { key: 'PLATINUM', name: 'Platinum', minQualified: 6, maxQualified: 10, milestoneAt: 10, milestoneRewardUSD: 100 },
-    { key: 'DIAMOND', name: 'Diamond', minQualified: 11, maxQualified: 100, milestoneAt: 100, milestoneRewardUSD: 500 },
-    { key: 'RANK_4', name: 'Emerald', minQualified: 101, maxQualified: 500, milestoneAt: 500, milestoneRewardUSD: 1000 },
-    { key: 'RANK_5', name: 'Ambassador', minQualified: 501, maxQualified: 10000, milestoneAt: 1000, milestoneRewardUSD: 2500 },
-  ],
+  ranks: CANONICAL_RANKS,
 };
 
 export const DEFAULT_BONUS_SETTINGS = {
@@ -141,9 +166,28 @@ export const DEFAULT_LANDING_CONTENT = {
   contactPhone: '+1 (800) 555-0194',
   contactHours: '24/7 Live Support • Deposit Verification: 10–30 Minutes',
   contactAddress: 'U-Ads Digital Operations Center, Suite 400',
+  announcementBanner: '',
+  announcementEnabled: false,
 };
 
 export class BootstrapService {
+  /** Generate a unique numeric-only referral code (1 to 5 digits, Item #46) */
+  static async generateUniqueNumericReferralCode(txClient: any = prisma): Promise<string> {
+    for (let attempt = 0; attempt < 40; attempt++) {
+      const num = Math.floor(10000 + Math.random() * 90000); // 10000..99999
+      const code = String(num);
+      const exists = await txClient.user.findUnique({ where: { referralCode: code }, select: { id: true } });
+      if (!exists) return code;
+    }
+    // Sequential fallback within 1..99999
+    const all = await txClient.user.findMany({ select: { referralCode: true } });
+    const used = new Set(all.map((u: any) => u.referralCode));
+    for (let n = 10001; n <= 99999; n++) {
+      if (!used.has(String(n))) return String(n);
+    }
+    return String(Math.floor(10000 + Math.random() * 90000));
+  }
+
   static async ensurePlatformDefaults() {
     // 1. System USD Wallet Accounts
     const systemAccounts = [
@@ -172,7 +216,7 @@ export class BootstrapService {
       }
     }
 
-    // 2. Backfill missing memberCodes for existing users
+    // 2. Backfill missing memberCodes & migrate legacy alphanumeric referralCodes to unique 5-digit numbers (Item #46)
     const usersWithoutCode = await prisma.user.findMany({
       where: { memberCode: null },
       select: { id: true },
@@ -185,16 +229,30 @@ export class BootstrapService {
       }).catch(() => {});
     }
 
-    // 3. Ensure Payment Channels (USD Only) — always upsert both defaults
+    const allUsersForRefMigration = await prisma.user.findMany({
+      select: { id: true, referralCode: true },
+    });
+    for (const u of allUsersForRefMigration) {
+      if (!/^\d{1,5}$/.test(u.referralCode || '')) {
+        const numericCode = await this.generateUniqueNumericReferralCode();
+        await prisma.user.update({
+          where: { id: u.id },
+          data: { referralCode: numericCode },
+        }).catch(() => {});
+      }
+    }
+
+    // 3. Ensure Payment Channels — upsert defaults & repair Meezan Bank to PKR @ 278 (Item #43)
     const defaultMethods = [
       {
         code: 'CRYPTO_USDT',
         name: 'USDT (TRC-20 Network)',
         currency: 'USD',
+        exchangeRate: 1,
         accountTitle: 'U-Ads Treasury Custody (TRC-20)',
         accountNumber: 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t',
         instructions:
-          'Send exact USDT (TRC-20) amount to the wallet address above, then submit your 64-character TxHash / Reference ID and receipt screenshot. Verified within 10–30 minutes.',
+          'Send exact USDT (TRC-20) amount to the wallet address above, then upload your receipt screenshot (and optional TxHash). Verified within 10–30 minutes.',
         minAmountCents: 2000, // $20.00
         maxAmountCents: 5000000, // $50,000.00
         isActive: true,
@@ -203,10 +261,11 @@ export class BootstrapService {
         code: 'USD_BANK_WIRE',
         name: 'USD International Bank / Wire Transfer',
         currency: 'USD',
+        exchangeRate: 1,
         accountTitle: 'U-Ads Digital Operations LLC',
         accountNumber: 'ACCT-9048112200 (SWIFT: CHASUS33)',
         instructions:
-          'Transfer USD via bank wire / ACH and upload your bank confirmation receipt along with the transaction reference number.',
+          'Transfer USD via bank wire / ACH and upload your bank confirmation receipt.',
         minAmountCents: 2000,
         maxAmountCents: 5000000,
         isActive: true,
@@ -215,15 +274,54 @@ export class BootstrapService {
     for (const pm of defaultMethods) {
       await prisma.paymentMethod.upsert({
         where: { code: pm.code },
-        update: {},            // keep any admin edits intact; just ensure they exist
+        update: {},
         create: pm,
       });
     }
-    // Deactivate any non-USD legacy channels
-    await prisma.paymentMethod.updateMany({
-      where: { currency: { not: 'USD' } },
-      data: { isActive: false },
+    // Item #43: Fix any existing Meezan Bank channel accidentally saved as USD -> proper PKR @ 278
+    const meezanChannels = await prisma.paymentMethod.findMany({
+      where: {
+        OR: [
+          { name: { contains: 'Meezan' } },
+          { code: { contains: 'PAKISTANI' } },
+        ],
+      },
     });
+    for (const mc of meezanChannels) {
+      if (mc.currency !== 'PKR' || !mc.exchangeRate || mc.exchangeRate <= 1) {
+        await prisma.paymentMethod.update({
+          where: { id: mc.id },
+          data: {
+            currency: 'PKR',
+            exchangeRate: 278,
+            instructions: (mc.instructions || 'Send exact PKR equivalent to the account above and upload your receipt.')
+              .replace(/\$1\s*=\s*280\s*pkr/gi, '$1 = 278 PKR'),
+          },
+        }).catch(() => {});
+      }
+    }
+
+    // Item #15, #16, #17: Clean up known live DB spelling mistakes & level label conflicts on packages
+    const existingPkgs = await prisma.package.findMany({ orderBy: { priceCents: 'asc' } });
+    for (const p of existingPkgs) {
+      const updates: any = {};
+      if (p.name === 'Basic.') updates.name = 'Basic';
+      if (p.name === 'Platinium') updates.name = 'Platinum';
+      if (p.description && /payning/i.test(p.description)) {
+        updates.description = p.description.replace(/payning/gi, 'paying');
+      }
+      if (p.features && /payning/i.test(p.features)) {
+        updates.features = p.features.replace(/payning/gi, 'paying');
+      }
+      const lowerName = (updates.name || p.name).toLowerCase();
+      if (lowerName.includes('vip') && (!p.levelLabel || p.levelLabel.toUpperCase() === 'LEVEL 5')) {
+        // Only assign LEVEL 6 if there are 5+ packages (e.g. Starter, Basic, Premium, Gold, Platinum, VIP)
+        if (existingPkgs.length >= 6) updates.levelLabel = 'LEVEL 6';
+      }
+      if (Object.keys(updates).length > 0) {
+        await prisma.package.update({ where: { id: p.id }, data: updates }).catch(() => {});
+      }
+    }
 
     // 4. Ensure 4 Default Packages (USD Only)
     const pkgCount = await prisma.package.count();
@@ -661,6 +759,21 @@ export class BootstrapService {
         value: JSON.stringify(DEFAULT_LANDING_CONTENT),
         description: 'Editable landing page hero, video preview, rewards, and contact section content',
       },
+      {
+        key: 'NEW_USER_AUTO_CREDIT',
+        value: JSON.stringify(DEFAULT_NEW_USER_AUTO_CREDIT),
+        description: 'Automatic Credit Balance granted to every new user upon registration (Item #3)',
+      },
+      {
+        key: 'CHAT_RETENTION_SETTINGS',
+        value: JSON.stringify(DEFAULT_CHAT_RETENTION),
+        description: 'Automatic chat expiry hours for members (default 24h) and days for admins (default 7d) (Item #28)',
+      },
+      {
+        key: 'COMMUNITY_BUTTONS',
+        value: JSON.stringify(DEFAULT_COMMUNITY_BUTTONS),
+        description: 'Configurable community buttons shown on member home page after ads section (Item #32)',
+      },
     ];
 
     for (const s of defaultJsonSettings) {
@@ -697,16 +810,15 @@ export class BootstrapService {
             parsed.depthRates = [20, 5, 2];
             dirty = true;
           }
-          if (Array.isArray(parsed.ranks)) {
-            for (const r of parsed.ranks) {
-              if (r.name === 'Rank 4') {
-                r.name = 'Emerald';
-                dirty = true;
-              } else if (r.name === 'Rank 5') {
-                r.name = 'Ambassador';
-                dirty = true;
-              }
-            }
+          if (!parsed.purchaseTierCommissions) {
+            parsed.purchaseTierCommissions = DEFAULT_REFERRAL_CONFIG.purchaseTierCommissions;
+            dirty = true;
+          }
+          // Item #12: Enforce canonical rank table (New Member / Gold $20 / Platinum $100 / Diamond $500 / Rank 4 $1000 / Rank 5 $2500)
+          if (parsed._canonicalRanksV2 !== true) {
+            parsed.ranks = CANONICAL_RANKS;
+            parsed._canonicalRanksV2 = true;
+            dirty = true;
           }
           if (dirty) {
             await prisma.systemSetting.update({
@@ -725,7 +837,6 @@ export class BootstrapService {
             parsed.accountLevelBonus.creditTimeUTC = DEFAULT_BONUS_SETTINGS.accountLevelBonus.creditTimeUTC;
             dirty = true;
           }
-          // Part 13: One-time migration to ensure Account Level Daily Bonus defaults to OFF
           if (parsed?.accountLevelBonus && parsed.accountLevelBonus._defaultOffSynced !== true) {
             parsed.accountLevelBonus.enabled = false;
             parsed.accountLevelBonus._defaultOffSynced = true;
@@ -754,12 +865,29 @@ export class BootstrapService {
       } else if (s.key === 'LANDING_CONTENT') {
         try {
           const parsed = JSON.parse(existing.value || '{}');
+          let dirty = false;
           if (
             typeof parsed.heroTitle === 'string' &&
             parsed.heroTitle.trim().endsWith('&') &&
             !parsed.heroHighlight
           ) {
             parsed.heroTitle = 'Watch Verified Campaigns & Earn Real USD Rewards';
+            dirty = true;
+          }
+          // Item #35: Clear old leftover tester announcement banner & normalize phone number
+          if (
+            typeof parsed.announcementBanner === 'string' &&
+            /tester here/i.test(parsed.announcementBanner)
+          ) {
+            parsed.announcementBanner = '';
+            parsed.announcementEnabled = false;
+            dirty = true;
+          }
+          if (parsed.contactPhone && /0199/.test(parsed.contactPhone)) {
+            parsed.contactPhone = '+1 (800) 555-0194';
+            dirty = true;
+          }
+          if (dirty) {
             await prisma.systemSetting.update({
               where: { key: s.key },
               data: { value: JSON.stringify(parsed) },
@@ -768,6 +896,18 @@ export class BootstrapService {
         } catch {
           // ignore malformed json
         }
+      }
+    }
+
+    // Item #37: Deduplicate exact duplicate live popup entries
+    const allPopups = await prisma.liveActivityPopup.findMany({ orderBy: { createdAt: 'asc' } });
+    const seenPopups = new Set<string>();
+    for (const pop of allPopups) {
+      const sig = `${(pop.userName || '').trim().toLowerCase()}|${pop.eventType.trim().toLowerCase()}|${pop.amountText.trim().toLowerCase()}|${pop.timeText.trim().toLowerCase()}`;
+      if (seenPopups.has(sig)) {
+        await prisma.liveActivityPopup.delete({ where: { id: pop.id } }).catch(() => {});
+      } else {
+        seenPopups.add(sig);
       }
     }
 

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect } from 'react';
 import api from '../services/api.js';
 import { Video } from '../types/index.js';
 import { formatDurationMMSS, formatUSD } from '../utils/formatters.js';
@@ -18,27 +18,18 @@ interface VideoCatalogProps {
 
 export const VideoCatalogPage: React.FC<VideoCatalogProps> = ({ navigate }) => {
   const [videos, setVideos] = useState<Video[]>([]);
-  const [allCategories, setAllCategories] = useState<string[]>(['All']);
   const [loading, setLoading] = useState(true);
-  const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [searchQuery, setSearchQuery] = useState('');
 
   const fetchVideos = async () => {
     setLoading(true);
     try {
       const params: any = {};
-      if (selectedCategory !== 'All') params.category = selectedCategory;
       if (searchQuery.trim()) params.search = searchQuery.trim();
 
       const res = await api.getVideos(params);
       if (res.success && Array.isArray(res.data)) {
         setVideos(res.data);
-        if (selectedCategory === 'All' && !searchQuery.trim()) {
-          const cats = Array.from(
-            new Set(res.data.map((v: Video) => v.category).filter(Boolean))
-          ) as string[];
-          setAllCategories(['All', ...cats]);
-        }
       }
     } catch (err) {
       console.error('Failed to fetch ads:', err);
@@ -49,28 +40,38 @@ export const VideoCatalogPage: React.FC<VideoCatalogProps> = ({ navigate }) => {
 
   useEffect(() => {
     fetchVideos();
-  }, [selectedCategory]);
+  }, []);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     fetchVideos();
   };
 
-  const categories = useMemo(
-    () => (allCategories.length > 1 ? allCategories : ['All']),
-    [allCategories]
-  );
+  const dailyUsed = videos[0]?.dailyClaimsUsed ?? 0;
+  const dailyLimit = videos[0]?.dailyClaimsLimit ?? 0;
+  const isDailyLimitReached = Boolean(videos[0]?.dailyLimitReached);
 
   return (
     <div className="space-y-6">
-      {/* Search & Wrapping Category Filters */}
-      <div className="card-white p-4 sm:p-5 space-y-4">
+      {/* Header & Search (Item #19: Video categories removed completely!) */}
+      <div className="card-white p-4 sm:p-5 space-y-3">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-extrabold text-slate-900">
-              Available Ads ({videos.length})
-            </h2>
-            <p className="text-xs text-slate-500">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-base font-extrabold text-slate-900">
+                Available Ads ({videos.length})
+              </h2>
+              {dailyLimit > 0 && (
+                <span
+                  className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border tabular-nums ${
+                    isDailyLimitReached ? 'status-pending-pill' : 'status-success-pill'
+                  }`}
+                >
+                  Daily Quota: {dailyUsed} / {dailyLimit} ads claimed
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-slate-500 mt-0.5">
               Watch unlocked ads to earn 1 reward per ad per 24-hour cycle (8:00 PM – 7:59:59 PM). Unclaimed rewards expire at 7:59:59 PM.
             </p>
           </div>
@@ -90,23 +91,6 @@ export const VideoCatalogPage: React.FC<VideoCatalogProps> = ({ navigate }) => {
               Search
             </button>
           </form>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
-          {categories.map((cat) => (
-            <button
-              key={cat}
-              type="button"
-              onClick={() => setSelectedCategory(cat)}
-              className={`px-3 py-1.5 rounded-[10px] text-xs font-bold transition-all cursor-pointer border ${
-                selectedCategory === cat
-                  ? 'bg-orange-600 text-white border-orange-600 shadow-2xs'
-                  : 'bg-white text-slate-600 border-slate-200 hover:bg-orange-50 hover:text-orange-700'
-              }`}
-            >
-              {cat}
-            </button>
-          ))}
         </div>
       </div>
 
@@ -185,28 +169,30 @@ export const VideoCatalogPage: React.FC<VideoCatalogProps> = ({ navigate }) => {
           <div className="w-12 h-12 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center mx-auto">
             <PlaySquare className="w-6 h-6" />
           </div>
-          <h3 className="text-sm font-bold text-slate-900">No ads match your filter</h3>
+          <h3 className="text-sm font-bold text-slate-900">No ads match your search</h3>
           <p className="text-xs text-slate-500 max-w-sm mx-auto">
-            Try switching back to All categories or clearing your search query.
+            Try clearing your search query to view all available ads.
           </p>
-          {(selectedCategory !== 'All' || searchQuery) && (
+          {searchQuery && (
             <button
               type="button"
               onClick={() => {
-                setSelectedCategory('All');
                 setSearchQuery('');
+                setTimeout(() => fetchVideos(), 0);
               }}
               className="btn-secondary"
             >
-              Reset Filters
+              Reset Search
             </button>
           )}
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-          {videos.map((video) => {
+          {videos.map((video, idx) => {
             const isUnlocked = Boolean(video.hasAccess);
             const isClaimedThisCycle = Boolean(video.hasClaimedReward);
+            const limitReached = Boolean(video.dailyLimitReached) && !isClaimedThisCycle;
+            const orderBadge = `#${video.orderIndex || idx + 1}`;
 
             if (!isUnlocked) {
               // Rule 6 & Rule 9: Whole locked card is DARK GREY & DIMMED, names unlocking package/level, clicks DIRECTLY to buy that package!
@@ -225,7 +211,7 @@ export const VideoCatalogPage: React.FC<VideoCatalogProps> = ({ navigate }) => {
                     />
                     <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2 z-10">
                       <span className="text-[11px] font-extrabold px-2.5 py-0.5 rounded-md bg-white/95 text-slate-900 shadow-xs">
-                        {video.minPackageTier} Plan · {(video.minAccountLevel || 'LEVEL_1').replace('_', ' ')}
+                        {orderBadge} · {video.minPackageTier} Plan
                       </span>
                       <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-slate-950/85 text-white flex items-center gap-1 tabular-nums">
                         <Clock className="w-3 h-3" />
@@ -250,7 +236,6 @@ export const VideoCatalogPage: React.FC<VideoCatalogProps> = ({ navigate }) => {
 
                   <div className="p-4 flex-1 flex flex-col justify-between gap-4 bg-slate-900 text-slate-100">
                     <div className="space-y-1.5">
-                      <div className="text-[11px] font-bold text-slate-300">{video.category}</div>
                       <h3 className="text-sm font-bold text-white leading-snug line-clamp-2">{video.title}</h3>
                       <p className="text-xs text-slate-300 line-clamp-2 leading-relaxed">
                         {video.description}
@@ -262,7 +247,7 @@ export const VideoCatalogPage: React.FC<VideoCatalogProps> = ({ navigate }) => {
                         e.stopPropagation();
                         navigate('packages', { autoSelectTier: video.minPackageTier });
                       }}
-                      className="w-full h-10 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-xs font-bold flex items-center justify-center gap-2 shadow-sm transition-colors cursor-pointer"
+                      className="btn-primary w-full"
                     >
                       <Lock className="w-3.5 h-3.5" />
                       <span>Upgrade to {video.minPackageTier} Plan</span>
@@ -282,7 +267,7 @@ export const VideoCatalogPage: React.FC<VideoCatalogProps> = ({ navigate }) => {
                     src={video.thumbnailUrl}
                     alt={video.title}
                     className={`w-full h-full object-cover transition-transform duration-300 ${
-                      isClaimedThisCycle ? 'opacity-65 grayscale-[40%]' : 'group-hover:scale-105 opacity-95'
+                      isClaimedThisCycle || limitReached ? 'opacity-65 grayscale-[40%]' : 'group-hover:scale-105 opacity-95'
                     }`}
                     loading="lazy"
                   />
@@ -290,7 +275,7 @@ export const VideoCatalogPage: React.FC<VideoCatalogProps> = ({ navigate }) => {
 
                   <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2">
                     <span className="text-[11px] font-extrabold px-2.5 py-0.5 rounded-md bg-white/95 text-slate-900 shadow-xs">
-                      {(video.minAccountLevel || 'LEVEL_1').replace('_', ' ')} · {video.isAssignedToUser ? 'Assigned' : `${video.minPackageTier} Plan`}
+                      {orderBadge} · {video.isAssignedToUser ? 'Assigned' : `${video.minPackageTier} Plan`}
                     </span>
                     <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-slate-950/80 text-white flex items-center gap-1 tabular-nums">
                       <Clock className="w-3 h-3" />
@@ -298,12 +283,12 @@ export const VideoCatalogPage: React.FC<VideoCatalogProps> = ({ navigate }) => {
                     </span>
                   </div>
 
-                  {!isClaimedThisCycle && (
+                  {!isClaimedThisCycle && !limitReached && (
                     <div className="absolute inset-0 flex items-center justify-center">
                       <button
                         type="button"
                         onClick={() => navigate('player', { videoId: video.id })}
-                        className="w-12 h-12 rounded-full bg-orange-600/95 hover:bg-orange-500 text-white flex items-center justify-center shadow-lg transition-transform duration-200 group-hover:scale-105 cursor-pointer"
+                        className="w-12 h-12 rounded-full bg-orange-600 hover:bg-orange-500 text-white flex items-center justify-center shadow-lg transition-transform duration-200 group-hover:scale-105 cursor-pointer"
                         aria-label={`Watch Ads: ${video.title}`}
                       >
                         <Play className="w-5 h-5 fill-current ml-0.5" />
@@ -312,7 +297,7 @@ export const VideoCatalogPage: React.FC<VideoCatalogProps> = ({ navigate }) => {
                   )}
 
                   {isClaimedThisCycle && (
-                    <div className="absolute bottom-2.5 left-3 text-[11px] font-bold text-white flex items-center gap-1 bg-emerald-600 px-2.5 py-0.5 rounded-md shadow-xs">
+                    <div className="absolute bottom-2.5 left-3 text-[11px] font-bold px-2.5 py-0.5 rounded-md shadow-xs status-success-solid flex items-center gap-1">
                       <CheckCircle2 className="w-3.5 h-3.5" />
                       Claimed Today
                     </div>
@@ -327,7 +312,6 @@ export const VideoCatalogPage: React.FC<VideoCatalogProps> = ({ navigate }) => {
 
                 <div className="p-4 flex-1 flex flex-col justify-between gap-4">
                   <div className="space-y-1">
-                    <div className="text-[11px] font-semibold text-orange-600">{video.category}</div>
                     <h3 className="text-sm font-bold text-slate-900 line-clamp-1">{video.title}</h3>
                     <p className="text-xs text-slate-500 line-clamp-2 leading-relaxed">
                       {video.description}
@@ -342,6 +326,15 @@ export const VideoCatalogPage: React.FC<VideoCatalogProps> = ({ navigate }) => {
                     >
                       <CheckCircle2 className="w-3.5 h-3.5" />
                       <span>Claimed (Resets at 8:00 PM)</span>
+                    </button>
+                  ) : limitReached ? (
+                    <button
+                      type="button"
+                      disabled
+                      className="w-full h-10 rounded-xl bg-slate-200 text-slate-600 text-xs font-bold flex items-center justify-center gap-1.5 cursor-not-allowed"
+                    >
+                      <Lock className="w-3.5 h-3.5" />
+                      <span>Daily Limit Reached ({dailyUsed}/{dailyLimit})</span>
                     </button>
                   ) : (
                     <button

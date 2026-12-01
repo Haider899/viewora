@@ -9,7 +9,7 @@ export const depositRequestSchema = z
     amount: z.union([z.string(), z.number()]).optional(),
     amountUsd: z.union([z.string(), z.number()]).optional(),
     currency: z.string().default('USD'),
-    transactionRef: z.string().min(4, 'Transaction reference/hash is required'),
+    transactionRef: z.string().optional().default(''),
     senderPhone: z.string().optional(),
     senderName: z.string().optional(),
     proofImageUrl: z.string().optional(),

@@ -73,6 +73,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     refreshUser();
   }, []);
 
+  // Item #24: Silently renew session token every 30 minutes while active so Admin/Member pages NEVER expire empty!
+  useEffect(() => {
+    if (!user) return;
+    const renew = async () => {
+      try {
+        const res = await api.refreshToken();
+        if (res.success && res.data?.token) {
+          api.setToken(res.data.token);
+        }
+      } catch {
+        // silent
+      }
+    };
+    const timer = setInterval(renew, 30 * 60 * 1000);
+    return () => clearInterval(timer);
+  }, [user?.id]);
+
   const login = async (credentials: { email: string; password: string }): Promise<User> => {
     const res = await api.login(credentials);
     if (res.success && res.data) {
@@ -103,6 +120,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const logout = () => {
     api.setToken(null);
+    // Item #44: Clear member's local theme choice on logout so logged-out pages show Super Admin default theme!
+    try {
+      localStorage.removeItem('uads_member_theme');
+    } catch {}
     setUser(null);
     setWallet(null);
     setWalletLoaded(false);

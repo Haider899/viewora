@@ -11,6 +11,7 @@ import supportRoutes from './support.routes.js';
 import notificationRoutes from './notification.routes.js';
 import { CompanyDocumentService } from '../services/companyDocument.service.js';
 import { AdminService } from '../services/admin.service.js';
+import { ReferralService } from '../services/referral.service.js';
 import { authenticate } from '../middleware/auth.js';
 
 const router = Router();
@@ -80,11 +81,42 @@ router.get('/theme-config', async (req, res, next) => {
   }
 });
 
-// Active Live Activity Popups (Member Homepage Left-Edge Loop)
+// Active Live Activity Popups (Member Homepage Loop)
 router.get('/live-popups', async (req, res, next) => {
   try {
     const data = await AdminService.getLivePopups(true);
     res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Item #32: Public/Member visible Community Buttons (only ON + non-empty URL)
+router.get('/community-buttons', async (req, res, next) => {
+  try {
+    const buttons = await AdminService.getCommunityButtons(true);
+    res.json({ success: true, data: buttons });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Item #9 & #12: Public single-source-of-truth Referral Commission Rates & Rank Table for Landing/Packages
+router.get('/referral-rates', async (req, res, next) => {
+  try {
+    const cfg = await ReferralService.getReferralConfig();
+    const rateVals = Object.values(cfg.commissionRates || {})
+      .map((v: any) => Number(v))
+      .filter((n) => Number.isFinite(n) && n > 0);
+    res.json({
+      success: true,
+      data: {
+        commissionRates: cfg.commissionRates,
+        minRatePercent: rateVals.length ? Math.min(...rateVals) : 5,
+        maxRatePercent: rateVals.length ? Math.max(...rateVals) : 15,
+        ranks: cfg.ranks,
+      },
+    });
   } catch (err) {
     next(err);
   }

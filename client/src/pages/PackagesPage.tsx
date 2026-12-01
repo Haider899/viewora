@@ -309,6 +309,14 @@ export const PackagesPage: React.FC<PackagesProps> = ({
                         {pkg.referralRateRange || '5%–15%'}
                       </span>
                     </div>
+                    {Number(pkg.dailyBonusPercent || 0) > 0 && (
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-500">Daily Bonus</span>
+                        <span className="font-extrabold status-money-in tabular-nums">
+                          {Number(pkg.dailyBonusPercent).toFixed(2)}% / day
+                        </span>
+                      </div>
+                    )}
                   </div>
 
                   <ul className="space-y-1.5 pt-0.5">

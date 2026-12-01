@@ -104,6 +104,15 @@ export class AuthController {
     }
   }
 
+  static async refreshToken(req: Request, res: Response, next: NextFunction) {
+    try {
+      const result = await AuthService.refreshSession(req.user!.userId);
+      res.json({ success: true, data: result });
+    } catch (err) {
+      next(err);
+    }
+  }
+
   static async changePassword(req: Request, res: Response, next: NextFunction) {
     try {
       const result = await AuthService.changePassword(

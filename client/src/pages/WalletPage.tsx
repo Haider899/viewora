@@ -23,6 +23,11 @@ import {
   ChevronRight,
   Receipt,
   ShieldCheck,
+  ExternalLink,
+  MessageCircle,
+  Send,
+  Globe,
+  Megaphone,
 } from 'lucide-react';
 
 interface WalletPageProps {
@@ -30,7 +35,15 @@ interface WalletPageProps {
   referralRank?: string;
 }
 
-export const WalletPage: React.FC<WalletPageProps> = ({ navigate, referralRank = 'New' }) => {
+interface CommunityButtonItem {
+  id: string;
+  name: string;
+  url: string;
+  icon: string;
+  enabled: boolean;
+}
+
+export const WalletPage: React.FC<WalletPageProps> = ({ navigate, referralRank = 'New Member' }) => {
   const { wallet, walletLoaded, refreshWallet } = useAuth();
 
   const [videos, setVideos] = useState<Video[]>([]);
@@ -38,18 +51,20 @@ export const WalletPage: React.FC<WalletPageProps> = ({ navigate, referralRank =
   const [activePurchase, setActivePurchase] = useState<PackagePurchase | null>(null);
   const [entries, setEntries] = useState<LedgerEntryItem[]>([]);
   const [refSummary, setRefSummary] = useState<any>(null);
+  const [communityButtons, setCommunityButtons] = useState<CommunityButtonItem[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     let mounted = true;
     const loadAll = async () => {
       try {
-        const [vidRes, pkgRes, actRes, txRes, refRes] = await Promise.all([
+        const [vidRes, pkgRes, actRes, txRes, refRes, commRes] = await Promise.all([
           api.getVideos(),
           api.getPackages(),
           api.getMyActivePackage(),
           api.getTransactions(1, 20),
           api.getReferralSummary().catch(() => ({ success: false, data: null })),
+          api.getCommunityButtons().catch(() => ({ success: false, data: [] })),
         ]);
         if (!mounted) return;
         if (vidRes.success && Array.isArray(vidRes.data)) setVideos(vidRes.data);
@@ -57,6 +72,11 @@ export const WalletPage: React.FC<WalletPageProps> = ({ navigate, referralRank =
         if (actRes.success && actRes.data) setActivePurchase(actRes.data);
         if (txRes.success && txRes.data) setEntries(txRes.data.entries || []);
         if (refRes.success && refRes.data) setRefSummary(refRes.data);
+        if (commRes.success && Array.isArray(commRes.data)) {
+          setCommunityButtons(
+            commRes.data.filter((b: any) => b && b.enabled && typeof b.url === 'string' && b.url.trim().length > 0)
+          );
+        }
       } catch {
         // silent
       } finally {
@@ -92,7 +112,7 @@ export const WalletPage: React.FC<WalletPageProps> = ({ navigate, referralRank =
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1">
             <div className="text-[11px] font-extrabold uppercase tracking-wider text-orange-700">
-              Your Withdrawable Earnings (USD)
+              My Earnings — Withdrawable Balance (USD)
             </div>
             <div className="text-3xl sm:text-4xl font-black text-slate-900 tabular-nums tracking-tight">
               {walletLoaded ? (
@@ -102,7 +122,7 @@ export const WalletPage: React.FC<WalletPageProps> = ({ navigate, referralRank =
               )}
             </div>
             <p className="text-[11px] text-slate-500">
-              Earned from watching ads, referrals &amp; bonuses · 95% of advertiser ad revenue shared with members (Halal).
+              All earned money (Video Ads, Referrals &amp; Bonuses) combined in one withdrawable balance · 95% halal ad-revenue share.
             </p>
           </div>
 
@@ -411,9 +431,11 @@ export const WalletPage: React.FC<WalletPageProps> = ({ navigate, referralRank =
           </div>
         ) : (
           <div className="grid grid-cols-2 lg:grid-cols-3 gap-3.5 sm:gap-4">
-            {videos.map((video) => {
+            {videos.map((video, idx) => {
               const isUnlocked = Boolean(video.hasAccess);
               const isClaimedThisCycle = Boolean(video.hasClaimedReward);
+              const limitReached = Boolean(video.dailyLimitReached) && !isClaimedThisCycle;
+              const orderBadge = `#${video.orderIndex || idx + 1}`;
 
               if (!isUnlocked) {
                 // Rule 6 & Rule 9: Locked video card is DARK GREY & DIMMED, names unlocking package, clicks DIRECTLY to buy that package!
@@ -437,12 +459,9 @@ export const WalletPage: React.FC<WalletPageProps> = ({ navigate, referralRank =
                         <span className="text-[11px] font-extrabold text-white leading-tight">
                           Locked · {video.minPackageTier} Plan
                         </span>
-                        <span className="text-[10px] text-slate-300 font-semibold">
-                          {(video.minAccountLevel || 'LEVEL_1').replace('_', ' ')} Required
-                        </span>
                       </div>
                       <span className="absolute top-2 left-2 text-[10px] font-extrabold px-2 py-0.5 rounded bg-white/95 text-slate-900 shadow-xs">
-                        {(video.minAccountLevel || 'LEVEL_1').replace('_', ' ')} · {video.minPackageTier}
+                        {orderBadge} · {video.minPackageTier}
                       </span>
                       <span className="absolute top-2 right-2 text-[10px] font-bold px-2 py-0.5 rounded bg-slate-950/85 text-slate-300 tabular-nums">
                         {formatDurationMMSS(video.durationSeconds)}
@@ -462,7 +481,7 @@ export const WalletPage: React.FC<WalletPageProps> = ({ navigate, referralRank =
                           e.stopPropagation();
                           navigate('packages', { autoSelectTier: video.minPackageTier });
                         }}
-                        className="w-full py-2 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-[11px] font-bold flex items-center justify-center gap-1.5 shadow-xs transition-colors cursor-pointer"
+                        className="btn-primary w-full !h-9 !text-[11px]"
                       >
                         <Lock className="w-3 h-3" />
                         <span>Unlock {video.minPackageTier}</span>
@@ -481,13 +500,13 @@ export const WalletPage: React.FC<WalletPageProps> = ({ navigate, referralRank =
                     <img
                       src={video.thumbnailUrl}
                       alt={video.title}
-                      className={`w-full h-full object-cover ${isClaimedThisCycle ? 'opacity-65 grayscale-[40%]' : ''}`}
+                      className={`w-full h-full object-cover ${isClaimedThisCycle || limitReached ? 'opacity-65 grayscale-[40%]' : ''}`}
                       loading="lazy"
                     />
                     <div className="absolute inset-0 bg-gradient-to-t from-slate-950/75 via-transparent to-transparent" />
 
                     <span className="absolute top-2 left-2 text-[10px] font-extrabold px-2 py-0.5 rounded bg-white/95 text-slate-900 shadow-xs">
-                      {(video.minAccountLevel || 'LEVEL_1').replace('_', ' ')} · {video.minPackageTier}
+                      {orderBadge} · {video.minPackageTier}
                     </span>
                     <span className="absolute top-2 right-2 text-[10px] font-bold px-2 py-0.5 rounded bg-slate-950/80 text-white flex items-center gap-1 tabular-nums">
                       <Clock className="w-2.5 h-2.5" />
@@ -495,7 +514,7 @@ export const WalletPage: React.FC<WalletPageProps> = ({ navigate, referralRank =
                     </span>
 
                     {isClaimedThisCycle && (
-                      <div className="absolute bottom-2 left-2 text-[10px] font-bold text-white bg-emerald-600 px-2 py-0.5 rounded flex items-center gap-1">
+                      <div className="absolute bottom-2 left-2 text-[10px] font-bold px-2 py-0.5 rounded flex items-center gap-1 status-success-solid">
                         <CheckCircle2 className="w-3 h-3" />
                         Claimed
                       </div>
@@ -508,12 +527,9 @@ export const WalletPage: React.FC<WalletPageProps> = ({ navigate, referralRank =
 
                   <div className="p-3 flex-1 flex flex-col justify-between gap-2.5">
                     <div>
-                      <h3 className="text-xs font-extrabold text-slate-900 line-clamp-1">
+                      <h3 className="text-xs font-extrabold text-slate-900 line-clamp-2">
                         {video.title}
                       </h3>
-                      <p className="text-[10px] text-slate-500 line-clamp-1 mt-0.5">
-                        {video.category}
-                      </p>
                     </div>
 
                     {isClaimedThisCycle ? (
@@ -525,6 +541,15 @@ export const WalletPage: React.FC<WalletPageProps> = ({ navigate, referralRank =
                       >
                         <CheckCircle2 className="w-3.5 h-3.5" />
                         <span>Claimed (Next 8 PM)</span>
+                      </button>
+                    ) : limitReached ? (
+                      <button
+                        type="button"
+                        disabled
+                        className="w-full h-9 rounded-xl bg-slate-200 text-slate-600 text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-not-allowed"
+                      >
+                        <Lock className="w-3.5 h-3.5" />
+                        <span>Daily Limit Reached</span>
                       </button>
                     ) : (
                       // Rule 7: Every watch button reads "Watch Ads"
@@ -544,6 +569,50 @@ export const WalletPage: React.FC<WalletPageProps> = ({ navigate, referralRank =
           </div>
         )}
       </section>
+
+      {/* Item #32: Community Buttons (2–5 Admin-managed links) right after Video Ads section! */}
+      {communityButtons.length > 0 && (
+        <section className="card-white p-4 sm:p-5 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-extrabold text-slate-900">Join Our Official Community</h3>
+              <p className="text-[11px] text-slate-500">
+                Stay updated with announcements, payout proof, and member support channels.
+              </p>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+            {communityButtons.slice(0, 5).map((btn) => {
+              const iconKey = String(btn.icon || '').toLowerCase();
+              const IconEl =
+                iconKey.includes('whatsapp') || iconKey.includes('chat')
+                  ? MessageCircle
+                  : iconKey.includes('telegram') || iconKey.includes('send')
+                  ? Send
+                  : iconKey.includes('channel') || iconKey.includes('mega')
+                  ? Megaphone
+                  : Globe;
+              return (
+                <a
+                  key={btn.id}
+                  href={btn.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="p-3 rounded-xl bg-orange-50/70 hover:bg-orange-100/70 border border-orange-200 flex items-center justify-between gap-2.5 transition-colors"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="w-8 h-8 rounded-lg bg-orange-600 text-white flex items-center justify-center shrink-0">
+                      <IconEl className="w-4 h-4" />
+                    </span>
+                    <span className="text-xs font-extrabold text-slate-900 truncate">{btn.name}</span>
+                  </div>
+                  <ExternalLink className="w-3.5 h-3.5 text-orange-600 shrink-0" />
+                </a>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* 5. RECENT ACTIVITY: Last 5 Entries + "View All" Button (Part 2 #5) */}
       <section className="card-white overflow-hidden">

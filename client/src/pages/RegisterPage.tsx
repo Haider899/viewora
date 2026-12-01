@@ -73,11 +73,21 @@ export const RegisterPage: React.FC<RegisterProps> = ({ navigate }) => {
   useEffect(() => {
     const urlParams = new URLSearchParams(window.location.search);
     const refFromUrl = urlParams.get('ref')?.trim();
+    if (refFromUrl) {
+      // Item #13: Most recent referral link opened ALWAYS wins and overwrites any earlier code
+      const clean = refFromUrl.toUpperCase();
+      try {
+        sessionStorage.setItem('uads_pending_ref', clean);
+      } catch {}
+      setReferralCode(clean);
+      setHasUrlReferral(true);
+      return;
+    }
     let refFromSession = '';
     try {
       refFromSession = sessionStorage.getItem('uads_pending_ref') || '';
     } catch {}
-    const resolved = (refFromUrl || refFromSession).trim().toUpperCase();
+    const resolved = refFromSession.trim().toUpperCase();
     if (resolved) {
       setReferralCode(resolved);
       setHasUrlReferral(true);

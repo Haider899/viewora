@@ -73,24 +73,49 @@ export class PackageService {
       const isUpgrade = Boolean(activePurchase && pkg.priceCents > currentPriceCents);
       const upgradeDiffCents = isUpgrade ? Math.max(0, pkg.priceCents - currentPriceCents) : pkg.priceCents;
 
-      const pos1Rate = refConfig?.commissionRates?.pos1 ?? 5;
-      const pos5Rate = refConfig?.commissionRates?.pos5 ?? 15;
+      const ratesObj = refConfig?.commissionRates || {};
+      const allRateNums = Object.values(ratesObj)
+        .map((v: any) => Number(v))
+        .filter((n) => Number.isFinite(n) && n > 0);
+      const minRate = allRateNums.length > 0 ? Math.min(...allRateNums) : 5;
+      const maxRate = allRateNums.length > 0 ? Math.max(...allRateNums) : 15;
+      const dynamicReferralRange = minRate === maxRate ? `${minRate}%` : `${minRate}%–${maxRate}%`;
       let parsedFeatures: string[] = [];
       try {
         const arr = JSON.parse(pkg.features || '[]');
         if (Array.isArray(arr)) parsedFeatures = arr.filter((x) => typeof x === 'string' && x.trim().length > 0);
       } catch {}
+      let parsedVideoRewardPercents: Record<string, number> = {};
+      try {
+        const obj = JSON.parse((pkg as any).videoRewardPercents || '{}');
+        if (obj && typeof obj === 'object') parsedVideoRewardPercents = obj;
+      } catch {}
+
+      // Item #6: If Super Admin configured per-video % of package price for this plan, derive display reward from it
+      const configuredPctVals = Object.values(parsedVideoRewardPercents)
+        .map((v) => Number(v))
+        .filter((n) => Number.isFinite(n) && n > 0);
+      const effectivePerVideoCents =
+        configuredPctVals.length > 0
+          ? Math.max(1, Math.round((pkg.priceCents * configuredPctVals[0]) / 100))
+          : perVideoRewardCents;
 
       return {
         ...pkg,
         levelKey,
         levelLabel: (pkg as any).levelLabel || levelKey.replace('_', ' '),
         validityLabel: (pkg as any).validityLabel || 'Lifetime',
+        dailyBonusPercent: Number((pkg as any).dailyBonusPercent ?? 0),
+        videoRewardPercentsMap: parsedVideoRewardPercents,
         isLifetime: true,
-        perVideoRewardCents,
+        perVideoRewardCents: effectivePerVideoCents,
         // S9: Honor the Admin's exact configured videoLimit (e.g. 15 ads shows 15 ads, never capped at 10!)
         unlockedAdsCount: pkg.videoLimit,
-        referralRateRange: (pkg as any).referralRateLabel || `${pos1Rate}%–${pos5Rate}%`,
+        // Item #9: Always sync commission range with Admin position-rate table unless custom non-legacy label set
+        referralRateRange:
+          (pkg as any).referralRateLabel && (pkg as any).referralRateLabel !== '5%–15%'
+            ? (pkg as any).referralRateLabel
+            : dynamicReferralRange,
         featuresList: parsedFeatures,
         isCurrentPlan,
         isOwnedOrLower,
@@ -284,6 +309,37 @@ export class PackageService {
         );
       }
 
+      // Item #8: Determine how much of this purchase was paid with admin-given Credit/Bonus vs member's own deposits/earnings
+      const buyerRecord = await tx.user.findUnique({
+        where: { id: userId },
+        select: { adminCreditCents: true, adminBonusCents: true },
+      });
+      const currentAdminCredit = Math.max(0, buyerRecord?.adminCreditCents ?? 0);
+      const currentAdminBonus = Math.max(0, buyerRecord?.adminBonusCents ?? 0);
+
+      // Own deposited credit in USER_AVAILABLE = total minus admin-given credit
+      const ownDepositCreditBefore = Math.max(0, subAccount.balanceCents - currentAdminCredit);
+      const subFromOwn = Math.min(breakdown.subscriptionCreditCents, ownDepositCreditBefore);
+      const subFromAdmin = Math.max(0, breakdown.subscriptionCreditCents - subFromOwn);
+
+      // Own earned bonuses in USER_OTHER_REWARDS = total minus admin-given bonus
+      const ownBonusBefore = Math.max(0, bonusAccount.balanceCents - currentAdminBonus);
+      const bonusFromOwn = Math.min(breakdown.bonusesCents, ownBonusBefore);
+      const bonusFromAdmin = Math.max(0, breakdown.bonusesCents - bonusFromOwn);
+
+      const paidFromAdminCreditCents = subFromAdmin + bonusFromAdmin;
+      const paidFromOwnFundsCents = Math.max(0, amountToDeductCents - paidFromAdminCreditCents);
+
+      if (subFromAdmin > 0 || bonusFromAdmin > 0) {
+        await tx.user.update({
+          where: { id: userId },
+          data: {
+            adminCreditCents: Math.max(0, currentAdminCredit - subFromAdmin),
+            adminBonusCents: Math.max(0, currentAdminBonus - bonusFromAdmin),
+          },
+        });
+      }
+
       // Mark previous active package as UPGRADED
       if (isUpgrade && activePurchase) {
         await tx.packagePurchase.update({
@@ -292,12 +348,18 @@ export class PackageService {
         });
       }
 
+      const priorPurchaseCount = await tx.packagePurchase.count({ where: { userId } });
+      const purchaseNumber = priorPurchaseCount + 1;
+
       const newPurchase = await tx.packagePurchase.create({
         data: {
           userId,
           packageId: pkg.id,
           packageName: pkg.name,
           priceCentsPaid: pkg.priceCents, // Record full tier value so future upgrades compute difference accurately
+          paidFromAdminCreditCents,
+          paidFromOwnFundsCents,
+          purchaseNumber,
           currency: chosenCurrency,
           videoLimitGranted: pkg.videoLimit,
           status: 'ACTIVE',
@@ -313,12 +375,17 @@ export class PackageService {
         },
       });
 
-      // Part 3 & Part 4: Qualify referral, evaluate milestones, & pay first-transaction commission if enabled
+      // Item #8 & #45: Qualify referral, evaluate milestones, & pay sponsor commission ONLY on own-funded portion (1st/2nd/3rd purchase)
       await ReferralService.markReferralQualifiedOnPurchase(
         userId,
         amountToDeductCents,
         tx,
-        revenueEvent.id
+        revenueEvent.id,
+        {
+          ownFundsCents: paidFromOwnFundsCents,
+          adminFundedCents: paidFromAdminCreditCents,
+          purchaseNumber,
+        }
       );
 
       return newPurchase;
@@ -361,7 +428,7 @@ export class PackageService {
     };
   }
 
-  // Admin package CRUD management (S8 & S9: Full A-to-Z editable package card fields)
+  // Admin package CRUD management (S8 & S9 + Item #6 & #7: dailyBonusPercent & per-video reward %)
   static async createPackage(adminId: string, data: {
     name: string;
     priceCents: number;
@@ -371,6 +438,8 @@ export class PackageService {
     validityLabel?: string;
     levelLabel?: string;
     customRewardCents?: number | null;
+    dailyBonusPercent?: number;
+    videoRewardPercents?: Record<string, number>;
     referralRateLabel?: string;
     features?: string[];
     isActive?: boolean;
@@ -389,6 +458,8 @@ export class PackageService {
           data.customRewardCents !== undefined && data.customRewardCents !== null && Number(data.customRewardCents) > 0
             ? Math.round(Number(data.customRewardCents))
             : null,
+        dailyBonusPercent: Math.max(0, Number(data.dailyBonusPercent ?? 0) || 0),
+        videoRewardPercents: data.videoRewardPercents ? JSON.stringify(data.videoRewardPercents) : null,
         referralRateLabel: data.referralRateLabel?.trim() || null,
         features: JSON.stringify(data.features || []),
         isActive: data.isActive !== undefined ? data.isActive : true,
@@ -401,7 +472,7 @@ export class PackageService {
         action: 'CREATE_PACKAGE',
         resourceType: 'Package',
         resourceId: created.id,
-        details: JSON.stringify({ name: created.name, priceCents: created.priceCents, videoLimit: created.videoLimit }),
+        details: JSON.stringify({ name: created.name, priceCents: created.priceCents, videoLimit: created.videoLimit, dailyBonusPercent: created.dailyBonusPercent }),
       },
     });
 
@@ -417,6 +488,8 @@ export class PackageService {
     validityLabel: string;
     levelLabel: string;
     customRewardCents: number | null;
+    dailyBonusPercent: number;
+    videoRewardPercents: Record<string, number>;
     referralRateLabel: string;
     features: string[];
     isActive: boolean;
@@ -430,6 +503,12 @@ export class PackageService {
         data.customRewardCents !== null && data.customRewardCents !== undefined && Number(data.customRewardCents) > 0
           ? Math.round(Number(data.customRewardCents))
           : null;
+    }
+    if ('dailyBonusPercent' in data) {
+      updateData.dailyBonusPercent = Math.max(0, Number(data.dailyBonusPercent ?? 0) || 0);
+    }
+    if (data.videoRewardPercents && typeof data.videoRewardPercents === 'object') {
+      updateData.videoRewardPercents = JSON.stringify(data.videoRewardPercents);
     }
 
     const updated = await prisma.package.update({
@@ -448,6 +527,41 @@ export class PackageService {
     });
 
     return updated;
+  }
+
+  /** Item #6: Super Admin-only per-plan, per-video reward % matrix update */
+  static async updateVideoRewardMatrix(
+    superAdminId: string,
+    matrix: Record<string, Record<string, number>>
+  ) {
+    const results: any[] = [];
+    for (const [packageId, videoMap] of Object.entries(matrix || {})) {
+      if (!videoMap || typeof videoMap !== 'object') continue;
+      const sanitized: Record<string, number> = {};
+      for (const [vidId, pct] of Object.entries(videoMap)) {
+        const num = Number(pct);
+        if (Number.isFinite(num) && num >= 0 && num <= 100) {
+          sanitized[vidId] = num;
+        }
+      }
+      const updated = await prisma.package.update({
+        where: { id: packageId },
+        data: { videoRewardPercents: JSON.stringify(sanitized) },
+        select: { id: true, name: true, priceCents: true, videoRewardPercents: true },
+      }).catch(() => null);
+      if (updated) results.push(updated);
+    }
+
+    await prisma.auditLog.create({
+      data: {
+        userId: superAdminId,
+        action: 'UPDATE_VIDEO_REWARD_MATRIX',
+        resourceType: 'Package',
+        details: JSON.stringify({ updatedPlans: results.length }),
+      },
+    });
+
+    return results;
   }
 
   static async deletePackage(adminId: string, id: string) {
@@ -477,5 +591,89 @@ export class PackageService {
       },
     });
     return deleted;
+  }
+
+  /**
+   * Item #7: Per-Package Daily Bonus % Settlement!
+   * For every ACTIVE package holder whose package has dailyBonusPercent > 0,
+   * credits (pkg.priceCents * dailyBonusPercent / 100) once per 24h cycle into USER_OTHER_REWARDS
+   * (part of unified "My Earnings") with strict idempotency per (userId, cycleKey).
+   */
+  static async settlePackageDailyBonuses(adminId?: string) {
+    const resetHour = await AccountLevelService.getDailyResetHour();
+    const cycle = AccountLevelService.getDailyWindow(resetHour);
+
+    const activePurchases = await prisma.packagePurchase.findMany({
+      where: {
+        status: 'ACTIVE',
+        user: { status: 'ACTIVE' },
+        package: { dailyBonusPercent: { gt: 0 } },
+      },
+      include: {
+        package: true,
+        user: { select: { id: true, fullName: true, email: true } },
+      },
+    });
+
+    let settledCount = 0;
+    let totalCreditedCents = 0;
+
+    for (const p of activePurchases) {
+      const pct = Number((p.package as any)?.dailyBonusPercent ?? 0);
+      if (pct <= 0) continue;
+      const bonusCents = Math.max(1, Math.round((p.package.priceCents * pct) / 100));
+      const ref = `PKG-DAILY-${cycle.cycleKey}-${p.userId.slice(0, 8)}`;
+
+      const existing = await prisma.ledgerTransaction.findUnique({ where: { reference: ref } });
+      if (existing) continue;
+
+      await prisma.$transaction(async (tx) => {
+        const userBonusAcc = await LedgerService.getOrCreateAccount(
+          tx,
+          AccountType.USER_OTHER_REWARDS,
+          Currency.USD,
+          p.userId
+        );
+        const sysExpenseAcc = await LedgerService.getOrCreateAccount(
+          tx,
+          AccountType.SYSTEM_EXPENSE_REWARDS,
+          Currency.USD,
+          null
+        );
+
+        await LedgerService.postTransaction(
+          {
+            reference: ref,
+            transactionType: LedgerTransactionType.DAILY_BONUS,
+            currency: Currency.USD,
+            description: `Daily Package Bonus (${pct}% of ${p.package.name} $${(p.package.priceCents / 100).toFixed(2)}): +$${(bonusCents / 100).toFixed(2)} USD`,
+            postedById: adminId || 'SYSTEM',
+            entries: [
+              { accountId: sysExpenseAcc.id, entryType: EntryType.DEBIT, amountCents: bonusCents },
+              { accountId: userBonusAcc.id, entryType: EntryType.CREDIT, amountCents: bonusCents },
+            ],
+          },
+          tx
+        );
+      });
+
+      await NotificationService.send({
+        userId: p.userId,
+        eventKey: 'rewardCredited',
+        title: `Daily Package Bonus Credited (+$${(bonusCents / 100).toFixed(2)})`,
+        message: `Your ${p.package.name} plan's ${pct}% daily bonus of $${(bonusCents / 100).toFixed(2)} USD has been credited to My Earnings.`,
+        type: 'SUCCESS',
+      }).catch(() => {});
+
+      settledCount++;
+      totalCreditedCents += bonusCents;
+    }
+
+    return {
+      cycleKey: cycle.cycleKey,
+      settledCount,
+      totalCreditedCents,
+      totalCreditedUSD: (totalCreditedCents / 100).toFixed(2),
+    };
   }
 }

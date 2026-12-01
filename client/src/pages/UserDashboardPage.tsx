@@ -112,6 +112,34 @@ export const UserDashboardPage: React.FC = () => {
   const [companyInfoOpen, setCompanyInfoOpen] = useState(false);
 
   const topBarRef = useRef<HTMLDivElement>(null);
+  const seenUnreadDmIdsRef = useRef<Set<string>>(new Set());
+
+  // Item #48: Play a distinct 4–5 second Web Audio chime when a NEW Admin Direct Message arrives
+  const playDirectMessageRing = () => {
+    try {
+      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const notes = [880, 1174.66, 880, 1174.66, 1318.5, 1174.66, 880, 1318.5];
+      notes.forEach((freq, i) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.value = freq;
+        const start = ctx.currentTime + i * 0.55;
+        gain.gain.setValueAtTime(0.001, start);
+        gain.gain.exponentialRampToValueAtTime(0.16, start + 0.05);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.45);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(start);
+        osc.stop(start + 0.48);
+      });
+      setTimeout(() => ctx.close().catch(() => {}), 5200);
+    } catch {
+      // Browser autoplay policy fallback — persistent visual banner always displays!
+    }
+  };
 
   // Close dropdowns on outside click or Escape
   useEffect(() => {
@@ -152,7 +180,16 @@ export const UserDashboardPage: React.FC = () => {
       let dmUnread = 0;
       if (dmRes.success && Array.isArray(dmRes.data)) {
         setDirectMessages(dmRes.data);
-        dmUnread = dmRes.data.filter((m: AdminDirectMessageItem) => !m.isRead).length;
+        const unreadDms = dmRes.data.filter((m: AdminDirectMessageItem) => !m.isRead);
+        dmUnread = unreadDms.length;
+        // Item #48: Ring for 4–5 seconds whenever a brand new unread Admin Direct Message arrives!
+        const hasBrandNewUnread = unreadDms.some(
+          (m: AdminDirectMessageItem) => !seenUnreadDmIdsRef.current.has(m.id)
+        );
+        if (hasBrandNewUnread) {
+          unreadDms.forEach((m: AdminDirectMessageItem) => seenUnreadDmIdsRef.current.add(m.id));
+          playDirectMessageRing();
+        }
       }
       setUnreadCount(notifUnread + dmUnread);
     } catch {
@@ -813,6 +850,40 @@ export const UserDashboardPage: React.FC = () => {
             </div>
           </div>
         </header>
+
+        {/* Item #48: Persistent Unread Admin Direct Message Alert Banner (NEVER auto-dismisses until member opens it!) */}
+        {directMessages.some((m) => !m.isRead) && (
+          <div className="w-full max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 pt-4 space-y-2">
+            {directMessages
+              .filter((m) => !m.isRead)
+              .map((dm) => (
+                <div
+                  key={dm.id}
+                  className="p-4 rounded-2xl bg-orange-50 border-2 border-orange-400 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex items-center gap-2 text-xs font-extrabold text-orange-800 uppercase tracking-wider">
+                      <span className="w-2.5 h-2.5 rounded-full bg-orange-600 animate-pulse shrink-0" />
+                      <span>New Direct Message from U-Ads Administration</span>
+                    </div>
+                    <div className="text-sm font-black text-slate-900 truncate">{dm.subject}</div>
+                    <p className="text-xs text-slate-700 line-clamp-2">{dm.message}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      setViewingDirectMsg(dm);
+                      await api.markDirectMessageRead(dm.id).catch(() => {});
+                      loadNotifications();
+                    }}
+                    className="btn-primary !h-9 !px-4 shrink-0"
+                  >
+                    Open &amp; Read Message
+                  </button>
+                </div>
+              ))}
+          </div>
+        )}
 
         {/* MAIN PAGE CONTENT (key={activeTab} ensures smooth 200ms fade/slide on every page transition #16) */}
         <main

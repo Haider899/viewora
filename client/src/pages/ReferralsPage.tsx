@@ -34,8 +34,9 @@ const DEFAULT_POSITIONS = [
 
 export const ReferralsPage: React.FC<ReferralsProps> = () => {
   const { user } = useAuth();
-  const { referralBannerImageUrl } = useTheme();
+  const { theme, referralBannerImageUrl } = useTheme();
   const { showToast } = useToast();
+  const isOrangeTheme = theme === 'orange';
 
   const [data, setData] = useState<any>(null);
   const [rankProgress, setRankProgress] = useState<ReferralRankProgress | null>(null);
@@ -68,31 +69,48 @@ export const ReferralsPage: React.FC<ReferralsProps> = () => {
     setTimeout(() => setCopiedType(null), 2000);
   };
 
+  // Item #9: Read ALL admin-configured commission tiers dynamically (1st..5th, 6-10, 11-100, 101-500, 501+)
   const dynamicPositions = (() => {
     const cfg = data?.referralConfig;
     if (cfg?.commissionRates) {
       const r = cfg.commissionRates;
-      return [
+      const tiers = [
         { label: '1st Referral', ratePercent: Number(r.pos1 ?? 5), minPos: 1, maxPos: 1 },
         { label: '2nd Referral', ratePercent: Number(r.pos2 ?? 7), minPos: 2, maxPos: 2 },
         { label: '3rd Referral', ratePercent: Number(r.pos3 ?? 10), minPos: 3, maxPos: 3 },
         { label: '4th Referral', ratePercent: Number(r.pos4 ?? 12), minPos: 4, maxPos: 4 },
-        { label: '5th+ Referrals', ratePercent: Number(r.pos5 ?? 15), minPos: 5, maxPos: 999999 },
+        { label: '5th Referral', ratePercent: Number(r.pos5 ?? 15), minPos: 5, maxPos: 5 },
       ];
+      if (r.pos6_10 !== undefined && Number(r.pos6_10) > 0) {
+        tiers.push({ label: '6th–10th', ratePercent: Number(r.pos6_10), minPos: 6, maxPos: 10 });
+      }
+      if (r.pos11_100 !== undefined && Number(r.pos11_100) > 0) {
+        tiers.push({ label: '11th–100th', ratePercent: Number(r.pos11_100), minPos: 11, maxPos: 100 });
+      }
+      if (r.pos101_500 !== undefined && Number(r.pos101_500) > 0) {
+        tiers.push({ label: '101st–500th', ratePercent: Number(r.pos101_500), minPos: 101, maxPos: 500 });
+      }
+      if (r.pos501Plus !== undefined && Number(r.pos501Plus) > 0) {
+        tiers.push({ label: '501st+', ratePercent: Number(r.pos501Plus), minPos: 501, maxPos: 999999 });
+      } else {
+        tiers[tiers.length - 1].maxPos = 999999;
+      }
+      return tiers;
     }
     return DEFAULT_POSITIONS;
   })();
 
+  // Item #12: Canonical rank names everywhere (New Member, Gold, Platinum, Diamond, Rank 4, Rank 5)
   const documentedRanks = (() => {
     const cfg = data?.referralConfig;
     if (Array.isArray(cfg?.ranks) && cfg.ranks.length > 0) return cfg.ranks;
     return [
-      { key: 'NEW', name: 'New', minQualified: 0, maxQualified: 0, milestoneAt: 0, milestoneRewardUSD: 0 },
+      { key: 'NEW', name: 'New Member', minQualified: 0, maxQualified: 0, milestoneAt: 0, milestoneRewardUSD: 0 },
       { key: 'GOLD', name: 'Gold', minQualified: 1, maxQualified: 5, milestoneAt: 5, milestoneRewardUSD: 20 },
       { key: 'PLATINUM', name: 'Platinum', minQualified: 6, maxQualified: 10, milestoneAt: 10, milestoneRewardUSD: 100 },
       { key: 'DIAMOND', name: 'Diamond', minQualified: 11, maxQualified: 100, milestoneAt: 100, milestoneRewardUSD: 500 },
-      { key: 'RANK_4', name: 'Emerald', minQualified: 101, maxQualified: 500, milestoneAt: 500, milestoneRewardUSD: 1000 },
-      { key: 'RANK_5', name: 'Ambassador', minQualified: 501, maxQualified: 10000, milestoneAt: 1000, milestoneRewardUSD: 2500 },
+      { key: 'RANK_4', name: 'Rank 4', minQualified: 101, maxQualified: 500, milestoneAt: 500, milestoneRewardUSD: 1000 },
+      { key: 'RANK_5', name: 'Rank 5', minQualified: 501, maxQualified: 10000, milestoneAt: 1000, milestoneRewardUSD: 2500 },
     ];
   })();
 
@@ -160,17 +178,33 @@ export const ReferralsPage: React.FC<ReferralsProps> = () => {
         </div>
       )}
 
-      {/* Unified Single-Truth Rank Progress Card */}
-      <div className="rounded-2xl bg-gradient-to-br from-slate-900 via-slate-900 to-emerald-950 text-white p-6 shadow-md border border-slate-800 space-y-5">
+      {/* Item #38: Unified Single-Truth Rank Progress Card — follows active Orange / Green theme! */}
+      <div
+        className={`rounded-2xl text-white p-6 shadow-md border space-y-5 ${
+          isOrangeTheme
+            ? 'bg-gradient-to-br from-slate-900 via-slate-900 to-orange-950 border-orange-900/60'
+            : 'bg-gradient-to-br from-slate-900 via-slate-900 to-emerald-950 border-slate-800'
+        }`}
+      >
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1">
-            <div className="flex items-center gap-2 text-xs font-semibold text-emerald-300">
+            <div
+              className={`flex items-center gap-2 text-xs font-semibold ${
+                isOrangeTheme ? 'text-orange-300' : 'text-emerald-300'
+              }`}
+            >
               <Award className="w-4 h-4" />
               <span>Current Referral Rank</span>
             </div>
             <div className="flex items-center gap-2.5">
               <h2 className="text-3xl font-black tracking-tight">{currentRankObj.name}</h2>
-              <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">
+              <span
+                className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${
+                  isOrangeTheme
+                    ? 'bg-orange-500/20 text-orange-300 border-orange-400/30'
+                    : 'bg-emerald-500/20 text-emerald-300 border-emerald-400/30'
+                }`}
+              >
                 Active
               </span>
             </div>
@@ -178,7 +212,11 @@ export const ReferralsPage: React.FC<ReferralsProps> = () => {
 
           {nextMilestoneRank && (
             <div className="px-4 py-3 rounded-xl bg-white/10 border border-white/10 flex items-center gap-3">
-              <Gift className="w-6 h-6 text-emerald-300 shrink-0" />
+              <Gift
+                className={`w-6 h-6 shrink-0 ${
+                  isOrangeTheme ? 'text-orange-300' : 'text-emerald-300'
+                }`}
+              />
               <div>
                 <div className="text-[10px] uppercase tracking-wider text-slate-300 font-bold">
                   Next Milestone Bonus
@@ -201,13 +239,19 @@ export const ReferralsPage: React.FC<ReferralsProps> = () => {
                   } needed`
                 : 'All rank milestones achieved!'}
             </span>
-            <span className="text-emerald-300 tabular-nums">
+            <span
+              className={`tabular-nums ${
+                isOrangeTheme ? 'text-orange-300' : 'text-emerald-300'
+              }`}
+            >
               {qualifiedCount} / {nextTargetCount} qualified ({progressPercent}%)
             </span>
           </div>
           <div className="w-full h-2.5 rounded-full bg-white/10 overflow-hidden">
             <div
-              className="h-full rounded-full bg-emerald-400 transition-all duration-300"
+              className={`h-full rounded-full transition-all duration-300 ${
+                isOrangeTheme ? 'bg-orange-400' : 'bg-emerald-400'
+              }`}
               style={{ width: `${progressPercent}%` }}
             />
           </div>
@@ -229,7 +273,9 @@ export const ReferralsPage: React.FC<ReferralsProps> = () => {
                 key={rk.key || rk.name}
                 className={`p-3 rounded-xl border text-left space-y-1 ${
                   isInProgress
-                    ? 'bg-emerald-500/20 border-emerald-400/50 text-white'
+                    ? isOrangeTheme
+                      ? 'bg-orange-500/20 border-orange-400/50 text-white'
+                      : 'bg-emerald-500/20 border-emerald-400/50 text-white'
                     : isAchieved
                     ? 'bg-white/10 border-white/20 text-white'
                     : 'bg-white/5 border-white/10 text-slate-300'
@@ -250,7 +296,11 @@ export const ReferralsPage: React.FC<ReferralsProps> = () => {
                     ? '0 qualified'
                     : `${rk.minQualified}–${rk.maxQualified.toLocaleString()} qual.`}
                 </div>
-                <div className="text-[10px] font-bold text-emerald-300">
+                <div
+                  className={`text-[10px] font-bold ${
+                    isOrangeTheme ? 'text-orange-300' : 'text-emerald-300'
+                  }`}
+                >
                   {rk.milestoneRewardUSD > 0 ? `+$${rk.milestoneRewardUSD} at ${rk.milestoneAt} · ${statusLabel}` : statusLabel}
                 </div>
               </div>
@@ -514,26 +564,50 @@ export const ReferralsPage: React.FC<ReferralsProps> = () => {
           </div>
         ) : (
           <div className="divide-y divide-slate-100">
-            {data.commissions.map((comm: any) => (
-              <div key={comm.id} className="px-5 py-3.5 flex items-center justify-between gap-4 text-xs">
-                <div>
-                  <div className="font-bold text-slate-900 flex items-center gap-2">
-                    <span>{comm.sourceUserName}</span>
-                    {comm.positionNumber && (
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
-                        Position #{comm.positionNumber}
-                      </span>
-                    )}
+            {data.commissions.map((comm: any) => {
+              const isLimitReached = comm.status === 'LIMIT_REACHED';
+              const isMilestone = comm.commissionType === 'RANK_MILESTONE';
+              return (
+                <div key={comm.id} className="px-5 py-3.5 flex items-center justify-between gap-4 text-xs">
+                  <div>
+                    <div className="font-bold text-slate-900 flex flex-wrap items-center gap-2">
+                      <span>{comm.sourceUserName}</span>
+                      {comm.positionNumber && (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
+                          Position #{comm.positionNumber}
+                        </span>
+                      )}
+                      {isMilestone && (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full border status-success-pill">
+                          Milestone Bonus
+                        </span>
+                      )}
+                      {isLimitReached && (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full border status-pending-pill">
+                          Limit Reached
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-slate-500 mt-0.5">
+                      {isLimitReached
+                        ? `Commission cap reached — ${formatDateTime(comm.createdAt)}`
+                        : isMilestone
+                        ? `Rank achievement reward · ${formatDateTime(comm.createdAt)}`
+                        : `${comm.ratePercent}% commission · ${formatDateTime(comm.createdAt)}`}
+                    </div>
                   </div>
-                  <div className="text-slate-500 mt-0.5">
-                    {comm.ratePercent}% commission · {formatDateTime(comm.createdAt)}
-                  </div>
+                  {isLimitReached ? (
+                    <span className="font-bold text-slate-500 text-xs tabular-nums shrink-0">
+                      $0.00 — limit reached
+                    </span>
+                  ) : (
+                    <span className="font-extrabold status-money-in text-sm tabular-nums shrink-0">
+                      +{formatUSD(comm.commissionCents)}
+                    </span>
+                  )}
                 </div>
-                <span className="font-extrabold text-emerald-600 text-sm tabular-nums">
-                  +{formatUSD(comm.commissionCents)}
-                </span>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

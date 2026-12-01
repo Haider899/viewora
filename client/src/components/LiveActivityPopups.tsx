@@ -148,9 +148,9 @@ export const LiveActivityPopups: React.FC<LiveActivityPopupsProps> = ({ hasBotto
 
     let cancelled = false;
     let timerId: ReturnType<typeof setTimeout> | null = null;
-    // S5: Strictly honor Admin's Display Duration & Interval settings (even 1 second!)
-    const durationMs = Math.max(2000, (settings.durationSeconds || 5) * 1000);
-    const intervalMs = Math.max(500, (settings.intervalSeconds || 6) * 1000);
+    // Item #36: Strictly honor Admin's Interval setting directly (when set to 1s, next popup triggers every 1s–duration cleanly!)
+    const durationMs = Math.max(1500, (settings.durationSeconds || 5) * 1000);
+    const intervalMs = Math.max(1000, (settings.intervalSeconds || 6) * 1000);
 
     const scheduleNext = (delayMs: number) => {
       timerId = setTimeout(() => {
@@ -180,12 +180,13 @@ export const LiveActivityPopups: React.FC<LiveActivityPopupsProps> = ({ hasBotto
           timeText,
         });
 
-        // Honor exact Admin interval between bubbles (plus display duration so bubble completes smoothly)
-        scheduleNext(durationMs + intervalMs);
+        // Exact cadence: if intervalSeconds >= 3, wait intervalMs; if admin chose rapid 1-2s, cycle cleanly every intervalMs!
+        const nextDelay = intervalMs <= 2000 ? Math.max(1500, intervalMs) : Math.max(intervalMs, durationMs);
+        scheduleNext(nextDelay);
       }, delayMs);
     };
 
-    // First bubble enters smoothly right after initial interval
+    // First bubble enters right after initial interval (max 1.2s wait on initial load)
     scheduleNext(Math.min(1200, intervalMs));
 
     return () => {

@@ -163,7 +163,8 @@ export class SupportBotService {
 
   public static matchFaq(
     query: string,
-    ctx?: BotAccountContext | null
+    ctx?: BotAccountContext | null,
+    customKnowledge?: Array<{ id: string; title: string; keywords: string; answer: string }>
   ): {
     answer: string;
     matchedFaqId?: string;
@@ -181,6 +182,39 @@ You can share your transaction reference or attach a screenshot while you wait.`
         quickPrompts: ['Deposit verification issue', 'Withdrawal status check', 'Account level question'],
         suggestEscalation: true,
       };
+    }
+
+    // Item #29: Check Admin/Super Admin custom AI Bot Knowledge Base FIRST!
+    if (Array.isArray(customKnowledge) && customKnowledge.length > 0) {
+      let bestItem: { id: string; title: string; keywords: string; answer: string } | null = null;
+      let bestScore = 0;
+      const queryWords = lower.split(/[^a-z0-9]+/).filter((w) => w.length >= 3);
+      for (const item of customKnowledge) {
+        const kwList = (item.keywords || '')
+          .split(/[,\n]+/)
+          .map((k) => k.trim().toLowerCase())
+          .filter(Boolean);
+        let score = 0;
+        for (const kw of kwList) {
+          if (kw.length >= 2 && lower.includes(kw)) score += 3;
+        }
+        const titleLower = (item.title || '').toLowerCase();
+        for (const w of queryWords) {
+          if (titleLower.includes(w)) score += 1;
+        }
+        if (score > bestScore) {
+          bestScore = score;
+          bestItem = item;
+        }
+      }
+      if (bestItem && bestScore >= 2) {
+        return {
+          answer: `**${bestItem.title}**\n${bestItem.answer}`,
+          matchedFaqId: `custom_${bestItem.id}`,
+          quickPrompts: ['How do I deposit USD?', 'What is the withdrawal process?', 'Talk to a human'],
+          suggestEscalation: false,
+        };
+      }
     }
 
     // Account-aware read-only responses (Documentation §12.3)

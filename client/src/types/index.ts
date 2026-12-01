@@ -87,6 +87,8 @@ export interface Package {
   levelLabel?: string;
   validityLabel?: string;
   customRewardCents?: number | null;
+  dailyBonusPercent?: number;
+  videoRewardPercentsMap?: Record<string, number>;
   referralRateLabel?: string;
   featuresList?: string[];
   isLifetime?: boolean;
@@ -133,6 +135,9 @@ export interface Video {
   effectiveRewardCents?: number;
   rewardPercentageBps?: number | null;
   userVideoLimit?: number;
+  dailyClaimsUsed?: number;
+  dailyClaimsLimit?: number;
+  dailyLimitReached?: boolean;
   cycleKey?: string;
   cycleEndsAt?: string;
   assignedUserId?: string | null;
@@ -319,6 +324,13 @@ export interface PaymentMethod {
   minAmountCents: number;
   maxAmountCents: number;
   isActive: boolean;
+  depositStats?: {
+    totalCount: number;
+    approvedCount: number;
+    pendingCount: number;
+    approvedAmountCents: number;
+    totalAmountCents: number;
+  };
 }
 
 export interface DepositRequest {

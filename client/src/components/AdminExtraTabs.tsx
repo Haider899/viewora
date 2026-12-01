@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import api from '../services/api.js';
+import { useAuth } from '../context/AuthContext.js';
 import { useTheme } from '../context/ThemeContext.js';
 import {
   Plus,
@@ -22,6 +23,10 @@ import {
   ShieldCheck,
   Power,
   CheckCircle2,
+  Bot,
+  MessageSquare,
+  KeyRound,
+  Lock,
 } from 'lucide-react';
 
 interface ExtraTabProps {
@@ -44,6 +49,7 @@ export const AdminPackagesTab: React.FC<ExtraTabProps> = ({ onSuccess, onError }
   const [levelLabel, setLevelLabel] = useState('');
   const [validityLabel, setValidityLabel] = useState('Lifetime');
   const [customRewardUSD, setCustomRewardUSD] = useState('');
+  const [dailyBonusPercent, setDailyBonusPercent] = useState('0');
   const [referralRateLabel, setReferralRateLabel] = useState('5%–15%');
   const [description, setDescription] = useState('');
   const [featuresText, setFeaturesText] = useState('');
@@ -73,6 +79,7 @@ export const AdminPackagesTab: React.FC<ExtraTabProps> = ({ onSuccess, onError }
     setLevelLabel('');
     setValidityLabel('Lifetime');
     setCustomRewardUSD('');
+    setDailyBonusPercent('0');
     setReferralRateLabel('5%–15%');
     setDescription('');
     setFeaturesText('Curated USD video campaigns\nAutomatic Video Rewards Wallet credit\nLifetime membership — watch ads and keep earning\n95% halal advertiser revenue share');
@@ -93,6 +100,7 @@ export const AdminPackagesTab: React.FC<ExtraTabProps> = ({ onSuccess, onError }
         ? (pkg.customRewardCents / 100).toFixed(2)
         : ''
     );
+    setDailyBonusPercent(String(pkg.dailyBonusPercent ?? 0));
     setReferralRateLabel(pkg.referralRateLabel || '5%–15%');
     setDescription(pkg.description || '');
     try {
@@ -113,6 +121,7 @@ export const AdminPackagesTab: React.FC<ExtraTabProps> = ({ onSuccess, onError }
         customRewardUSD.trim() !== '' && !Number.isNaN(parseFloat(customRewardUSD))
           ? Math.max(0, Math.round(parseFloat(customRewardUSD) * 100))
           : null;
+      const parsedDailyBonus = Math.max(0, parseFloat(dailyBonusPercent) || 0);
       const payload = {
         name: name.trim(),
         priceCents: Math.round(parseFloat(priceUSD) * 100),
@@ -122,6 +131,7 @@ export const AdminPackagesTab: React.FC<ExtraTabProps> = ({ onSuccess, onError }
         levelLabel: levelLabel.trim() || null,
         validityLabel: validityLabel.trim() || 'Lifetime',
         customRewardCents: parsedCustomReward,
+        dailyBonusPercent: parsedDailyBonus,
         referralRateLabel: referralRateLabel.trim() || null,
         description: description.trim() || undefined,
         features: featuresText
@@ -160,7 +170,7 @@ export const AdminPackagesTab: React.FC<ExtraTabProps> = ({ onSuccess, onError }
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="text-xl font-extrabold text-slate-900 flex items-center gap-2">
-            <Layers className="w-5 h-5 text-purple-600" />
+            <Layers className="w-5 h-5 text-orange-600" />
             Packages &amp; Access Tiers (USD Only)
           </h2>
           <p className="text-xs text-slate-500">Create, edit, or deactivate USD membership packages and video limits.</p>
@@ -212,6 +222,9 @@ export const AdminPackagesTab: React.FC<ExtraTabProps> = ({ onSuccess, onError }
                   </div>
                   <div>
                     Referral Rate: <strong>{pkg.referralRateLabel || '5%–15%'}</strong>
+                    {Number(pkg.dailyBonusPercent || 0) > 0 && (
+                      <> • Daily Bonus: <strong className="status-money-in">{Number(pkg.dailyBonusPercent).toFixed(2)}%/day</strong></>
+                    )}
                   </div>
                 </div>
                 <p className="text-[11px] text-slate-500 line-clamp-2">{pkg.description}</p>
@@ -330,6 +343,21 @@ export const AdminPackagesTab: React.FC<ExtraTabProps> = ({ onSuccess, onError }
                   className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs"
                 />
               </div>
+              <div className="col-span-2">
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Package Daily Bonus (% of package price per day · 0 = disabled)
+                </label>
+                <input
+                  type="number"
+                  step="0.05"
+                  min="0"
+                  max="100"
+                  value={dailyBonusPercent}
+                  onChange={(e) => setDailyBonusPercent(e.target.value)}
+                  placeholder="e.g. 0.5 (for 0.5% daily bonus on this package)"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono font-bold"
+                />
+              </div>
             </div>
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">Description</label>
@@ -391,6 +419,11 @@ const DEFAULT_DOC_REFERRAL_CFG = {
   depthLevels: 3,
   depthRates: [20, 5, 2],
   dailyDirectRatePercent: null as number | null,
+  purchaseTierCommissions: {
+    first: { enabled: true, ratePercent: 10 },
+    second: { enabled: false, ratePercent: 5 },
+    third: { enabled: false, ratePercent: 3 },
+  },
   commissionRates: {
     pos1: 5,
     pos2: 7,
@@ -403,12 +436,12 @@ const DEFAULT_DOC_REFERRAL_CFG = {
     range501Plus: 15,
   },
   ranks: [
-    { key: 'NEW', name: 'New', minQualified: 0, maxQualified: 0, milestoneAt: 0, milestoneRewardUSD: 0 },
+    { key: 'NEW', name: 'New Member', minQualified: 0, maxQualified: 0, milestoneAt: 0, milestoneRewardUSD: 0 },
     { key: 'GOLD', name: 'Gold', minQualified: 1, maxQualified: 5, milestoneAt: 5, milestoneRewardUSD: 20 },
     { key: 'PLATINUM', name: 'Platinum', minQualified: 6, maxQualified: 10, milestoneAt: 10, milestoneRewardUSD: 100 },
     { key: 'DIAMOND', name: 'Diamond', minQualified: 11, maxQualified: 100, milestoneAt: 100, milestoneRewardUSD: 500 },
-    { key: 'RANK_4', name: 'Emerald', minQualified: 101, maxQualified: 500, milestoneAt: 500, milestoneRewardUSD: 1000 },
-    { key: 'RANK_5', name: 'Ambassador', minQualified: 501, maxQualified: 10000, milestoneAt: 1000, milestoneRewardUSD: 2500 },
+    { key: 'RANK_4', name: 'Rank 4', minQualified: 101, maxQualified: 500, milestoneAt: 500, milestoneRewardUSD: 1000 },
+    { key: 'RANK_5', name: 'Rank 5', minQualified: 501, maxQualified: 10000, milestoneAt: 1000, milestoneRewardUSD: 2500 },
   ],
 };
 
@@ -426,6 +459,11 @@ export const AdminReferralsConfigTab: React.FC<ExtraTabProps> = ({ onSuccess, on
           commissionRates: {
             ...DEFAULT_DOC_REFERRAL_CFG.commissionRates,
             ...(res.data.commissionRates || {}),
+          },
+          purchaseTierCommissions: {
+            first: { ...DEFAULT_DOC_REFERRAL_CFG.purchaseTierCommissions.first, ...(res.data.purchaseTierCommissions?.first || {}) },
+            second: { ...DEFAULT_DOC_REFERRAL_CFG.purchaseTierCommissions.second, ...(res.data.purchaseTierCommissions?.second || {}) },
+            third: { ...DEFAULT_DOC_REFERRAL_CFG.purchaseTierCommissions.third, ...(res.data.purchaseTierCommissions?.third || {}) },
           },
           ranks:
             Array.isArray(res.data.ranks) && res.data.ranks.length > 0
@@ -458,11 +496,11 @@ export const AdminReferralsConfigTab: React.FC<ExtraTabProps> = ({ onSuccess, on
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="text-xl font-extrabold text-slate-900 flex items-center gap-2">
-            <Users className="w-5 h-5 text-indigo-600" />
+            <Users className="w-5 h-5 text-orange-600" />
             Referrals, Position Rates &amp; Rank Milestones
           </h2>
           <p className="text-xs text-slate-500">
-            Independently control One-Time First-Transaction Commissions and Daily 24h Ad-Earnings Commissions, plus shared position rates and rank milestones.
+            Independently control 1st / 2nd / 3rd Package Purchase Commissions and Daily 24h Ad-Earnings Commissions. Note: Packages bought with Admin Credit / Admin Bonus earn $0 commission.
           </p>
         </div>
         <button
@@ -649,6 +687,82 @@ export const AdminReferralsConfigTab: React.FC<ExtraTabProps> = ({ onSuccess, on
         </div>
       </div>
 
+      {/* Item #45: 1st / 2nd / 3rd Package Purchase Commission Switches (2nd & 3rd Direct Sponsor Only!) */}
+      <div className="p-5 rounded-2xl bg-white border border-slate-200 space-y-3">
+        <div>
+          <h3 className="text-sm font-extrabold text-slate-900">
+            3. Repeat Package Purchase Commissions (1st, 2nd &amp; 3rd Purchase)
+          </h3>
+          <p className="text-[11px] text-slate-500 mt-0.5">
+            Each purchase tier has its own ON/OFF switch and percentage. 2nd &amp; 3rd purchase commissions are paid strictly to the <strong>direct sponsor only</strong> (never uplines). Admin-credited purchases always pay $0.
+          </p>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+          {(
+            [
+              ['first', '1st Package Purchase', 'Uses depth/position rules or custom %'],
+              ['second', '2nd Package Purchase', 'Direct sponsor only (never uplines)'],
+              ['third', '3rd Package Purchase', 'Direct sponsor only (never uplines)'],
+            ] as const
+          ).map(([tierKey, title, hint]) => {
+            const tier = config.purchaseTierCommissions?.[tierKey] || { enabled: tierKey === 'first', ratePercent: 5 };
+            return (
+              <div
+                key={tierKey}
+                className={`p-4 rounded-xl border space-y-2.5 ${
+                  tier.enabled ? 'bg-orange-50/40 border-orange-300' : 'bg-slate-50 border-slate-200'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="font-extrabold text-slate-900">{title}</div>
+                    <div className="text-[10px] text-slate-500">{hint}</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setConfig({
+                        ...config,
+                        purchaseTierCommissions: {
+                          ...(config.purchaseTierCommissions || DEFAULT_DOC_REFERRAL_CFG.purchaseTierCommissions),
+                          [tierKey]: { ...tier, enabled: !tier.enabled },
+                        },
+                      })
+                    }
+                    className={`px-3 py-1 rounded-full text-[11px] font-extrabold border cursor-pointer shrink-0 ${
+                      tier.enabled ? 'status-success-solid border-emerald-600' : 'bg-white text-slate-500 border-slate-300'
+                    }`}
+                  >
+                    {tier.enabled ? 'ON' : 'OFF'}
+                  </button>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] font-bold text-slate-600">Commission %:</span>
+                  <input
+                    type="number"
+                    min="0"
+                    max="50"
+                    step="0.5"
+                    value={tier.ratePercent ?? 5}
+                    onChange={(e) =>
+                      setConfig({
+                        ...config,
+                        purchaseTierCommissions: {
+                          ...(config.purchaseTierCommissions || DEFAULT_DOC_REFERRAL_CFG.purchaseTierCommissions),
+                          [tierKey]: { ...tier, ratePercent: Math.max(0, parseFloat(e.target.value) || 0) },
+                        },
+                      })
+                    }
+                    className="w-20 px-2.5 py-1 rounded-lg bg-white border border-slate-200 font-mono font-bold text-center text-xs"
+                  />
+                  <span className="text-slate-500 font-bold">%</span>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* Shared Position Rates & Total Referral Limit */}
         <div className="lg:col-span-5 p-5 rounded-2xl bg-white border border-slate-200 space-y-4">
@@ -797,50 +911,57 @@ export const AdminReferralsConfigTab: React.FC<ExtraTabProps> = ({ onSuccess, on
 };
 
 /* =========================================================================
-   3. REWARDS & BONUSES CONFIG TAB (Round 7 Part 3: Clean 2-Card Layout — Legacy Account Level Daily Bonus Removed)
+   3. REWARDS & BONUSES CONFIG TAB (Item #6 & #7: Super Admin Per-Plan Per-Video % Matrix + Package Daily Bonus)
    ========================================================================= */
 export const AdminBonusesConfigTab: React.FC<ExtraTabProps> = ({ onSuccess, onError }) => {
+  const { user } = useAuth();
+  const isSuperAdmin = user?.role === 'SUPER_ADMIN';
+
+  const [packages, setPackages] = useState<any[]>([]);
+  const [videos, setVideos] = useState<any[]>([]);
+  const [matrix, setMatrix] = useState<Record<string, Record<string, number>>>({});
   const [settings, setSettings] = useState<any>({
-    accountLevelBonus: {
-      enabled: false,
-      rewardPoolUSD: 0,
-      creditTimeUTC: '15:00 UTC (8:00 PM PKT)',
-      schedule: 'Disabled',
-      eligibility: 'Removed — earnings come from ad revenue share',
-    },
-    videoBonus: {
-      enabled: true,
-      defaultRewardCents: 50,
-      globalPercent: 100,
-      rewardPoolUSD: 25000,
-      levelPercentages: {
-        LEVEL_1: 100,
-        LEVEL_2: 125,
-        LEVEL_3: 150,
-        LEVEL_4: 200,
-        LEVEL_5: 250,
-      },
-    },
-    referralBonus: {
-      enabled: true,
-      rewardPoolUSD: 50000,
-      eligibility: 'First qualifying USD package purchase only',
-    },
+    videoBonus: { enabled: true, defaultRewardCents: 50, globalPercent: 100 },
+    referralBonus: { enabled: true, rewardPoolUSD: 50000, eligibility: 'First qualifying USD package purchase only' },
   });
   const [loading, setLoading] = useState(true);
+  const [savingMatrix, setSavingMatrix] = useState(false);
+  const [settlingDaily, setSettlingDaily] = useState(false);
   const [saving, setSaving] = useState(false);
 
   const loadAll = async () => {
     setLoading(true);
     try {
-      const sRes = await api.getBonusSettings();
+      const [sRes, pRes, vRes] = await Promise.all([
+        api.getBonusSettings(),
+        api.adminGetPackages(),
+        api.adminGetVideos(),
+      ]);
       if (sRes.success && sRes.data) {
         setSettings((prev: any) => ({
-          accountLevelBonus: { ...prev.accountLevelBonus, ...(sRes.data.accountLevelBonus || {}), enabled: false },
+          ...prev,
           videoBonus: { ...prev.videoBonus, ...(sRes.data.videoBonus || {}) },
           referralBonus: { ...prev.referralBonus, ...(sRes.data.referralBonus || {}) },
         }));
       }
+      const pkgList: any[] = pRes.success && Array.isArray(pRes.data) ? pRes.data : [];
+      const vidList: any[] = vRes.success && Array.isArray(vRes.data) ? vRes.data : [];
+      setPackages(pkgList);
+      setVideos(vidList);
+
+      const initialMatrix: Record<string, Record<string, number>> = {};
+      for (const pkg of pkgList) {
+        let parsed: Record<string, number> = {};
+        if (pkg.videoRewardPercentsMap && typeof pkg.videoRewardPercentsMap === 'object') {
+          parsed = { ...pkg.videoRewardPercentsMap };
+        } else if (typeof pkg.videoRewardPercents === 'string' && pkg.videoRewardPercents) {
+          try {
+            parsed = JSON.parse(pkg.videoRewardPercents);
+          } catch {}
+        }
+        initialMatrix[pkg.id] = parsed;
+      }
+      setMatrix(initialMatrix);
     } finally {
       setLoading(false);
     }
@@ -850,221 +971,271 @@ export const AdminBonusesConfigTab: React.FC<ExtraTabProps> = ({ onSuccess, onEr
     loadAll();
   }, []);
 
+  const handleSaveMatrix = async () => {
+    if (!isSuperAdmin) {
+      onError('Only Super Admin can change per-plan video reward percentages.');
+      return;
+    }
+    setSavingMatrix(true);
+    try {
+      const res = await api.adminUpdatePackageRewardMatrix(matrix);
+      if (res.success) {
+        onSuccess('Per-plan, per-video reward percentage matrix saved!');
+        loadAll();
+      } else {
+        onError(res.error?.message || 'Failed to save reward matrix.');
+      }
+    } finally {
+      setSavingMatrix(false);
+    }
+  };
+
+  const handleSettlePackageDailyBonuses = async () => {
+    setSettlingDaily(true);
+    try {
+      const res = await api.adminSettlePackageDailyBonuses();
+      if (res.success) {
+        const d = res.data || {};
+        onSuccess(
+          `Package daily bonuses settled: ${d.settledCount ?? 0} members credited ($${((d.totalDistributedCents ?? 0) / 100).toFixed(2)} USD).`
+        );
+      } else {
+        onError(res.error?.message || 'Failed to settle package daily bonuses.');
+      }
+    } finally {
+      setSettlingDaily(false);
+    }
+  };
+
   const handleSave = async () => {
     setSaving(true);
     try {
       const res = await api.updateBonusSettings({
         ...settings,
-        accountLevelBonus: { ...(settings.accountLevelBonus || {}), enabled: false },
+        accountLevelBonus: { enabled: false },
       });
-      if (res.success) onSuccess('Ad Reward % Structure & Referral Bonus settings saved!');
+      if (res.success) onSuccess('Bonus settings saved!');
       else onError(res.error?.message || 'Failed to save bonus settings.');
     } finally {
       setSaving(false);
     }
   };
 
-  if (loading) return <div className="p-10 text-center text-xs text-slate-400">Loading bonus settings...</div>;
-
-  const baseRewardUSD = ((settings.videoBonus?.defaultRewardCents ?? 50) / 100).toFixed(2);
-  const referralPoolFormatted = Number(settings.referralBonus?.rewardPoolUSD ?? 50000).toLocaleString('en-US', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
+  if (loading) return <div className="p-10 text-center text-xs text-slate-400">Loading reward matrix &amp; bonus settings...</div>;
 
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="text-xl font-extrabold text-slate-900 flex items-center gap-2">
-            <Gift className="w-5 h-5 text-emerald-600" />
-            Rewards &amp; Bonuses Configuration
+            <Gift className="w-5 h-5 text-orange-600" />
+            Per-Plan Video Rewards &amp; Package Daily Bonuses
           </h2>
           <p className="text-xs text-slate-500">
-            Configure the Unified Ad Reward % Structure (per package level) and Referral Bonus Pool rules.
+            One clean matrix: set exact % of package price paid per video for each plan (Super Admin only), plus per-package daily bonus settlement.
           </p>
         </div>
-        <button
-          onClick={handleSave}
-          disabled={saving}
-          className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-        >
-          <Save className="w-4 h-4" />
-          {saving ? 'Saving...' : 'Save Bonus Rules'}
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleSettlePackageDailyBonuses}
+            disabled={settlingDaily}
+            className="btn-secondary !h-10"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${settlingDaily ? 'animate-spin' : ''}`} />
+            <span>{settlingDaily ? 'Settling…' : "Settle Today's Package Daily Bonuses"}</span>
+          </button>
+          {isSuperAdmin && (
+            <button
+              type="button"
+              onClick={handleSaveMatrix}
+              disabled={savingMatrix}
+              className="btn-primary !h-10"
+            >
+              <Save className="w-4 h-4" />
+              <span>{savingMatrix ? 'Saving Matrix…' : 'Save Reward Matrix'}</span>
+            </button>
+          )}
+        </div>
       </div>
 
-      {/* Balanced 2-Column Layout (Round 7 Part 3 + Part 9 #5) */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-stretch">
-        {/* Card 1: Unified Ad Reward Percentage Structure */}
-        <div className="p-6 rounded-2xl bg-white border border-slate-200 space-y-4 text-xs flex flex-col justify-between">
-          <div className="space-y-4">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-sm font-bold text-slate-900">1. Unified Ad Reward % Structure</h3>
-              <span className="text-[10px] font-extrabold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                {settings.videoBonus?.enabled !== false ? 'ACTIVE' : 'PAUSED'}
-              </span>
-            </div>
-            <label className="flex items-center gap-2 font-semibold text-slate-700 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={settings.videoBonus?.enabled !== false}
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    videoBonus: { ...settings.videoBonus, enabled: e.target.checked },
-                  })
-                }
-              />
-              Auto-Credit Verified Ad Rewards on 100% Playback (8:00 PM Cycle)
-            </label>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block font-bold text-slate-600 mb-1">Base Ad Reward ($ USD)</label>
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  value={baseRewardUSD}
-                  onChange={(e) =>
-                    setSettings({
-                      ...settings,
-                      videoBonus: {
-                        ...settings.videoBonus,
-                        defaultRewardCents: Math.round((parseFloat(e.target.value) || 0) * 100),
-                      },
-                    })
-                  }
-                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 font-mono font-bold text-slate-900"
-                />
-              </div>
-              <div>
-                <label className="block font-bold text-slate-600 mb-1">All-Videos Global (%)</label>
-                <input
-                  type="number"
-                  min="1"
-                  max="1000"
-                  value={settings.videoBonus?.globalPercent ?? 100}
-                  onChange={(e) =>
-                    setSettings({
-                      ...settings,
-                      videoBonus: { ...settings.videoBonus, globalPercent: parseFloat(e.target.value) || 100 },
-                    })
-                  }
-                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 font-mono font-bold text-slate-900"
-                />
-              </div>
-            </div>
-            <div>
-              <label className="block font-bold text-slate-600 mb-1.5">Per-Package-Level Ad Reward Percentage (%)</label>
-              <div className="grid grid-cols-5 gap-2">
-                {(['LEVEL_1', 'LEVEL_2', 'LEVEL_3', 'LEVEL_4', 'LEVEL_5'] as const).map(
-                  (lk, i) => {
-                    const pct = settings.videoBonus?.levelPercentages?.[lk] ?? [100, 125, 150, 200, 250][i];
-                    const previewUSD = (
-                      ((settings.videoBonus?.defaultRewardCents ?? 50) / 100) *
-                      ((settings.videoBonus?.globalPercent ?? 100) / 100) *
-                      (pct / 100)
-                    ).toFixed(2);
-                    return (
-                      <div key={lk} className="text-center space-y-1">
-                        <span className="text-[10px] font-bold text-slate-500">Level {i + 1}</span>
-                        <input
-                          type="number"
-                          min="1"
-                          max="1000"
-                          value={pct}
-                          onChange={(e) =>
-                            setSettings({
-                              ...settings,
-                              videoBonus: {
-                                ...settings.videoBonus,
-                                levelPercentages: {
-                                  ...(settings.videoBonus?.levelPercentages || {
-                                    LEVEL_1: 100,
-                                    LEVEL_2: 125,
-                                    LEVEL_3: 150,
-                                    LEVEL_4: 200,
-                                    LEVEL_5: 250,
-                                  }),
-                                  [lk]: parseFloat(e.target.value) || 100,
-                                },
-                              },
-                            })
-                          }
-                          className="w-full px-1.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-center font-mono text-xs font-bold"
-                        />
-                        <div className="text-[10px] font-mono text-emerald-700 font-bold">${previewUSD}</div>
-                      </div>
-                    );
-                  }
-                )}
-              </div>
-            </div>
+      {/* Item #6: ONE Simple Per-Plan, Per-Video % of Package Price Matrix (Super Admin Only!) */}
+      <div className="p-5 rounded-2xl bg-white border border-slate-200 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-extrabold text-slate-900">
+              1. Per-Plan, Per-Video Reward Matrix (% of Package Price)
+            </h3>
+            <p className="text-[11px] text-slate-500">
+              Example: On a <strong>$50 Starter</strong> plan, entering <strong>5%</strong> for Video #1 pays <strong>$2.50</strong> when a Starter member finishes Video #1. Leave 0/blank to use package default.
+            </p>
           </div>
-          <p className="text-[11px] text-slate-500 pt-2 border-t border-slate-100 leading-relaxed">
-            Formula: <strong>Base Reward (${baseRewardUSD}) × Global% × Level%</strong>. Individual video overrides in the Videos tab supersede this for that single ad.
+          {!isSuperAdmin && (
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold status-pending-pill border">
+              <Lock className="w-3.5 h-3.5" /> Read-only · Super Admin Only
+            </span>
+          )}
+        </div>
+
+        {packages.length === 0 || videos.length === 0 ? (
+          <div className="p-6 rounded-xl bg-slate-50 border border-slate-200 text-center text-xs text-slate-500">
+            Add packages and videos first to configure the per-plan reward matrix.
+          </div>
+        ) : (
+          <div className="overflow-x-auto border border-slate-200 rounded-xl">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 text-[10px] uppercase text-slate-500 border-b border-slate-200">
+                <tr>
+                  <th className="py-3 px-3 sticky left-0 bg-slate-50 z-10 min-w-[160px]">Package Plan</th>
+                  <th className="py-3 px-3 whitespace-nowrap">Daily Bonus</th>
+                  {videos.map((v, idx) => (
+                    <th key={v.id} className="py-3 px-2.5 text-center min-w-[105px]">
+                      <div className="font-extrabold text-slate-800">Ad #{v.orderIndex || idx + 1}</div>
+                      <div className="text-[9px] font-normal text-slate-400 truncate max-w-[95px]" title={v.title}>
+                        {v.title}
+                      </div>
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {packages.map((pkg) => {
+                  const pkgPriceUSD = (pkg.priceCents || 0) / 100;
+                  const rowMap = matrix[pkg.id] || {};
+                  return (
+                    <tr key={pkg.id} className="hover:bg-slate-50/70">
+                      <td className="py-3 px-3 sticky left-0 bg-white z-10 border-r border-slate-100">
+                        <div className="font-extrabold text-slate-900">{pkg.name}</div>
+                        <div className="text-[10px] text-slate-500 tabular-nums">
+                          ${pkgPriceUSD.toLocaleString('en-US', { minimumFractionDigits: 2 })} · {pkg.videoLimit} ads/day
+                        </div>
+                      </td>
+                      <td className="py-3 px-3 whitespace-nowrap">
+                        {Number(pkg.dailyBonusPercent || 0) > 0 ? (
+                          <span className="text-[11px] font-bold px-2 py-0.5 rounded-full border status-success-pill tabular-nums">
+                            {Number(pkg.dailyBonusPercent).toFixed(2)}%/day
+                          </span>
+                        ) : (
+                          <span className="text-[11px] text-slate-400">0%</span>
+                        )}
+                      </td>
+                      {videos.map((v) => {
+                        const pctVal = rowMap[v.id] ?? '';
+                        const numericPct = Number(pctVal || 0);
+                        const previewUSD = (pkgPriceUSD * numericPct) / 100;
+                        return (
+                          <td key={v.id} className="py-2.5 px-2 text-center">
+                            <div className="flex flex-col items-center gap-0.5">
+                              <div className="flex items-center gap-0.5">
+                                <input
+                                  type="number"
+                                  min="0"
+                                  max="100"
+                                  step="0.1"
+                                  disabled={!isSuperAdmin}
+                                  value={pctVal}
+                                  placeholder="0"
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    setMatrix((prev) => {
+                                      const nextRow = { ...(prev[pkg.id] || {}) };
+                                      if (val === '' || Number(val) <= 0) {
+                                        delete nextRow[v.id];
+                                      } else {
+                                        nextRow[v.id] = Math.min(100, Math.max(0, parseFloat(val) || 0));
+                                      }
+                                      return { ...prev, [pkg.id]: nextRow };
+                                    });
+                                  }}
+                                  className="w-16 px-1.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-center font-mono font-bold text-xs disabled:opacity-60"
+                                />
+                                <span className="text-[10px] font-bold text-slate-400">%</span>
+                              </div>
+                              <span className="text-[10px] font-mono font-bold status-money-in tabular-nums">
+                                {numericPct > 0 ? `$${previewUSD.toFixed(2)}` : 'auto'}
+                              </span>
+                            </div>
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* Card 2: Global Toggle & Referral Bonus Pool */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <div className="p-5 rounded-2xl bg-white border border-slate-200 space-y-3 text-xs">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-bold text-slate-900">2. Video Ad Rewards Master Switch</h3>
+            <span className="text-[10px] font-extrabold px-2.5 py-0.5 rounded-full border status-success-pill">
+              {settings.videoBonus?.enabled !== false ? 'ACTIVE' : 'PAUSED'}
+            </span>
+          </div>
+          <label className="flex items-center gap-2 font-semibold text-slate-700 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={settings.videoBonus?.enabled !== false}
+              onChange={(e) =>
+                setSettings({
+                  ...settings,
+                  videoBonus: { ...settings.videoBonus, enabled: e.target.checked },
+                })
+              }
+            />
+            Auto-Credit Verified Ad Rewards on 100% Playback (8:00 PM Cycle)
+          </label>
+          <p className="text-[11px] text-slate-500">
+            Package Daily Bonus % is configured per package in the <strong>Packages</strong> tab and settled automatically every day (or on demand via the Settle button above).
           </p>
         </div>
 
-        {/* Card 2: Referral Bonus Pool & Policy */}
-        <div className="p-6 rounded-2xl bg-white border border-slate-200 space-y-4 text-xs flex flex-col justify-between">
-          <div className="space-y-4">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-sm font-bold text-slate-900">2. Referral Bonus Pool &amp; Rules</h3>
-              <span className="text-[10px] font-extrabold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                {settings.referralBonus?.enabled !== false ? 'ACTIVE' : 'PAUSED'}
-              </span>
-            </div>
-            <label className="flex items-center gap-2 font-semibold text-slate-700 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={settings.referralBonus?.enabled !== false}
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    referralBonus: { ...settings.referralBonus, enabled: e.target.checked },
-                  })
-                }
-              />
-              Enable Referral Commissions &amp; Rank Milestone Bonuses
-            </label>
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="font-bold text-slate-600">Referral Bonus Pool ($ USD)</label>
-                <span className="text-[11px] font-mono font-bold text-emerald-700">${referralPoolFormatted}</span>
-              </div>
-              <input
-                type="number"
-                step="0.01"
-                min="0"
-                value={settings.referralBonus?.rewardPoolUSD ?? 50000}
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    referralBonus: { ...settings.referralBonus, rewardPoolUSD: parseFloat(e.target.value) || 0 },
-                  })
-                }
-                className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 font-mono font-bold text-slate-900"
-              />
-            </div>
-            <div>
-              <label className="block font-bold text-slate-600 mb-1">Qualification &amp; Eligibility Policy</label>
-              <input
-                value={settings.referralBonus?.eligibility || 'First qualifying USD package purchase only'}
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    referralBonus: { ...settings.referralBonus, eligibility: e.target.value },
-                  })
-                }
-                className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200"
-              />
-            </div>
+        <div className="p-5 rounded-2xl bg-white border border-slate-200 space-y-3 text-xs">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-bold text-slate-900">3. Referral Bonus Pool</h3>
+            <button
+              type="button"
+              onClick={handleSave}
+              disabled={saving}
+              className="btn-secondary !h-8 !px-3"
+            >
+              <Save className="w-3.5 h-3.5" />
+              <span>{saving ? 'Saving…' : 'Save Switches'}</span>
+            </button>
           </div>
-          <p className="text-[11px] text-slate-500 pt-2 border-t border-slate-100 leading-relaxed">
-            Configure referral switches, multi-level depth %, position rates, and rank milestones in the <strong>Referrals &amp; Ranks</strong> tab.
-          </p>
+          <label className="flex items-center gap-2 font-semibold text-slate-700 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={settings.referralBonus?.enabled !== false}
+              onChange={(e) =>
+                setSettings({
+                  ...settings,
+                  referralBonus: { ...settings.referralBonus, enabled: e.target.checked },
+                })
+              }
+            />
+            Enable Referral Commissions &amp; Rank Milestone Bonuses
+          </label>
+          <div>
+            <label className="block font-bold text-slate-600 mb-1">Referral Bonus Pool ($ USD)</label>
+            <input
+              type="number"
+              step="0.01"
+              min="0"
+              value={settings.referralBonus?.rewardPoolUSD ?? 50000}
+              onChange={(e) =>
+                setSettings({
+                  ...settings,
+                  referralBonus: { ...settings.referralBonus, rewardPoolUSD: parseFloat(e.target.value) || 0 },
+                })
+              }
+              className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 font-mono font-bold text-slate-900"
+            />
+          </div>
         </div>
       </div>
     </div>
@@ -1218,28 +1389,34 @@ export const AdminWalletAdjustTab: React.FC<ExtraTabProps> = ({ onSuccess, onErr
             {loadingBal ? (
               <div className="h-10 rounded-lg skeleton-shimmer" />
             ) : selectedDossier?.balances ? (
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-xs">
                 <div className="p-2.5 rounded-lg bg-white border border-slate-200">
-                  <div className="text-[10px] text-slate-500">Main Account</div>
+                  <div className="text-[10px] text-slate-500">Credit Balance</div>
                   <div className="font-extrabold text-slate-900 tabular-nums">
                     ${Number(selectedDossier.balances.availableUSD ?? 0).toFixed(2)}
                   </div>
                 </div>
                 <div className="p-2.5 rounded-lg bg-white border border-slate-200">
                   <div className="text-[10px] text-slate-500">Video Rewards</div>
-                  <div className="font-extrabold text-emerald-700 tabular-nums">
+                  <div className="font-extrabold status-money-in tabular-nums">
                     ${Number(selectedDossier.balances.videoRewardsUSD ?? 0).toFixed(2)}
                   </div>
                 </div>
                 <div className="p-2.5 rounded-lg bg-white border border-slate-200">
                   <div className="text-[10px] text-slate-500">Referral Wallet</div>
-                  <div className="font-extrabold text-emerald-700 tabular-nums">
+                  <div className="font-extrabold status-money-in tabular-nums">
                     ${Number(selectedDossier.balances.referralUSD ?? 0).toFixed(2)}
                   </div>
                 </div>
                 <div className="p-2.5 rounded-lg bg-white border border-slate-200">
+                  <div className="text-[10px] text-slate-500">Bonus Rewards</div>
+                  <div className="font-extrabold status-money-in tabular-nums">
+                    ${Number(selectedDossier.balances.otherRewardsUSD ?? 0).toFixed(2)}
+                  </div>
+                </div>
+                <div className="p-2.5 rounded-lg bg-white border border-slate-200">
                   <div className="text-[10px] text-slate-500">Pending Hold</div>
-                  <div className="font-extrabold text-slate-700 tabular-nums">
+                  <div className="font-extrabold text-amber-700 tabular-nums">
                     ${Number(selectedDossier.balances.reservedUSD ?? 0).toFixed(2)}
                   </div>
                 </div>
@@ -1484,14 +1661,14 @@ export const AdminReportsAuditTab: React.FC<ExtraTabProps> = () => {
           </div>
           <div className="p-5 rounded-2xl bg-white border border-slate-200">
             <div className="text-[11px] font-bold text-slate-400 uppercase">Video Rewards Paid</div>
-            <div className="text-2xl font-black text-teal-700 mt-1">
+            <div className="text-2xl font-black status-money-in mt-1">
               ${Number(totals.videoRewardsPaidUSD ?? 0).toFixed(2)}
             </div>
             <div className="text-[10px] text-slate-500">{totals.videoRewardsCount ?? 0} verified claims</div>
           </div>
           <div className="p-5 rounded-2xl bg-white border border-slate-200">
             <div className="text-[11px] font-bold text-slate-400 uppercase">Referral Commissions</div>
-            <div className="text-2xl font-black text-indigo-700 mt-1">
+            <div className="text-2xl font-black text-orange-600 mt-1">
               ${Number(totals.referralCommissionsUSD ?? 0).toFixed(2)}
             </div>
             <div className="text-[10px] text-slate-500">
@@ -1684,6 +1861,8 @@ export const AdminReportsAuditTab: React.FC<ExtraTabProps> = () => {
    6. FULL LANDING CMS & NOTIFICATION SETTINGS PANEL (F14)
    ========================================================================= */
 export const AdminCmsAndNotificationsPanel: React.FC<ExtraTabProps> = ({ onSuccess, onError }) => {
+  const { user } = useAuth();
+  const isSuperAdmin = user?.role === 'SUPER_ADMIN';
   const { refreshThemeConfig } = useTheme();
   const [cms, setCms] = useState<any>({});
   const [notif, setNotif] = useState<any>({
@@ -1701,19 +1880,137 @@ export const AdminCmsAndNotificationsPanel: React.FC<ExtraTabProps> = ({ onSucce
   const [defaultTheme, setDefaultTheme] = useState<'orange' | 'green'>('orange');
   const [savingTheme, setSavingTheme] = useState(false);
 
+  // Item #3: Automatic Credit for All New Users (Super Admin only)
+  const [autoCredit, setAutoCredit] = useState<{ enabled: boolean; amountUSD: number }>({
+    enabled: false,
+    amountUSD: 0,
+  });
+  const [savingAutoCredit, setSavingAutoCredit] = useState(false);
+
+  // Item #28: Chat Auto-Retention Settings (24h member / 7d admin)
+  const [chatRetention, setChatRetention] = useState<{ memberHours: number; adminDays: number }>({
+    memberHours: 24,
+    adminDays: 7,
+  });
+  const [savingRetention, setSavingRetention] = useState(false);
+
+  // Item #32: Community Buttons (2–5 buttons on Member Home right after Video Ads)
+  const [communityButtons, setCommunityButtons] = useState<
+    Array<{ id: string; name: string; url: string; icon: string; enabled: boolean }>
+  >([]);
+  const [savingCommunity, setSavingCommunity] = useState(false);
+
+  // Item #23c: Admin / Super Admin Own Password Change
+  const [ownCurrentPw, setOwnCurrentPw] = useState('');
+  const [ownNewPw, setOwnNewPw] = useState('');
+  const [savingOwnPw, setSavingOwnPw] = useState(false);
+
   useEffect(() => {
     api.adminGetLandingContent().then((r) => {
       if (r.success && r.data) setCms(r.data);
     });
-    api.getThemeConfig().then((r) => {
-      if (r.success && r.data?.defaultTheme) {
-        setDefaultTheme(r.data.defaultTheme === 'green' ? 'green' : 'orange');
-      }
-    }).catch(() => {});
+    api
+      .getThemeConfig()
+      .then((r) => {
+        if (r.success && r.data?.defaultTheme) {
+          setDefaultTheme(r.data.defaultTheme === 'green' ? 'green' : 'orange');
+        }
+      })
+      .catch(() => {});
     api.getNotificationSettings().then((r) => {
       if (r.success && r.data) setNotif((p: any) => ({ ...p, ...r.data }));
     });
+    api
+      .getNewUserAutoCredit()
+      .then((r) => {
+        if (r.success && r.data) {
+          setAutoCredit({
+            enabled: Boolean(r.data.enabled),
+            amountUSD: Number(r.data.amountUSD ?? 0),
+          });
+        }
+      })
+      .catch(() => {});
+    api
+      .getChatRetentionSettings()
+      .then((r) => {
+        if (r.success && r.data) {
+          setChatRetention({
+            memberHours: Number(r.data.memberRetentionHours ?? 24),
+            adminDays: Number(r.data.adminRetentionDays ?? 7),
+          });
+        }
+      })
+      .catch(() => {});
+    api
+      .getAdminCommunityButtons()
+      .then((r: any) => {
+        if (r.success && Array.isArray(r.data)) {
+          setCommunityButtons(r.data);
+        }
+      })
+      .catch(() => {});
   }, []);
+
+  const handleSaveAutoCredit = async () => {
+    setSavingAutoCredit(true);
+    try {
+      const res = await api.updateNewUserAutoCredit({
+        enabled: autoCredit.enabled,
+        amountUSD: Math.max(0, Number(autoCredit.amountUSD) || 0),
+      });
+      if (res.success) onSuccess('Automatic credit for new users updated!');
+      else onError(res.error?.message || 'Failed to save auto-credit setting.');
+    } finally {
+      setSavingAutoCredit(false);
+    }
+  };
+
+  const handleSaveChatRetention = async () => {
+    setSavingRetention(true);
+    try {
+      const res = await api.updateChatRetentionSettings({
+        memberRetentionHours: Math.max(1, Number(chatRetention.memberHours) || 24),
+        adminRetentionDays: Math.max(1, Number(chatRetention.adminDays) || 7),
+      });
+      if (res.success) onSuccess('Automatic chat cleanup settings saved!');
+      else onError(res.error?.message || 'Failed to save chat retention settings.');
+    } finally {
+      setSavingRetention(false);
+    }
+  };
+
+  const handleSaveCommunityButtons = async () => {
+    setSavingCommunity(true);
+    try {
+      const res = await api.updateAdminCommunityButtons(communityButtons);
+      if (res.success) onSuccess('Community buttons saved!');
+      else onError(res.error?.message || 'Failed to save community buttons.');
+    } finally {
+      setSavingCommunity(false);
+    }
+  };
+
+  const handleChangeOwnPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!ownCurrentPw || ownNewPw.length < 8) {
+      onError('Enter your current password and a new password of at least 8 characters.');
+      return;
+    }
+    setSavingOwnPw(true);
+    try {
+      const res = await api.changePassword({ currentPassword: ownCurrentPw, newPassword: ownNewPw });
+      if (res.success) {
+        onSuccess('Your password has been changed successfully.');
+        setOwnCurrentPw('');
+        setOwnNewPw('');
+      } else {
+        onError(res.error?.message || 'Unable to change password.');
+      }
+    } finally {
+      setSavingOwnPw(false);
+    }
+  };
 
   const handleDefaultThemeChange = async (next: 'orange' | 'green') => {
     setSavingTheme(true);
@@ -2203,46 +2500,285 @@ export const AdminCmsAndNotificationsPanel: React.FC<ExtraTabProps> = ({ onSucce
         </div>
       </div>
 
-      {/* Notification Settings */}
-      <div className="p-6 rounded-2xl bg-white border border-slate-200 space-y-4">
-        <div className="flex items-center justify-between">
-          <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-            <Bell className="w-4 h-4 text-indigo-600" />
-            In-App Notification Triggers
-          </h3>
-          <button
-            type="button"
-            onClick={saveNotif}
-            disabled={savingNotif}
-            className="px-3.5 py-1.5 rounded-xl bg-indigo-600 text-white text-xs font-bold cursor-pointer"
-          >
-            {savingNotif ? 'Saving...' : 'Save Triggers'}
-          </button>
-        </div>
-
-        <div className="space-y-2.5 text-xs">
-          {[
-            ['depositApproved', 'Notify user when Deposit is Approved'],
-            ['depositRejected', 'Notify user when Deposit is Rejected (includes reason)'],
-            ['withdrawalLifecycle', 'Notify user on Withdrawal Status Updates & Rejection'],
-            ['videoCompleted', 'Notify user on Video Completion'],
-            ['rewardCredited', 'Notify user on Automatic Video & Wallet Reward Credits'],
-            ['referralQualified', 'Notify referrer when Referral Qualifies'],
-            ['rankMilestone', 'Notify user when Rank Milestone Bonus Unlocks'],
-            ['supportReplies', 'Notify user on Support Agent Replies'],
-          ].map(([key, label]) => (
-            <label
-              key={key}
-              className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer"
-            >
-              <span className="font-semibold text-slate-700">{label}</span>
+      {/* Right Column: Notification Triggers + Auto-Credit + Chat Retention + Community Buttons + Own Password */}
+      <div className="space-y-6">
+        {/* Item #3: Automatic Credit for All New Users (Super Admin only) */}
+        <div className="p-6 rounded-2xl bg-white border border-slate-200 space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <Gift className="w-4 h-4 text-orange-600" />
+                Automatic Credit for All New Users
+              </h3>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                Automatically adds USD credit to every newly registered member&apos;s Credit Balance (not withdrawable, earns $0 referral commission).
+              </p>
+            </div>
+            {isSuperAdmin ? (
+              <button
+                type="button"
+                onClick={handleSaveAutoCredit}
+                disabled={savingAutoCredit}
+                className="btn-primary !h-8 !px-3 shrink-0"
+              >
+                {savingAutoCredit ? 'Saving…' : 'Save'}
+              </button>
+            ) : (
+              <span className="text-[10px] font-bold px-2.5 py-1 rounded-full border status-pending-pill shrink-0">
+                Super Admin Only
+              </span>
+            )}
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+            <label className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between cursor-pointer">
+              <span className="font-bold text-slate-700">Enable Auto-Credit on Signup</span>
               <input
                 type="checkbox"
-                checked={notif[key] !== false}
-                onChange={(e) => setNotif({ ...notif, [key]: e.target.checked })}
+                disabled={!isSuperAdmin}
+                checked={autoCredit.enabled}
+                onChange={(e) => setAutoCredit({ ...autoCredit, enabled: e.target.checked })}
               />
             </label>
-          ))}
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
+              <span className="font-bold text-slate-700">Credit Amount ($ USD)</span>
+              <input
+                type="number"
+                step="0.5"
+                min="0"
+                disabled={!isSuperAdmin}
+                value={autoCredit.amountUSD}
+                onChange={(e) =>
+                  setAutoCredit({ ...autoCredit, amountUSD: Math.max(0, parseFloat(e.target.value) || 0) })
+                }
+                className="w-24 px-2 py-1 rounded-lg bg-white border border-slate-300 font-mono font-bold text-right"
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Item #28: Automatic Chat Removal Settings */}
+        <div className="p-6 rounded-2xl bg-white border border-slate-200 space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <MessageSquare className="w-4 h-4 text-orange-600" />
+                Automatic Chat Cleanup Retention
+              </h3>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                Controls how long resolved/inactive chats stay visible to members (hours) vs archived in Admin (days).
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleSaveChatRetention}
+              disabled={savingRetention}
+              className="btn-primary !h-8 !px-3 shrink-0"
+            >
+              {savingRetention ? 'Saving…' : 'Save'}
+            </button>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
+              <span className="font-bold text-slate-700">Member Side (Hours)</span>
+              <input
+                type="number"
+                min="1"
+                max="720"
+                value={chatRetention.memberHours}
+                onChange={(e) =>
+                  setChatRetention({ ...chatRetention, memberHours: Math.max(1, parseInt(e.target.value, 10) || 24) })
+                }
+                className="w-20 px-2 py-1 rounded-lg bg-white border border-slate-300 font-mono font-bold text-center"
+              />
+            </div>
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
+              <span className="font-bold text-slate-700">Admin Archive (Days)</span>
+              <input
+                type="number"
+                min="1"
+                max="365"
+                value={chatRetention.adminDays}
+                onChange={(e) =>
+                  setChatRetention({ ...chatRetention, adminDays: Math.max(1, parseInt(e.target.value, 10) || 7) })
+                }
+                className="w-20 px-2 py-1 rounded-lg bg-white border border-slate-300 font-mono font-bold text-center"
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Item #32: Community Buttons Manager (2–5 Links shown right after Video Ads on Member Home) */}
+        <div className="p-6 rounded-2xl bg-white border border-slate-200 space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <Globe className="w-4 h-4 text-orange-600" />
+                Member Home Community Buttons (2–5 Links)
+              </h3>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                Shown right after the Video Ads section on Member Home. Only enabled buttons with a URL appear.
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {communityButtons.length < 5 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCommunityButtons((prev) => [
+                      ...prev,
+                      { id: `btn_${Date.now()}`, name: 'New Channel', url: '', icon: 'globe', enabled: true },
+                    ])
+                  }
+                  className="btn-secondary !h-8 !px-2.5"
+                >
+                  + Add
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleSaveCommunityButtons}
+                disabled={savingCommunity}
+                className="btn-primary !h-8 !px-3"
+              >
+                {savingCommunity ? 'Saving…' : 'Save'}
+              </button>
+            </div>
+          </div>
+          <div className="space-y-2 text-xs">
+            {communityButtons.map((btn, idx) => (
+              <div key={btn.id || idx} className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                <div className="grid grid-cols-12 gap-2 items-center">
+                  <input
+                    value={btn.name}
+                    onChange={(e) => {
+                      const next = [...communityButtons];
+                      next[idx] = { ...next[idx], name: e.target.value };
+                      setCommunityButtons(next);
+                    }}
+                    placeholder="Button label (e.g. WhatsApp Community)"
+                    className="col-span-5 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 font-bold"
+                  />
+                  <select
+                    value={btn.icon || 'globe'}
+                    onChange={(e) => {
+                      const next = [...communityButtons];
+                      next[idx] = { ...next[idx], icon: e.target.value };
+                      setCommunityButtons(next);
+                    }}
+                    className="col-span-3 px-2 py-1.5 rounded-lg bg-white border border-slate-200"
+                  >
+                    <option value="whatsapp">WhatsApp</option>
+                    <option value="telegram">Telegram</option>
+                    <option value="channel">Channel</option>
+                    <option value="globe">Website / Social</option>
+                  </select>
+                  <label className="col-span-3 flex items-center gap-1.5 font-bold text-slate-600 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(btn.enabled)}
+                      onChange={(e) => {
+                        const next = [...communityButtons];
+                        next[idx] = { ...next[idx], enabled: e.target.checked };
+                        setCommunityButtons(next);
+                      }}
+                    />
+                    <span>On</span>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setCommunityButtons((prev) => prev.filter((_, i) => i !== idx))}
+                    className="col-span-1 text-rose-600 hover:text-rose-700 flex justify-center cursor-pointer"
+                    title="Remove button"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <input
+                  value={btn.url}
+                  onChange={(e) => {
+                    const next = [...communityButtons];
+                    next[idx] = { ...next[idx], url: e.target.value };
+                    setCommunityButtons(next);
+                  }}
+                  placeholder="https://chat.whatsapp.com/... or https://t.me/..."
+                  className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 font-mono text-[11px]"
+                />
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Item #23c: Change Own Admin / Super Admin Password */}
+        <form onSubmit={handleChangeOwnPassword} className="p-6 rounded-2xl bg-white border border-slate-200 space-y-3 text-xs">
+          <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+            <KeyRound className="w-4 h-4 text-orange-600" />
+            Change My Account Password
+          </h3>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <input
+              type="password"
+              value={ownCurrentPw}
+              onChange={(e) => setOwnCurrentPw(e.target.value)}
+              placeholder="Current password"
+              required
+              className="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200"
+            />
+            <input
+              type="password"
+              value={ownNewPw}
+              onChange={(e) => setOwnNewPw(e.target.value)}
+              placeholder="New password (min 8 chars)"
+              minLength={8}
+              required
+              className="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200"
+            />
+          </div>
+          <button type="submit" disabled={savingOwnPw} className="btn-primary !h-9">
+            {savingOwnPw ? 'Updating…' : 'Update My Password'}
+          </button>
+        </form>
+
+        {/* Notification Settings */}
+        <div className="p-6 rounded-2xl bg-white border border-slate-200 space-y-4">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <Bell className="w-4 h-4 text-orange-600" />
+              In-App Notification Triggers
+            </h3>
+            <button
+              type="button"
+              onClick={saveNotif}
+              disabled={savingNotif}
+              className="btn-primary !h-8 !px-3"
+            >
+              {savingNotif ? 'Saving...' : 'Save Triggers'}
+            </button>
+          </div>
+
+          <div className="space-y-2.5 text-xs">
+            {[
+              ['depositApproved', 'Notify user when Deposit is Approved'],
+              ['depositRejected', 'Notify user when Deposit is Rejected (includes reason)'],
+              ['withdrawalLifecycle', 'Notify user on Withdrawal Status Updates & Rejection'],
+              ['videoCompleted', 'Notify user on Video Completion'],
+              ['rewardCredited', 'Notify user on Automatic Video & Wallet Reward Credits'],
+              ['referralQualified', 'Notify referrer when Referral Qualifies'],
+              ['rankMilestone', 'Notify user when Rank Milestone Bonus Unlocks'],
+              ['supportReplies', 'Notify user on Support Agent Replies'],
+            ].map(([key, label]) => (
+              <label
+                key={key}
+                className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer"
+              >
+                <span className="font-semibold text-slate-700">{label}</span>
+                <input
+                  type="checkbox"
+                  checked={notif[key] !== false}
+                  onChange={(e) => setNotif({ ...notif, [key]: e.target.checked })}
+                />
+              </label>
+            ))}
+          </div>
         </div>
       </div>
     </div>
@@ -2353,7 +2889,7 @@ export const AdminSupportAgentsPanel: React.FC<ExtraTabProps> = ({ onSuccess, on
     <div className="p-5 rounded-2xl bg-white border border-slate-200 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-          <Headphones className="w-4 h-4 text-purple-600" />
+          <Headphones className="w-4 h-4 text-orange-600" />
           Support Agents Roster &amp; Performance ({agents.length} / 10 Max)
         </h3>
         <span className="text-[11px] font-semibold text-emerald-700">
@@ -2390,7 +2926,7 @@ export const AdminSupportAgentsPanel: React.FC<ExtraTabProps> = ({ onSuccess, on
         <button
           type="submit"
           disabled={creating || agents.length >= 10}
-          className="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 disabled:bg-slate-200 text-white text-xs font-bold cursor-pointer"
+          className="btn-primary !h-9"
         >
           {creating ? 'Adding...' : '+ Add Agent'}
         </button>
@@ -2610,7 +3146,7 @@ export const AdminLivePopupsTab: React.FC<ExtraTabProps> = ({ onSuccess, onError
     setSavingItem(true);
     try {
       const payload = {
-        userName: userName.trim() || undefined,
+        userName: userName.trim() || null,
         eventType: eventType.trim(),
         amountText: amountText.trim(),
         timeText: timeText.trim(),
@@ -2814,7 +3350,7 @@ export const AdminLivePopupsTab: React.FC<ExtraTabProps> = ({ onSuccess, onError
                       setAmountText(item.amountText);
                       setTimeText(item.timeText);
                     }}
-                    className="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold text-[11px] cursor-pointer"
+                    className="px-2.5 py-1 rounded-lg bg-orange-50 hover:bg-orange-100 text-orange-700 font-bold text-[11px] cursor-pointer"
                   >
                     Edit
                   </button>
@@ -2831,6 +3367,297 @@ export const AdminLivePopupsTab: React.FC<ExtraTabProps> = ({ onSuccess, onError
           </div>
         )}
       </div>
+    </div>
+  );
+};
+
+/* =========================================================================
+   9. AI SUPPORT BOT TRAINER PANEL (Item #29)
+   ========================================================================= */
+export const AdminBotKnowledgePanel: React.FC<ExtraTabProps> = ({ onSuccess, onError }) => {
+  const [entries, setEntries] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [title, setTitle] = useState('');
+  const [keywords, setKeywords] = useState('');
+  const [answer, setAnswer] = useState('');
+  const [isActive, setIsActive] = useState(true);
+  const [saving, setSaving] = useState(false);
+
+  const load = async () => {
+    setLoading(true);
+    try {
+      const res = await api.getBotKnowledge();
+      if (res.success && Array.isArray(res.data)) setEntries(res.data);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    load();
+  }, []);
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!title.trim() || !answer.trim()) return;
+    setSaving(true);
+    try {
+      const payload = {
+        title: title.trim(),
+        keywords: keywords.trim(),
+        answer: answer.trim(),
+        isActive,
+      };
+      const res = editingId
+        ? await api.updateBotKnowledge(editingId, payload)
+        : await api.createBotKnowledge(payload);
+      if (res.success) {
+        onSuccess(editingId ? 'AI Bot Q&A updated.' : 'AI Bot Q&A added & live immediately!');
+        setEditingId(null);
+        setTitle('');
+        setKeywords('');
+        setAnswer('');
+        setIsActive(true);
+        load();
+      } else {
+        onError(res.error?.message || 'Failed to save bot knowledge.');
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDelete = async (id: string) => {
+    const res = await api.deleteBotKnowledge(id);
+    if (res.success) {
+      onSuccess('AI Bot Q&A deleted.');
+      load();
+    } else {
+      onError(res.error?.message || 'Failed to delete entry.');
+    }
+  };
+
+  return (
+    <div className="space-y-5">
+      <form onSubmit={handleSave} className="p-5 rounded-2xl bg-white border border-slate-200 space-y-3 text-xs">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
+            <Bot className="w-4 h-4 text-orange-600" />
+            {editingId ? 'Edit AI Bot Knowledge Entry' : 'Train Support AI Bot — Add Custom Q&A'}
+          </h3>
+          {editingId && (
+            <button
+              type="button"
+              onClick={() => {
+                setEditingId(null);
+                setTitle('');
+                setKeywords('');
+                setAnswer('');
+                setIsActive(true);
+              }}
+              className="btn-secondary !h-8 !px-3"
+            >
+              Cancel Edit
+            </button>
+          )}
+        </div>
+        <p className="text-[11px] text-slate-500">
+          The AI Support Bot checks these custom Admin answers FIRST whenever a customer sends a message. Separate trigger keywords with commas.
+        </p>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label className="block font-bold text-slate-700 mb-1">Topic / Question Title *</label>
+            <input
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              required
+              placeholder="e.g. Meezan Bank Deposit Timing"
+              className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200"
+            />
+          </div>
+          <div>
+            <label className="block font-bold text-slate-700 mb-1">Trigger Keywords (comma-separated) *</label>
+            <input
+              value={keywords}
+              onChange={(e) => setKeywords(e.target.value)}
+              required
+              placeholder="e.g. meezan, pkr, pakistan bank, local deposit"
+              className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200"
+            />
+          </div>
+        </div>
+        <div>
+          <label className="block font-bold text-slate-700 mb-1">Bot Answer *</label>
+          <textarea
+            rows={3}
+            value={answer}
+            onChange={(e) => setAnswer(e.target.value)}
+            required
+            placeholder="Write the exact helpful answer the AI Support Bot should reply with..."
+            className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200"
+          />
+        </div>
+        <div className="flex items-center justify-between">
+          <label className="flex items-center gap-2 font-semibold text-slate-700 cursor-pointer">
+            <input type="checkbox" checked={isActive} onChange={(e) => setIsActive(e.target.checked)} />
+            Active &amp; Used by Support Bot
+          </label>
+          <button type="submit" disabled={saving} className="btn-primary !h-9">
+            <Save className="w-3.5 h-3.5" />
+            <span>{saving ? 'Saving…' : editingId ? 'Update Q&A' : 'Add to Bot Brain'}</span>
+          </button>
+        </div>
+      </form>
+
+      <div className="rounded-2xl bg-white border border-slate-200 overflow-hidden">
+        <div className="px-5 py-3 border-b border-slate-100 text-xs font-extrabold text-slate-900">
+          Trained AI Bot Knowledge ({entries.length})
+        </div>
+        {loading ? (
+          <div className="p-8 text-center text-xs text-slate-400">Loading bot knowledge…</div>
+        ) : entries.length === 0 ? (
+          <div className="p-8 text-center text-xs text-slate-500">
+            No custom Q&amp;As added yet. Add your first training entry above!
+          </div>
+        ) : (
+          <div className="divide-y divide-slate-100">
+            {entries.map((item) => (
+              <div key={item.id} className="p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3 text-xs">
+                <div className="space-y-1 min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="font-extrabold text-slate-900">{item.title}</span>
+                    <span
+                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                        item.isActive ? 'status-success-pill' : 'status-neutral-pill'
+                      }`}
+                    >
+                      {item.isActive ? 'Active' : 'Paused'}
+                    </span>
+                  </div>
+                  <div className="text-[11px] font-mono text-orange-700">Keywords: {item.keywords}</div>
+                  <p className="text-slate-600 whitespace-pre-wrap">{item.answer}</p>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingId(item.id);
+                      setTitle(item.title);
+                      setKeywords(item.keywords);
+                      setAnswer(item.answer);
+                      setIsActive(Boolean(item.isActive));
+                    }}
+                    className="btn-secondary !h-8 !px-2.5"
+                  >
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDelete(item.id)}
+                    className="px-2.5 h-8 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-[11px] cursor-pointer"
+                  >
+                    Delete
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+/* =========================================================================
+   10. CUSTOMER QUESTIONS LOG PANEL (Item #30 — Customer Questions ONLY + Username)
+   ========================================================================= */
+export const AdminCustomerQuestionsPanel: React.FC = () => {
+  const [questions, setQuestions] = useState<any[]>([]);
+  const [search, setSearch] = useState('');
+  const [loading, setLoading] = useState(true);
+
+  const load = async (q?: string) => {
+    setLoading(true);
+    try {
+      const res = await api.getCustomerQuestions(q || undefined);
+      if (res.success && res.data) {
+        const list = Array.isArray(res.data) ? res.data : (res.data as any).items || [];
+        setQuestions(list);
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    load();
+  }, []);
+
+  return (
+    <div className="rounded-2xl bg-white border border-slate-200 overflow-hidden space-y-0">
+      <div className="p-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
+            <MessageSquare className="w-4 h-4 text-orange-600" />
+            Customer Questions Feed ({questions.length})
+          </h3>
+          <p className="text-[11px] text-slate-500">
+            Clean log of ONLY customer questions with username &amp; timestamp — use this to spot frequent questions and train the AI Bot.
+          </p>
+        </div>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            load(search.trim());
+          }}
+          className="flex items-center gap-2"
+        >
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search question or username..."
+            className="h-9 px-3 rounded-xl bg-slate-50 border border-slate-200 text-xs w-56"
+          />
+          <button type="submit" className="btn-secondary !h-9 !px-3">
+            <Search className="w-3.5 h-3.5" /> Search
+          </button>
+        </form>
+      </div>
+
+      {loading ? (
+        <div className="p-8 text-center text-xs text-slate-400">Loading customer questions…</div>
+      ) : questions.length === 0 ? (
+        <div className="p-8 text-center text-xs text-slate-500">No customer questions recorded yet.</div>
+      ) : (
+        <div className="overflow-x-auto max-h-[520px] overflow-y-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-slate-50 text-[10px] uppercase text-slate-500 border-b border-slate-200 sticky top-0">
+              <tr>
+                <th className="py-2.5 px-4">Customer</th>
+                <th className="py-2.5 px-4">Question Asked</th>
+                <th className="py-2.5 px-4 text-right">Asked At</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {questions.map((q) => (
+                <tr key={q.id} className="hover:bg-slate-50">
+                  <td className="py-3 px-4 font-bold text-slate-900 whitespace-nowrap">
+                    {q.userName || 'Guest Member'}
+                    {q.userEmail && (
+                      <div className="text-[10px] font-normal text-slate-400">{q.userEmail}</div>
+                    )}
+                  </td>
+                  <td className="py-3 px-4 text-slate-700">{q.question}</td>
+                  <td className="py-3 px-4 text-right text-[10px] text-slate-400 whitespace-nowrap">
+                    {new Date(q.createdAt).toLocaleString()}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   );
 };

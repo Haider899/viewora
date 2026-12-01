@@ -40,6 +40,8 @@ model User {
   savedAccountTitle     String?
   savedAccountNumber    String?
   preferredTheme        String?   // "orange" | "green" | null (inherits admin default theme)
+  adminCreditCents      Int       @default(0) // Tracks admin-given Credit Balance (excluded from referral commissions — Item #8)
+  adminBonusCents       Int       @default(0) // Tracks admin-given Bonus money (excluded from referral commissions — Item #8)
   createdAt             DateTime  @default(now())
   updatedAt             DateTime  @updatedAt
 
@@ -103,6 +105,8 @@ model Package {
   validityLabel     String?           // Editable card validity e.g. "Lifetime"
   levelLabel        String?           // Editable card level e.g. "LEVEL 1"
   customRewardCents Int?              // Optional custom reward per ad override in cents
+  dailyBonusPercent Float             @default(0) // Per-package daily bonus % of package price (Item #7)
+  videoRewardPercents String?         // JSON map { [videoId]: percentOfPackagePrice } set by Super Admin (Item #6)
   referralRateLabel String?           // Editable referral commission text e.g. "5%–15%"
   features          String            // JSON encoded array of string features
   isActive          Boolean           @default(true)
@@ -120,6 +124,9 @@ model PackagePurchase {
   package         Package         @relation(fields: [packageId], references: [id])
   packageName     String          // Historical snapshot
   priceCentsPaid  Int             // Historical snapshot
+  paidFromAdminCreditCents Int    @default(0) // Portion paid from admin-given Credit/Bonus (Item #8)
+  paidFromOwnFundsCents    Int    @default(0) // Portion paid from member's own deposits/earnings (Item #8)
+  purchaseNumber           Int    @default(1) // 1st, 2nd, 3rd... package purchase for sponsor commission rules (Item #45)
   currency        String          @default("USD")
   videoLimitGranted Int           // Historical snapshot
   status          String          @default("ACTIVE") // ACTIVE, EXPIRED, CANCELLED
@@ -444,6 +451,7 @@ model SupportConversation {
   priority        String            @default("NORMAL") // LOW, NORMAL, HIGH
   assignedToId    String?
   assignedTo      User?             @relation("AssignedSupportAgent", fields: [assignedToId], references: [id], onDelete: SetNull)
+  memberClearedAt DateTime?         // Set when RESOLVED so member starts a fresh session while Admin keeps full history (Item #27)
   lastMessageAt   DateTime          @default(now())
   createdAt       DateTime          @default(now())
   updatedAt       DateTime          @updatedAt
@@ -604,5 +612,37 @@ model AdminDirectMessage {
 
   @@index([recipientId, createdAt])
   @@index([senderId])
+}
+
+// -------------------------------------------------------------
+// AI SUPPORT BOT CUSTOM KNOWLEDGE BASE (ITEM #29)
+// -------------------------------------------------------------
+model SupportBotKnowledge {
+  id          String   @id @default(uuid())
+  title       String
+  keywords    String   // Comma-separated trigger phrases/keywords
+  answer      String
+  isActive    Boolean  @default(true)
+  createdById String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([isActive])
+}
+
+// -------------------------------------------------------------
+// CUSTOMER QUESTIONS LOG (ITEM #30 — QUESTIONS ONLY + USERNAME)
+// -------------------------------------------------------------
+model CustomerQuestion {
+  id             String   @id @default(uuid())
+  conversationId String?
+  userId         String?
+  username       String
+  userEmail      String?
+  question       String
+  createdAt      DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([userId])
 }
 

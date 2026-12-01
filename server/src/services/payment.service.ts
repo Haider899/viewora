@@ -50,12 +50,14 @@ export class PaymentService {
       };
     }
 
-    const cleanRef = data.transactionRef.trim();
-    if (!cleanRef) {
-      throw { statusCode: 400, code: 'INVALID_REFERENCE', message: 'Transaction ID / Reference is required.' };
-    }
+    const rawRef = (data.transactionRef || '').trim();
+    // Item #47e: Transaction reference is optional on deposit submission; if provided, still enforce uniqueness!
+    const cleanRef =
+      rawRef.length > 0
+        ? rawRef
+        : `AUTO-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
 
-    // Issue #3: Payment proof screenshot is required for every new deposit submission
+    // Payment proof screenshot is required for every new deposit submission
     if (!data.proofImageUrl || !data.proofImageUrl.trim()) {
       throw {
         statusCode: 400,
@@ -64,17 +66,19 @@ export class PaymentService {
       };
     }
 
-    // Strict duplicate transaction reference prevention across all deposits
-    const existingRef = await prisma.depositRequest.findFirst({
-      where: { transactionRef: cleanRef },
-    });
+    // Strict duplicate transaction reference prevention whenever a reference was provided
+    if (rawRef.length > 0) {
+      const existingRef = await prisma.depositRequest.findFirst({
+        where: { transactionRef: cleanRef },
+      });
 
-    if (existingRef) {
-      throw {
-        statusCode: 400,
-        code: 'DUPLICATE_REFERENCE',
-        message: 'This transaction reference or hash has already been submitted. Duplicate references are not accepted.',
-      };
+      if (existingRef) {
+        throw {
+          statusCode: 400,
+          code: 'DUPLICATE_REFERENCE',
+          message: 'This transaction reference or hash has already been submitted. Duplicate references are not accepted.',
+        };
+      }
     }
 
     const created = await prisma.depositRequest.create({
@@ -267,10 +271,65 @@ export class PaymentService {
     return result;
   }
 
-  // Admin Payment Channel Management (Create, List, Edit, Delete — S2 Multi-Currency Support)
+  // Admin Payment Channel Management (Create, List, Edit, Delete — S2 Multi-Currency + Item #47 QR, Logs & Per-Wallet Stats)
   static async getAllPaymentMethods() {
-    return await prisma.paymentMethod.findMany({
-      orderBy: { createdAt: 'asc' },
+    const [methods, depositGroups] = await Promise.all([
+      prisma.paymentMethod.findMany({
+        orderBy: { createdAt: 'asc' },
+      }),
+      prisma.depositRequest.groupBy({
+        by: ['paymentMethodId', 'status'],
+        _count: { id: true },
+        _sum: { amountCents: true },
+      }),
+    ]);
+
+    const statsMap = new Map<
+      string,
+      { totalCount: number; approvedCount: number; pendingCount: number; approvedAmountCents: number; totalAmountCents: number }
+    >();
+    for (const g of depositGroups) {
+      const cur = statsMap.get(g.paymentMethodId) || {
+        totalCount: 0,
+        approvedCount: 0,
+        pendingCount: 0,
+        approvedAmountCents: 0,
+        totalAmountCents: 0,
+      };
+      const cnt = g._count.id || 0;
+      const amt = g._sum.amountCents || 0;
+      cur.totalCount += cnt;
+      cur.totalAmountCents += amt;
+      if (g.status === DepositStatus.APPROVED) {
+        cur.approvedCount += cnt;
+        cur.approvedAmountCents += amt;
+      } else if (g.status === DepositStatus.PENDING) {
+        cur.pendingCount += cnt;
+      }
+      statsMap.set(g.paymentMethodId, cur);
+    }
+
+    return methods.map((m) => ({
+      ...m,
+      depositStats: statsMap.get(m.id) || {
+        totalCount: 0,
+        approvedCount: 0,
+        pendingCount: 0,
+        approvedAmountCents: 0,
+        totalAmountCents: 0,
+      },
+    }));
+  }
+
+  /** Item #47c: Channel / wallet audit logs showing who added/changed each payment channel and when */
+  static async getPaymentMethodLogs(limit = 50) {
+    return await prisma.auditLog.findMany({
+      where: { resourceType: 'PaymentMethod' },
+      orderBy: { createdAt: 'desc' },
+      take: limit,
+      include: {
+        user: { select: { id: true, fullName: true, email: true, role: true } },
+      },
     });
   }
 

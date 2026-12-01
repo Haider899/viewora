@@ -23,6 +23,7 @@ import { CompanyDocumentService } from '../services/companyDocument.service.js';
 import { AccountLevelService } from '../services/accountLevel.service.js';
 import { AdminService } from '../services/admin.service.js';
 import { PackageService } from '../services/package.service.js';
+import { PaymentService } from '../services/payment.service.js';
 import { ReferralService } from '../services/referral.service.js';
 import { NotificationService } from '../services/notification.service.js';
 import { SupportService } from '../services/support.service.js';
@@ -611,6 +612,138 @@ router.put('/live-popups-settings', requireRole(UserRole.SUPER_ADMIN, UserRole.C
   try {
     const settings = await AdminService.updateLivePopupSettings(req.user!.userId, req.body);
     res.json({ success: true, data: settings, message: 'Live activity popup settings saved.' });
+  } catch (err) { next(err); }
+});
+
+// Item #21: Permanent User Delete — SUPER_ADMIN ONLY!
+router.delete('/users/:id', requireRole(UserRole.SUPER_ADMIN), async (req, res, next) => {
+  try {
+    const result = await AdminService.deleteUserAccount(req.user!.userId, req.params.id);
+    res.json({ success: true, data: result, message: `User "${result.fullName}" permanently deleted.` });
+  } catch (err: any) {
+    res.status(err.statusCode || 400).json({ success: false, error: { message: err.message || 'Failed to delete user.' } });
+  }
+});
+
+// Item #23: Admin / Super Admin Password Powers
+router.post('/users/:id/password', requireRole(UserRole.SUPER_ADMIN, UserRole.FINANCE_ADMIN, UserRole.CONTENT_ADMIN), async (req, res, next) => {
+  try {
+    const nextPw = req.body.newPassword || req.body.password;
+    const result = await AdminService.adminChangeUserPassword(
+      req.user!.userId,
+      req.user!.role,
+      req.params.id,
+      nextPw
+    );
+    res.json({ success: true, data: result, message: `Password updated for ${result.fullName}.` });
+  } catch (err: any) {
+    res.status(err.statusCode || 400).json({ success: false, error: { message: err.message || 'Failed to update password.' } });
+  }
+});
+
+// Item #6: Super Admin-only Per-Plan, Per-Video Reward % Matrix
+router.put('/packages/reward-matrix', requireRole(UserRole.SUPER_ADMIN), async (req, res, next) => {
+  try {
+    const results = await PackageService.updateVideoRewardMatrix(req.user!.userId, req.body.matrix || req.body);
+    res.json({ success: true, data: results, message: 'Per-plan video reward percentages saved!' });
+  } catch (err) { next(err); }
+});
+
+// Item #7: Per-Package Daily Bonus Settlement Trigger
+router.post('/packages/settle-daily-bonuses', requireRole(UserRole.SUPER_ADMIN), async (req, res, next) => {
+  try {
+    const result = await PackageService.settlePackageDailyBonuses(req.user!.userId);
+    res.json({ success: true, data: result, message: `Daily package bonuses settled for ${result.settledCount} members.` });
+  } catch (err) { next(err); }
+});
+
+// Item #47c: Payment Channel Change Logs
+router.get('/payment-methods/logs', requireRole(UserRole.SUPER_ADMIN, UserRole.FINANCE_ADMIN), async (req, res, next) => {
+  try {
+    const logs = await PaymentService.getPaymentMethodLogs(60);
+    res.json({ success: true, data: logs });
+  } catch (err) { next(err); }
+});
+
+// Item #3: Automatic Credit for All New Users (Super Admin Only)
+router.get('/settings/new-user-auto-credit', requireRole(UserRole.SUPER_ADMIN), async (req, res, next) => {
+  try {
+    const cfg = await AdminService.getNewUserAutoCredit();
+    res.json({ success: true, data: cfg });
+  } catch (err) { next(err); }
+});
+
+router.put('/settings/new-user-auto-credit', requireRole(UserRole.SUPER_ADMIN), async (req, res, next) => {
+  try {
+    const cfg = await AdminService.updateNewUserAutoCredit(req.user!.userId, req.body);
+    res.json({ success: true, data: cfg, message: 'New user automatic credit setting saved.' });
+  } catch (err) { next(err); }
+});
+
+// Item #28: Chat Auto-Removal Retention Settings
+router.get('/settings/chat-retention', requireRole(UserRole.SUPER_ADMIN), async (req, res, next) => {
+  try {
+    const cfg = await AdminService.getChatRetentionSettings();
+    res.json({ success: true, data: cfg });
+  } catch (err) { next(err); }
+});
+
+router.put('/settings/chat-retention', requireRole(UserRole.SUPER_ADMIN), async (req, res, next) => {
+  try {
+    const cfg = await AdminService.updateChatRetentionSettings(req.user!.userId, req.body);
+    res.json({ success: true, data: cfg, message: 'Chat auto-removal retention periods saved.' });
+  } catch (err) { next(err); }
+});
+
+// Item #32: Community Buttons Management
+router.get('/settings/community-buttons', requireRole(UserRole.SUPER_ADMIN, UserRole.CONTENT_ADMIN), async (req, res, next) => {
+  try {
+    const buttons = await AdminService.getCommunityButtons(false);
+    res.json({ success: true, data: buttons });
+  } catch (err) { next(err); }
+});
+
+router.put('/settings/community-buttons', requireRole(UserRole.SUPER_ADMIN, UserRole.CONTENT_ADMIN), async (req, res, next) => {
+  try {
+    const buttons = await AdminService.updateCommunityButtons(req.user!.userId, req.body.buttons || req.body);
+    res.json({ success: true, data: buttons, message: 'Community buttons saved.' });
+  } catch (err) { next(err); }
+});
+
+// Item #29: Support AI Bot Knowledge Base CRUD
+router.get('/support/bot-knowledge', requireRole(UserRole.SUPER_ADMIN, UserRole.FINANCE_ADMIN, UserRole.CONTENT_ADMIN), async (req, res, next) => {
+  try {
+    const items = await AdminService.getBotKnowledge();
+    res.json({ success: true, data: items });
+  } catch (err) { next(err); }
+});
+
+router.post('/support/bot-knowledge', requireRole(UserRole.SUPER_ADMIN, UserRole.FINANCE_ADMIN, UserRole.CONTENT_ADMIN), async (req, res, next) => {
+  try {
+    const item = await AdminService.createBotKnowledge(req.user!.userId, req.body);
+    res.status(201).json({ success: true, data: item, message: 'Bot knowledge entry added.' });
+  } catch (err) { next(err); }
+});
+
+router.put('/support/bot-knowledge/:id', requireRole(UserRole.SUPER_ADMIN, UserRole.FINANCE_ADMIN, UserRole.CONTENT_ADMIN), async (req, res, next) => {
+  try {
+    const item = await AdminService.updateBotKnowledge(req.params.id, req.body);
+    res.json({ success: true, data: item, message: 'Bot knowledge entry updated.' });
+  } catch (err) { next(err); }
+});
+
+router.delete('/support/bot-knowledge/:id', requireRole(UserRole.SUPER_ADMIN, UserRole.FINANCE_ADMIN, UserRole.CONTENT_ADMIN), async (req, res, next) => {
+  try {
+    await AdminService.deleteBotKnowledge(req.params.id);
+    res.json({ success: true, message: 'Bot knowledge entry deleted.' });
+  } catch (err) { next(err); }
+});
+
+// Item #30: Customer Questions Section (questions only + username)
+router.get('/support/customer-questions', requireRole(UserRole.SUPER_ADMIN, UserRole.FINANCE_ADMIN, UserRole.CONTENT_ADMIN, UserRole.SUPPORT_AGENT), async (req, res, next) => {
+  try {
+    const items = await AdminService.getCustomerQuestions(req.query.search as string | undefined);
+    res.json({ success: true, data: items });
   } catch (err) { next(err); }
 });
 

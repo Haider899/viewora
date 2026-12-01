@@ -260,7 +260,91 @@ export const LoginPage: React.FC<LoginProps> = ({ navigate }) => {
               <span>{loading ? 'Signing in…' : 'Sign In to Admin Portal'}</span>
               <ArrowRight className="w-4 h-4" />
             </button>
+            <div className="text-center pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setResetMode('request');
+                  setResetEmail(email.includes('@') ? email : '');
+                  setResetMsg(null);
+                  setResetErr(null);
+                }}
+                className="text-xs font-bold text-slate-600 hover:text-slate-900 hover:underline cursor-pointer"
+              >
+                Forgot Password?
+              </button>
+            </div>
           </form>
+
+          {/* Item #23d: Admin Portal Forgot Password Modal */}
+          {resetMode !== 'none' && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs">
+              <div className="bg-white rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-slate-200">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-base font-extrabold text-slate-900">Admin Password Recovery</h3>
+                  <button
+                    type="button"
+                    onClick={() => setResetMode('none')}
+                    className="text-slate-400 hover:text-slate-700 cursor-pointer"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+                {resetMode === 'request' ? (
+                  <form onSubmit={handleRequestReset} className="space-y-3 text-xs">
+                    <p className="text-slate-500">
+                      Enter your administrator email address to receive a 6-digit password reset code.
+                    </p>
+                    <input
+                      type="email"
+                      required
+                      value={resetEmail}
+                      onChange={(e) => setResetEmail(e.target.value)}
+                      placeholder="admin@u-ads.com"
+                      className="w-full h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm"
+                    />
+                    {resetErr && <p className="text-rose-600 font-semibold">{resetErr}</p>}
+                    <button
+                      type="submit"
+                      disabled={resetLoading}
+                      className="w-full h-11 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold cursor-pointer"
+                    >
+                      {resetLoading ? 'Sending Code…' : 'Send Reset Code'}
+                    </button>
+                  </form>
+                ) : (
+                  <form onSubmit={handleConfirmReset} className="space-y-3 text-xs">
+                    {resetMsg && <p className="p-2.5 rounded-xl status-success-pill border font-semibold">{resetMsg}</p>}
+                    <input
+                      type="text"
+                      required
+                      value={resetCode}
+                      onChange={(e) => setResetCode(e.target.value)}
+                      placeholder="6-digit reset code"
+                      className="w-full h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm font-mono"
+                    />
+                    <input
+                      type="password"
+                      required
+                      minLength={8}
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      placeholder="New password (min 8 chars)"
+                      className="w-full h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm"
+                    />
+                    {resetErr && <p className="text-rose-600 font-semibold">{resetErr}</p>}
+                    <button
+                      type="submit"
+                      disabled={resetLoading}
+                      className="btn-primary w-full !h-11"
+                    >
+                      {resetLoading ? 'Resetting…' : 'Reset Password'}
+                    </button>
+                  </form>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       </div>
     );

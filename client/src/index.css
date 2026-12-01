@@ -324,7 +324,8 @@ html[data-theme='green'] .btn-primary:hover:not(:disabled) {
 html[data-theme='green'] .bg-orange-500 {
   background-color: #10b981 !important;
 }
-html[data-theme='green'] .bg-orange-600 {
+html[data-theme='green'] .bg-orange-600,
+html[data-theme='green'] .bg-orange-600\/95 {
   background-color: #059669 !important;
 }
 html[data-theme='green'] .hover\:bg-orange-500:hover,
@@ -420,4 +421,92 @@ html[data-theme='green'] .via-amber-50\/70 {
 }
 html[data-theme='green'] .accent-orange-600 {
   accent-color: #059669 !important;
+}
+
+/* =====================================================================
+   STRICT STATUS COLOR DISCIPLINE (Item #41 & #40)
+   Success / Completed / Approved / Online / Money-In ALWAYS stay true green
+   regardless of Orange or Green brand theme!
+   ===================================================================== */
+.status-success-pill {
+  background-color: #ecfdf5 !important;
+  color: #047857 !important;
+  border-color: #a7f3d0 !important;
+}
+.status-success-solid {
+  background-color: #059669 !important;
+  color: #ffffff !important;
+}
+.status-money-in {
+  color: #059669 !important;
+}
+.status-error-pill {
+  background-color: #fff1f2 !important;
+  color: #be123c !important;
+  border-color: #fecdd3 !important;
+}
+.status-pending-pill {
+  background-color: #fffbeb !important;
+  color: #b45309 !important;
+  border-color: #fde68a !important;
+}
+.status-neutral-pill {
+  background-color: #f1f5f9 !important;
+  color: #475569 !important;
+  border-color: #e2e8f0 !important;
+}
+
+/* Item #40: Normalize any stray purple/indigo/teal accent utilities in Admin Portal to follow active Orange/Green theme */
+html[data-theme='orange'] .bg-purple-600,
+html[data-theme='orange'] .bg-indigo-600 {
+  background-color: #ea580c !important;
+}
+html[data-theme='orange'] .hover\:bg-purple-500:hover,
+html[data-theme='orange'] .hover\:bg-indigo-500:hover {
+  background-color: #c2410c !important;
+}
+html[data-theme='orange'] .bg-purple-50,
+html[data-theme='orange'] .bg-purple-100,
+html[data-theme='orange'] .bg-indigo-50 {
+  background-color: #fff7ed !important;
+}
+html[data-theme='orange'] .text-purple-600,
+html[data-theme='orange'] .text-purple-700,
+html[data-theme='orange'] .text-indigo-600,
+html[data-theme='orange'] .text-indigo-700,
+html[data-theme='orange'] .text-teal-700 {
+  color: #c2410c !important;
+}
+html[data-theme='orange'] .border-purple-200,
+html[data-theme='orange'] .border-purple-500,
+html[data-theme='orange'] .border-indigo-200,
+html[data-theme='orange'] .focus\:border-purple-500:focus {
+  border-color: #fb923c !important;
+}
+
+html[data-theme='green'] .bg-purple-600,
+html[data-theme='green'] .bg-indigo-600 {
+  background-color: #059669 !important;
+}
+html[data-theme='green'] .hover\:bg-purple-500:hover,
+html[data-theme='green'] .hover\:bg-indigo-500:hover {
+  background-color: #047857 !important;
+}
+html[data-theme='green'] .bg-purple-50,
+html[data-theme='green'] .bg-purple-100,
+html[data-theme='green'] .bg-indigo-50 {
+  background-color: #ecfdf5 !important;
+}
+html[data-theme='green'] .text-purple-600,
+html[data-theme='green'] .text-purple-700,
+html[data-theme='green'] .text-indigo-600,
+html[data-theme='green'] .text-indigo-700,
+html[data-theme='green'] .text-teal-700 {
+  color: #047857 !important;
+}
+html[data-theme='green'] .border-purple-200,
+html[data-theme='green'] .border-purple-500,
+html[data-theme='green'] .border-indigo-200,
+html[data-theme='green'] .focus\:border-purple-500:focus {
+  border-color: #10b981 !important;
 }

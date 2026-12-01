@@ -1032,4 +1032,187 @@ describe('U-Ads API & RBAC Integration Tests', () => {
         .send(origCfg);
     }
   });
+
+  // 33. Complete Developer File (2026-11-30) — All Core Money, Referral, Admin, Support & Channel Rules
+  it('33. Verifies Unified My Earnings withdrawal, TRC-20 validation, auto-credit $0 commission, per-plan video matrix, numeric ref codes, single Super Admin guard, AI Bot Trainer, and optional deposit ref', async () => {
+    const ts = Date.now();
+    const origAutoCredit = await request(app)
+      .get('/api/v1/admin/settings/new-user-auto-credit')
+      .set('Authorization', `Bearer ${adminToken}`);
+
+    try {
+      // 1. Numeric-only 5-digit referral code (#46) + New User Auto-Credit (#3) + Admin-funded $0 commission (#8)
+      await request(app)
+        .put('/api/v1/admin/settings/new-user-auto-credit')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ enabled: true, amountUSD: 60 });
+
+      const sponsorRes = await request(app).post('/api/v1/auth/register').send({
+        email: `r8-sponsor-${ts}@u-ads.com`,
+        password: 'Password123!',
+        fullName: 'R8 Sponsor',
+      });
+      expect(sponsorRes.status).toBe(201);
+      expect(sponsorRes.body.data.user.referralCode).toMatch(/^\d{5,}$/);
+
+      const childRes = await request(app).post('/api/v1/auth/register').send({
+        email: `r8-child-${ts}@u-ads.com`,
+        password: 'Password123!',
+        fullName: 'R8 AutoCredited Child',
+        referralCode: sponsorRes.body.data.user.referralCode,
+      });
+      expect(childRes.status).toBe(201);
+      const childToken = childRes.body.data.token;
+      const childId = childRes.body.data.user.id;
+
+      // Child received $60 auto-credit in USER_AVAILABLE
+      const childWallet = await request(app)
+        .get('/api/v1/wallet/summary')
+        .set('Authorization', `Bearer ${childToken}`);
+      expect(childWallet.body.data.USD.availableCents).toBe(6000);
+
+      // Child buys Starter ($50) using admin auto-credit -> Sponsor earns $0 commission (#8)
+      const pkgListRes = await request(app).get('/api/v1/packages');
+      const starterPkg = pkgListRes.body.data.find((p: any) => p.name === 'Starter');
+      expect(starterPkg).toBeTruthy();
+
+      const buyWithAutoCredit = await request(app)
+        .post('/api/v1/packages/purchase')
+        .set('Authorization', `Bearer ${childToken}`)
+        .send({ packageId: starterPkg.id, currency: 'USD', paymentSource: 'SUBSCRIPTION_CREDIT' });
+      expect([200, 201]).toContain(buyWithAutoCredit.status);
+
+      const sponsorSummaryAfterAdminCredit = await request(app)
+        .get('/api/v1/referrals/summary')
+        .set('Authorization', `Bearer ${sponsorRes.body.data.token}`);
+      expect(sponsorSummaryAfterAdminCredit.body.data.totalCommissionCents).toBe(0);
+
+      // 2. Unified My Earnings Withdrawal (#1): $4 Video + $4 Referral + $3 Bonus = $11 succeeds!
+      // And strict USDT TRC-20 format validation (#4) rejects bad address & accepts valid T... address!
+      await prisma.walletAccount.updateMany({
+        where: { userId: childId, accountType: 'USER_VIDEO_REWARDS', currency: 'USD' },
+        data: { balanceCents: 400 },
+      });
+      await prisma.walletAccount.updateMany({
+        where: { userId: childId, accountType: 'USER_REFERRAL', currency: 'USD' },
+        data: { balanceCents: 400 },
+      });
+      await prisma.walletAccount.updateMany({
+        where: { userId: childId, accountType: 'USER_OTHER_REWARDS', currency: 'USD' },
+        data: { balanceCents: 300 },
+      });
+
+      const badTrc20 = await request(app)
+        .post('/api/v1/withdrawals/request')
+        .set('Authorization', `Bearer ${childToken}`)
+        .send({
+          amountCents: 1100,
+          currency: 'USD',
+          payoutMethod: 'CRYPTO_USDT',
+          accountTitle: 'R8 Child',
+          accountNumber: 'INVALID_WALLET_123',
+          sourceWallet: 'COMBINED_EARNINGS',
+        });
+      expect(badTrc20.status).toBe(400);
+
+      const goodPooled = await request(app)
+        .post('/api/v1/withdrawals/request')
+        .set('Authorization', `Bearer ${childToken}`)
+        .send({
+          amountCents: 1100,
+          currency: 'USD',
+          payoutMethod: 'CRYPTO_USDT',
+          accountTitle: 'R8 Child',
+          accountNumber: 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t',
+          sourceWallet: 'COMBINED_EARNINGS',
+        });
+      expect(goodPooled.status).toBe(201);
+
+      // 3. Single Super Admin Guard (#22), Password Powers (#23), Silent Token Refresh (#24)
+      const secondSuperAttempt = await request(app)
+        .post(`/api/v1/admin/users/${childId}/role`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ role: 'SUPER_ADMIN', reason: 'Should be blocked' });
+      expect(secondSuperAttempt.status).toBe(400);
+
+      const pwChange = await request(app)
+        .post(`/api/v1/admin/users/${childId}/password`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ newPassword: 'BrandNewPassword789!' });
+      expect(pwChange.status).toBe(200);
+
+      const relogin = await request(app).post('/api/v1/auth/login').send({
+        email: `r8-child-${ts}@u-ads.com`,
+        password: 'BrandNewPassword789!',
+      });
+      expect(relogin.status).toBe(200);
+
+      const refreshRes = await request(app)
+        .post('/api/v1/auth/refresh-token')
+        .set('Authorization', `Bearer ${relogin.body.data.token}`);
+      expect(refreshRes.status).toBe(200);
+      expect(refreshRes.body.data.token).toBeTruthy();
+
+      // 4. Support AI Bot Trainer (#29) + Customer Questions Log (#30) + Optional Deposit TxRef (#47e)
+      const kbRes = await request(app)
+        .post('/api/v1/admin/support/bot-knowledge')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          title: 'R8 Custom Bot Answer',
+          keywords: 'zebracode, customtest',
+          answer: 'Custom Admin Bot Answer Verified!',
+          isActive: true,
+        });
+      expect(kbRes.status).toBe(201);
+
+      const convo = await request(app)
+        .post('/api/v1/support/conversations')
+        .set('Authorization', `Bearer ${relogin.body.data.token}`)
+        .send({});
+      const askCustom = await request(app)
+        .post(`/api/v1/support/conversations/${convo.body.data.id}/messages`)
+        .set('Authorization', `Bearer ${relogin.body.data.token}`)
+        .send({ message: 'Tell me about zebracode please' });
+      expect([200, 201]).toContain(askCustom.status);
+      expect(askCustom.body.data.botMessage?.message).toContain('Custom Admin Bot Answer Verified!');
+
+      const cqRes = await request(app)
+        .get('/api/v1/admin/support/customer-questions?search=zebracode')
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(cqRes.status).toBe(200);
+      expect(cqRes.body.data.length).toBeGreaterThanOrEqual(1);
+
+      // Optional transactionRef on deposit (#47e)
+      const methodsRes = await request(app).get('/api/v1/payments/methods');
+      const activeMethod = methodsRes.body.data[0];
+      const depNoRef = await request(app)
+        .post('/api/v1/payments/deposit')
+        .set('Authorization', `Bearer ${relogin.body.data.token}`)
+        .send({
+          paymentMethodId: activeMethod.id,
+          amountCents: 2500,
+          currency: 'USD',
+          proofImageUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+        });
+      expect(depNoRef.status).toBe(201);
+      expect(depNoRef.body.data.transactionRef).toBeTruthy();
+
+      // 5. Super Admin Hard Delete User (#21)
+      const delRes = await request(app)
+        .delete(`/api/v1/admin/users/${childId}`)
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(delRes.status).toBe(200);
+
+      // Cleanup KB entry
+      await request(app)
+        .delete(`/api/v1/admin/support/bot-knowledge/${kbRes.body.data.id}`)
+        .set('Authorization', `Bearer ${adminToken}`);
+    } finally {
+      // Restore auto-credit default
+      await request(app)
+        .put('/api/v1/admin/settings/new-user-auto-credit')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send(origAutoCredit.body?.data || { enabled: false, amountUSD: 0 });
+    }
+  });
 });

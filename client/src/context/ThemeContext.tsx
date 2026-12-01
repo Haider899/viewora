@@ -106,23 +106,25 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     refreshThemeConfig();
   }, [refreshThemeConfig]);
 
-  // Priority: logged-in member's own saved DB theme > cached choice > Admin default theme
-  const resolvedTheme: WebsiteTheme =
-    user?.preferredTheme === 'green' || user?.preferredTheme === 'orange'
+  // Item #44: Logged-out pages ALWAYS follow Super Admin's defaultTheme (never leak previous member's theme!)
+  // Logged-in members follow their saved DB preferredTheme > local choice > defaultTheme
+  const resolvedTheme: WebsiteTheme = user
+    ? user.preferredTheme === 'green' || user.preferredTheme === 'orange'
       ? user.preferredTheme
-      : user
-      ? defaultTheme
-      : localChoice || defaultTheme;
+      : localChoice || defaultTheme
+    : defaultTheme;
 
-  // Sync member's saved DB theme to localStorage so their login screen matches on next visit
+  // Clear localChoice when user logs out
   useEffect(() => {
-    if (user?.preferredTheme === 'green' || user?.preferredTheme === 'orange') {
+    if (!user) {
+      setLocalChoice(null);
+    } else if (user.preferredTheme === 'green' || user.preferredTheme === 'orange') {
       setLocalChoice(user.preferredTheme);
       try {
         localStorage.setItem(STORAGE_KEY, user.preferredTheme);
       } catch {}
     }
-  }, [user?.preferredTheme]);
+  }, [user]);
 
   useEffect(() => {
     applyThemeToDocument(resolvedTheme);

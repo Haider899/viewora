@@ -4,11 +4,69 @@ import { NotificationService } from './notification.service.js';
 import { AccountType, Currency, EntryType, LedgerTransactionType, WithdrawalStatus } from '../types/index.js';
 
 export class WithdrawalService {
+  /** Item #4: Strict payout destination format validation per withdrawal method */
+  static validatePayoutDestination(data: {
+    payoutMethod: string;
+    accountNumber: string;
+    country?: string;
+    bankName?: string;
+  }) {
+    const method = (data.payoutMethod || '').toUpperCase();
+    const dest = (data.accountNumber || '').trim();
+    if (!dest) {
+      throw { statusCode: 400, code: 'INVALID_ADDRESS', message: 'Payout wallet address or account number is required.' };
+    }
+    if (method === 'CRYPTO_USDT') {
+      // Valid TRON TRC-20 address: starts with T, exactly 34 Base58 characters
+      if (!/^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(dest)) {
+        throw {
+          statusCode: 400,
+          code: 'INVALID_USDT_ADDRESS',
+          message:
+            'Invalid USDT (TRC-20) wallet address. A valid TRC-20 address must start with "T" and be exactly 34 alphanumeric characters (Base58).',
+        };
+      }
+    } else if (method === 'BINANCE') {
+      const isUid = /^\d{6,15}$/.test(dest);
+      const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(dest);
+      if (!isUid && !isEmail) {
+        throw {
+          statusCode: 400,
+          code: 'INVALID_BINANCE_ID',
+          message: 'Invalid Binance Pay ID. Enter a valid 6–15 digit Binance UID or registered Binance email address.',
+        };
+      }
+    } else if (method === 'LOCAL_BANK') {
+      if (!data.country?.trim() || !data.bankName?.trim()) {
+        throw {
+          statusCode: 400,
+          code: 'BANK_DETAILS_REQUIRED',
+          message: 'Please select your Country and enter your Bank Name for local bank withdrawals.',
+        };
+      }
+      if (!/^[A-Za-z0-9\s-]{8,40}$/.test(dest)) {
+        throw {
+          statusCode: 400,
+          code: 'INVALID_IBAN',
+          message: 'Invalid IBAN / Bank Account number. It must be 8–40 letters or digits.',
+        };
+      }
+    } else if (method === 'USD_BANK_WIRE') {
+      if (!/^[A-Za-z0-9\s-/:()]{8,80}$/.test(dest)) {
+        throw {
+          statusCode: 400,
+          code: 'INVALID_BANK_ACCOUNT',
+          message: 'Invalid USD Bank Wire account / IBAN / SWIFT details (minimum 8 characters required).',
+        };
+      }
+    }
+  }
+
   /**
-   * User creates USD withdrawal request STRICTLY from earned wallets
-   * (USER_VIDEO_REWARDS, USER_REFERRAL, USER_OTHER_REWARDS).
-   * Paid-in deposits / subscription funds (USER_AVAILABLE) are NEVER withdrawable (Part 1 Rule 3 & Part 3 #3).
-   * Atomically locks funds in USER_RESERVED and saves member's payout details for future withdrawals (Part 3 #8).
+   * Item #1: Unified "My Earnings" withdrawable balance!
+   * All earned balances (Video Ad Rewards + Referral Commissions + Bonus Rewards) pool into ONE withdrawable total.
+   * The $10 minimum applies ONCE to the total, with no wallet splitting traps!
+   * Paid-in deposits / Credit Balance (USER_AVAILABLE) are NEVER withdrawable.
    */
   static async requestWithdrawal(userId: string, data: {
     amountCents: number;
@@ -18,7 +76,7 @@ export class WithdrawalService {
     bankName?: string;
     accountTitle: string;
     accountNumber: string;
-    sourceWallet?: 'USER_AVAILABLE' | 'USER_VIDEO_REWARDS' | 'USER_REFERRAL' | 'USER_OTHER_REWARDS';
+    sourceWallet?: 'USER_AVAILABLE' | 'USER_VIDEO_REWARDS' | 'USER_REFERRAL' | 'USER_OTHER_REWARDS' | 'COMBINED_EARNINGS';
   }) {
     const cur = Currency.USD;
     const minSetting = await prisma.systemSetting.findUnique({ where: { key: 'MIN_WITHDRAWAL_USD_CENTS' } });
@@ -42,35 +100,49 @@ export class WithdrawalService {
       };
     }
 
-    const validEarnedSources = ['USER_VIDEO_REWARDS', 'USER_REFERRAL', 'USER_OTHER_REWARDS'];
-    const sourceAccountType = (
-      data.sourceWallet && validEarnedSources.includes(data.sourceWallet)
-        ? data.sourceWallet
-        : AccountType.USER_VIDEO_REWARDS
-    ) as AccountType;
+    // Item #4: Strict address / account format validation
+    this.validatePayoutDestination(data);
 
     const created = await prisma.$transaction(async (tx) => {
-      const sourceAccount = await LedgerService.getOrCreateAccount(
-        tx,
-        sourceAccountType,
-        cur,
-        userId
-      );
+      const [videoAccount, refAccount, bonusAccount, reservedAccount] = await Promise.all([
+        LedgerService.getOrCreateAccount(tx, AccountType.USER_VIDEO_REWARDS, cur, userId),
+        LedgerService.getOrCreateAccount(tx, AccountType.USER_REFERRAL, cur, userId),
+        LedgerService.getOrCreateAccount(tx, AccountType.USER_OTHER_REWARDS, cur, userId),
+        LedgerService.getOrCreateAccount(tx, AccountType.USER_RESERVED, cur, userId),
+      ]);
 
-      if (sourceAccount.balanceCents < data.amountCents) {
+      const totalEarningsCents =
+        Math.max(0, videoAccount.balanceCents) +
+        Math.max(0, refAccount.balanceCents) +
+        Math.max(0, bonusAccount.balanceCents);
+
+      if (totalEarningsCents < data.amountCents) {
         throw {
           statusCode: 400,
           code: 'INSUFFICIENT_FUNDS',
-          message: `Insufficient earned funds in selected wallet. Required: $${(data.amountCents / 100).toFixed(2)} USD, Available: $${(sourceAccount.balanceCents / 100).toFixed(2)} USD.`,
+          message: `Insufficient My Earnings balance. Required: $${(data.amountCents / 100).toFixed(2)} USD, Available: $${(totalEarningsCents / 100).toFixed(2)} USD.`,
         };
       }
 
-      const reservedAccount = await LedgerService.getOrCreateAccount(
-        tx,
-        AccountType.USER_RESERVED,
-        cur,
-        userId
-      );
+      // Draw cleanly across all 3 earnings ledgers so total pooled My Earnings is 100% withdrawable
+      const orderedAccounts = [videoAccount, refAccount, bonusAccount];
+      let remaining = data.amountCents;
+      const debitEntries: Array<{ accountId: string; entryType: EntryType; amountCents: number }> = [];
+      let primaryUsedType: string = 'COMBINED_EARNINGS';
+      const usedTypes: string[] = [];
+
+      for (const acc of orderedAccounts) {
+        if (remaining <= 0) break;
+        const avail = Math.max(0, acc.balanceCents);
+        if (avail <= 0) continue;
+        const take = Math.min(remaining, avail);
+        debitEntries.push({ accountId: acc.id, entryType: EntryType.DEBIT, amountCents: take });
+        usedTypes.push(acc.accountType);
+        remaining -= take;
+      }
+      if (usedTypes.length === 1) {
+        primaryUsedType = usedTypes[0];
+      }
 
       const holdRef = `WDR-HOLD-${userId.slice(0, 8)}-${Date.now()}`;
       const holdLedgerTx = await LedgerService.postTransaction(
@@ -78,13 +150,9 @@ export class WithdrawalService {
           reference: holdRef,
           transactionType: LedgerTransactionType.WITHDRAWAL_HOLD,
           currency: cur,
-          description: `Withdrawal hold reservation from ${sourceAccountType}: $${(data.amountCents / 100).toFixed(2)} USD via ${data.payoutMethod}`,
+          description: `Withdrawal hold from My Earnings: $${(data.amountCents / 100).toFixed(2)} USD via ${data.payoutMethod}`,
           entries: [
-            {
-              accountId: sourceAccount.id,
-              entryType: EntryType.DEBIT,
-              amountCents: data.amountCents,
-            },
+            ...debitEntries,
             {
               accountId: reservedAccount.id,
               entryType: EntryType.CREDIT,
@@ -95,7 +163,7 @@ export class WithdrawalService {
         tx
       );
 
-      // Save member's payout details so they never have to retype on future withdrawals (Part 3 #8 + S2 Local Bank)
+      // Save member's payout details so they never have to retype on future withdrawals
       await tx.user.update({
         where: { id: userId },
         data: {
@@ -113,7 +181,7 @@ export class WithdrawalService {
           amountCents: data.amountCents,
           currency: cur,
           payoutMethod: data.payoutMethod,
-          sourceWallet: sourceAccountType,
+          sourceWallet: primaryUsedType,
           country: data.country?.trim() || null,
           bankName: data.bankName?.trim() || null,
           accountTitle: data.accountTitle.trim(),

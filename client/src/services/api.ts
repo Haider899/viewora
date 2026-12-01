@@ -92,6 +92,10 @@ class ApiClient {
     });
   }
 
+  async refreshToken() {
+    return this.request<{ token: string }>('/auth/refresh-token', { method: 'POST' });
+  }
+
   async changePassword(data: { currentPassword: string; newPassword: string }) {
     return this.request<any>('/auth/change-password', {
       method: 'POST',
@@ -261,7 +265,7 @@ class ApiClient {
     paymentMethodId: string;
     amountCents: number;
     currency: string;
-    transactionRef: string;
+    transactionRef?: string;
     senderPhone?: string;
     senderName?: string;
     proofImageUrl?: string;
@@ -396,7 +400,7 @@ class ApiClient {
     return this.request<{ settings: { enabled: boolean; intervalSeconds: number; durationSeconds: number }; items: any[] }>('/admin/live-popups');
   }
 
-  async createLivePopup(data: { userName?: string; eventType: string; amountText: string; timeText: string; isActive?: boolean }) {
+  async createLivePopup(data: { userName?: string | null; eventType: string; amountText: string; timeText: string; isActive?: boolean }) {
     return this.request<any>('/admin/live-popups', {
       method: 'POST',
       body: JSON.stringify(data),
@@ -837,7 +841,106 @@ class ApiClient {
     });
   }
 
-  // ─── Misc ────────────────────────────────────────────────────────────────
+  // ─── Misc & New Round 8 Admin / Member Endpoints ─────────────────────────
+  async getCommunityButtons() {
+    return this.request<any[]>('/community-buttons');
+  }
+
+  async getPublicReferralRates() {
+    return this.request<{
+      commissionRates: Record<string, number>;
+      minRatePercent: number;
+      maxRatePercent: number;
+      ranks: any[];
+    }>('/referral-rates');
+  }
+
+  async adminDeleteUser(userId: string) {
+    return this.request<any>(`/admin/users/${userId}`, { method: 'DELETE' });
+  }
+
+  async adminChangeUserPassword(userId: string, newPassword: string) {
+    return this.request<any>(`/admin/users/${userId}/password`, {
+      method: 'POST',
+      body: JSON.stringify({ newPassword }),
+    });
+  }
+
+  async adminUpdatePackageRewardMatrix(matrix: Record<string, Record<string, number>>) {
+    return this.request<any>('/admin/packages/reward-matrix', {
+      method: 'PUT',
+      body: JSON.stringify({ matrix }),
+    });
+  }
+
+  async adminSettlePackageDailyBonuses() {
+    return this.request<any>('/admin/packages/settle-daily-bonuses', { method: 'POST' });
+  }
+
+  async getAdminPaymentMethodLogs() {
+    return this.request<any[]>('/admin/payment-methods/logs');
+  }
+
+  async getNewUserAutoCredit() {
+    return this.request<{ enabled: boolean; amountUSD: number }>('/admin/settings/new-user-auto-credit');
+  }
+
+  async updateNewUserAutoCredit(data: { enabled: boolean; amountUSD: number }) {
+    return this.request<{ enabled: boolean; amountUSD: number }>('/admin/settings/new-user-auto-credit', {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async getChatRetentionSettings() {
+    return this.request<{ memberRetentionHours: number; adminRetentionDays: number }>('/admin/settings/chat-retention');
+  }
+
+  async updateChatRetentionSettings(data: { memberRetentionHours: number; adminRetentionDays: number }) {
+    return this.request<{ memberRetentionHours: number; adminRetentionDays: number }>('/admin/settings/chat-retention', {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async getAdminCommunityButtons() {
+    return this.request<any[]>('/admin/settings/community-buttons');
+  }
+
+  async updateAdminCommunityButtons(buttons: any[]) {
+    return this.request<any[]>('/admin/settings/community-buttons', {
+      method: 'PUT',
+      body: JSON.stringify({ buttons }),
+    });
+  }
+
+  async getBotKnowledge() {
+    return this.request<any[]>('/admin/support/bot-knowledge');
+  }
+
+  async createBotKnowledge(data: { title: string; keywords: string; answer: string; isActive?: boolean }) {
+    return this.request<any>('/admin/support/bot-knowledge', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async updateBotKnowledge(id: string, data: Partial<{ title: string; keywords: string; answer: string; isActive: boolean }>) {
+    return this.request<any>(`/admin/support/bot-knowledge/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async deleteBotKnowledge(id: string) {
+    return this.request<any>(`/admin/support/bot-knowledge/${id}`, { method: 'DELETE' });
+  }
+
+  async getCustomerQuestions(search?: string) {
+    const qs = search ? `?search=${encodeURIComponent(search)}` : '';
+    return this.request<any[]>(`/admin/support/customer-questions${qs}`);
+  }
+
   async triggerDailyBonusBatch() {
     return this.request<any>('/admin/bonuses/daily-batch', {
       method: 'POST',

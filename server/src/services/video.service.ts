@@ -77,6 +77,43 @@ export class VideoService {
     };
   }
 
+  /**
+   * Item #6: Per-Plan, Per-Video % of Package Price reward calculator!
+   * Priority:
+   *  1. If the member's active package has a Super Admin configured % for this video -> `package.priceCents * pct / 100`
+   *  2. Otherwise, fallback to individual video % / standard reward (preserves backwards compatibility for unconfigured videos)
+   */
+  static computePlanVideoRewardCents(
+    video: { id: string; rewardAmountCents: number; rewardPercentageBps?: number | null; rewardEligible?: boolean },
+    activePackage: { priceCents: number; videoRewardPercents?: string | null } | null | undefined,
+    fallbackLevel: string,
+    cfg: { defaultRewardCents: number; globalPercent: number; levelPercentages: Record<string, number> }
+  ): { cents: number; planRewardPercent: number | null } {
+    if (video.rewardEligible === false) return { cents: 0, planRewardPercent: null };
+    if (activePackage && activePackage.videoRewardPercents) {
+      try {
+        const map = JSON.parse(activePackage.videoRewardPercents);
+        const rawPct = map?.[video.id];
+        if (rawPct !== undefined && rawPct !== null && String(rawPct) !== '') {
+          const pct = Number(rawPct);
+          if (Number.isFinite(pct) && pct > 0) {
+            return {
+              cents: Math.max(1, Math.round((activePackage.priceCents * pct) / 100)),
+              planRewardPercent: pct,
+            };
+          }
+          if (pct === 0) {
+            return { cents: 0, planRewardPercent: 0 };
+          }
+        }
+      } catch {}
+    }
+    return {
+      cents: this.computeEffectiveRewardCents(video, fallbackLevel, cfg),
+      planRewardPercent: null,
+    };
+  }
+
   static computeEffectiveRewardCents(
     video: { rewardAmountCents: number; rewardPercentageBps?: number | null; rewardEligible?: boolean },
     userAccountLevel: string,
@@ -210,8 +247,14 @@ export class VideoService {
           select: { id: true, fullName: true, email: true },
         },
       },
-      orderBy: [{ assignedUserId: 'desc' }, { orderIndex: 'asc' }, { createdAt: 'desc' }],
+      // Item #18: Strict admin-defined video order (same order for every member)
+      orderBy: [{ orderIndex: 'asc' }, { createdAt: 'asc' }],
     });
+
+    const dailyClaimsLimit =
+      userActivePurchase?.package?.videoLimit ?? userActivePurchase?.videoLimitGranted ?? 0;
+    const dailyClaimsUsed = claimedThisCycleIds.size;
+    const dailyLimitReached = !isStaff && hasActivePackage && dailyClaimsLimit > 0 && dailyClaimsUsed >= dailyClaimsLimit;
 
     return videos.map((v) => {
       const isAssignedToUser = !!userId && v.assignedUserId === userId;
@@ -220,18 +263,18 @@ export class VideoService {
       const requiredPackageTier = v.minPackageTier || LEVEL_TO_TIER[requiredLevelKey] || 'Starter';
       const isExplicitlyLocked = Boolean(v.isLocked);
 
-      // Part 1 Rule 5, 6 & Part 4 #1, #2: Access strictly by assigned level + active package!
       const hasTierAccess =
         isStaff ||
         isAssignedToUser ||
         (!isExplicitlyLocked && hasActivePackage && effectiveUserLevelRank >= requiredLevelRank);
 
-      // Part 9: Open ads display member's active level reward; locked ads display the unlocking package's reward
-      const effectiveRewardCents = this.computeEffectiveRewardCents(
+      const rewardCalc = this.computePlanVideoRewardCents(
         v,
+        hasTierAccess && hasActivePackage ? userActivePurchase?.package : null,
         hasTierAccess && hasActivePackage ? effectiveUserLevel : requiredLevelKey,
         rewardCfg
       );
+      const effectiveRewardCents = rewardCalc.cents;
 
       const hasClaimedReward = claimedThisCycleIds.has(v.id);
 
@@ -242,12 +285,16 @@ export class VideoService {
         baseRewardAmountCents: v.rewardAmountCents,
         rewardAmountCents: effectiveRewardCents,
         effectiveRewardCents,
+        planRewardPercent: rewardCalc.planRewardPercent,
         // API Security: never expose stream URL for locked / next-level videos
         videoUrl: hasTierAccess ? v.videoUrl : '',
         hasAccess: hasTierAccess,
         isAssignedToUser,
         isWatched: watchedThisCycleIds.has(v.id) || hasClaimedReward,
         hasClaimedReward,
+        dailyClaimsUsed,
+        dailyClaimsLimit,
+        dailyLimitReached: dailyLimitReached && !hasClaimedReward,
         cycleKey: cycle.cycleKey,
         cycleEndsAt: cycle.windowEnd.toISOString(),
         isYouTube: hasTierAccess ? !!extractYouTubeId(v.videoUrl) : false,
@@ -277,13 +324,17 @@ export class VideoService {
     let isWatched = false;
     let hasClaimedReward = false;
     let effectiveUserLevel = 'NEW_USER';
+    let activePackageObj: any = null;
+    let dailyClaimsUsed = 0;
+    let dailyClaimsLimit = 0;
+    let isStaffUser = false;
     const isAssignedToUser = !!userId && video.assignedUserId === userId;
     const requiredLevelKey = video.minAccountLevel || TIER_TO_LEVEL[video.minPackageTier] || 'LEVEL_1';
     const requiredLevelRank = LEVEL_RANK[requiredLevelKey] ?? 1;
     const requiredPackageTier = video.minPackageTier || LEVEL_TO_TIER[requiredLevelKey] || 'Starter';
 
     if (userId) {
-      const [userRecord, userActivePurchase, session, claim] = await Promise.all([
+      const [userRecord, userActivePurchase, session, cycleClaims] = await Promise.all([
         prisma.user.findUnique({
           where: { id: userId },
           select: { role: true, accountLevel: true },
@@ -301,20 +352,25 @@ export class VideoService {
             completedAt: { gte: cycle.windowStart, lt: cycle.windowEnd },
           },
         }),
-        // Part 7: Match claims by BOTH cycleKey AND timestamp window so claims survive updates!
-        prisma.rewardClaim.findFirst({
+        prisma.rewardClaim.findMany({
           where: {
             userId,
-            videoId,
             OR: [
               { cycleKey: cycle.cycleKey },
               { claimedAt: { gte: cycle.windowStart, lt: cycle.windowEnd } },
             ],
           },
+          select: { videoId: true },
         }),
       ]);
 
+      activePackageObj = userActivePurchase?.package || null;
+      dailyClaimsLimit = userActivePurchase?.package?.videoLimit ?? userActivePurchase?.videoLimitGranted ?? 0;
+      const claimedIds = new Set(cycleClaims.map((c) => c.videoId));
+      dailyClaimsUsed = claimedIds.size;
+
       const isStaff = Boolean(userRecord && ['SUPER_ADMIN', 'CONTENT_ADMIN'].includes(userRecord.role));
+      isStaffUser = isStaff;
       const hasActivePackage = Boolean(userActivePurchase);
       const pkgLevelKey = userActivePurchase
         ? AccountLevelService.mapPackageToLevel(userActivePurchase.packageName)
@@ -338,15 +394,19 @@ export class VideoService {
           effectiveUserLevelRank >= requiredLevelRank;
       }
 
-      hasClaimedReward = Boolean(claim);
+      hasClaimedReward = claimedIds.has(videoId);
       isWatched = Boolean(session) || hasClaimedReward;
     }
 
-    const effectiveRewardCents = this.computeEffectiveRewardCents(
+    const rewardCalc = this.computePlanVideoRewardCents(
       video,
+      hasAccess ? activePackageObj : null,
       hasAccess && effectiveUserLevel !== 'NEW_USER' ? effectiveUserLevel : requiredLevelKey,
       rewardCfg
     );
+    const effectiveRewardCents = rewardCalc.cents;
+    const dailyLimitReached =
+      !isStaffUser && dailyClaimsLimit > 0 && dailyClaimsUsed >= dailyClaimsLimit && !hasClaimedReward;
 
     return {
       ...video,
@@ -355,12 +415,16 @@ export class VideoService {
       baseRewardAmountCents: video.rewardAmountCents,
       rewardAmountCents: effectiveRewardCents,
       effectiveRewardCents,
+      planRewardPercent: rewardCalc.planRewardPercent,
       // API Security: strip video stream URL when user does not have access
       videoUrl: hasAccess ? video.videoUrl : '',
       hasAccess,
       isAssignedToUser,
       isWatched,
       hasClaimedReward,
+      dailyClaimsUsed,
+      dailyClaimsLimit,
+      dailyLimitReached,
       cycleKey: cycle.cycleKey,
       cycleEndsAt: cycle.windowEnd.toISOString(),
       isYouTube: hasAccess ? !!extractYouTubeId(video.videoUrl) : false,
@@ -386,6 +450,15 @@ export class VideoService {
         statusCode: 403,
         code: 'ACCESS_RESTRICTED',
         message: `Upgrade to the ${video.minPackageTier} plan (${video.minAccountLevel}) to unlock this ad.`,
+      };
+    }
+
+    // Item #14: Enforce package daily video limit strictly before starting another ad!
+    if ((video as any).dailyLimitReached) {
+      throw {
+        statusCode: 400,
+        code: 'DAILY_LIMIT_REACHED',
+        message: `Daily video limit reached (${(video as any).dailyClaimsUsed}/${(video as any).dailyClaimsLimit}) for your current package. Come back after the 8:00 PM daily reset or upgrade your plan.`,
       };
     }
 
@@ -560,6 +633,15 @@ export class VideoService {
 
     if (!rewardAmountCents || rewardAmountCents <= 0) {
       throw { statusCode: 400, code: 'NO_REWARD', message: 'No reward amount is configured for this ad.' };
+    }
+
+    // Item #14: Enforce package video limit strictly per daily cycle (e.g. Starter limit 2 blocks 3rd claim!)
+    if ((accessCheck as any).dailyLimitReached) {
+      throw {
+        statusCode: 400,
+        code: 'DAILY_LIMIT_REACHED',
+        message: `Daily ad limit reached (${(accessCheck as any).dailyClaimsUsed}/${(accessCheck as any).dailyClaimsLimit}) for your current plan. Come back after the 8:00 PM reset or upgrade your plan.`,
+      };
     }
 
     // Part 7: Enforce one-claim-per-cycle using BOTH cycleKey AND claimedAt timestamp window
@@ -805,7 +887,7 @@ export class VideoService {
           select: { sessions: true, rewardClaims: true },
         },
       },
-      orderBy: [{ orderIndex: 'asc' }, { createdAt: 'desc' }],
+      orderBy: [{ orderIndex: 'asc' }, { createdAt: 'asc' }],
     });
 
     return videos.map((v) => ({

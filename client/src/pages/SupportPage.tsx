@@ -59,19 +59,40 @@ export const SupportPage: React.FC = () => {
     };
   }, [user]);
 
+  const [resolvedNotice, setResolvedNotice] = useState(false);
+
+  const startFreshSession = async () => {
+    if (!user) return;
+    const key = `uads_support_convo_id_${user.id}`;
+    localStorage.removeItem(key);
+    const freshRes = await api.getOrCreateSupportConversation({});
+    if (freshRes.success && freshRes.data) {
+      setConversation(freshRes.data);
+      setMessages(freshRes.data.messages || []);
+      localStorage.setItem(key, freshRes.data.id);
+    }
+  };
+
   useEffect(() => {
     if (!conversation?.id) return;
     const interval = setInterval(async () => {
       try {
         const res = await api.getSupportConversation(conversation.id);
         if (res.success && res.data) {
+          // Item #27: When Admin/Agent marks ticket RESOLVED, clear member chat & start fresh session!
+          if (res.data.status === 'RESOLVED') {
+            setResolvedNotice(true);
+            await startFreshSession();
+            setTimeout(() => setResolvedNotice(false), 6000);
+            return;
+          }
           setConversation(res.data);
           setMessages(res.data.messages || []);
         }
       } catch {}
     }, 3500);
     return () => clearInterval(interval);
-  }, [conversation?.id]);
+  }, [conversation?.id, user?.id]);
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -235,6 +256,15 @@ export const SupportPage: React.FC = () => {
             </button>
           )}
         </div>
+
+        {resolvedNotice && (
+          <div className="px-5 py-2.5 border-b status-success-pill text-xs font-bold flex items-center justify-between gap-2">
+            <span>Your previous ticket was marked resolved by our team. You have a fresh conversation ready below.</span>
+            <button type="button" onClick={() => setResolvedNotice(false)} className="p-0.5 cursor-pointer">
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
 
         {conversation?.status === 'WAITING_FOR_AGENT' && (
           <div className="px-5 py-2.5 bg-amber-50 border-b border-amber-200 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900">

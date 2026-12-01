@@ -65,7 +65,12 @@ export class ReferralService {
     sourceUserId: string,
     netRevenueCents: number,
     tx: Prisma.TransactionClient,
-    revenueEventId?: string
+    revenueEventId?: string,
+    fundingInfo?: {
+      ownFundsCents?: number;
+      adminFundedCents?: number;
+      purchaseNumber?: number;
+    }
   ) {
     const config = await this.getReferralConfig();
     const minQualifyingCents = Math.round((config.minQualifyingUSD || 20) * 100);
@@ -87,6 +92,20 @@ export class ReferralService {
       return null;
     }
 
+    // Item #8: Purchases paid with admin-given Credit/Bonus money earn NO referral commission!
+    const commissionBaseCents =
+      fundingInfo && typeof fundingInfo.ownFundsCents === 'number'
+        ? Math.max(0, fundingInfo.ownFundsCents)
+        : netRevenueCents;
+    const isFullyAdminFunded =
+      Boolean(fundingInfo && typeof fundingInfo.adminFundedCents === 'number' && fundingInfo.adminFundedCents > 0) &&
+      commissionBaseCents <= 0;
+
+    if (isFullyAdminFunded) {
+      return { qualified: false, reason: 'ADMIN_FUNDED_NO_COMMISSION', beneficiaryId: beneficiary.id, commission: null };
+    }
+
+    const purchaseNumber = fundingInfo?.purchaseNumber ?? 1;
     const newlyQualified = !sourceUser.isQualifiedReferral;
     if (newlyQualified) {
       await tx.user.update({
@@ -95,7 +114,7 @@ export class ReferralService {
       });
     }
 
-    // Check global referral bonus toggle + independent firstTransactionEnabled toggle (Part 3)
+    // Check global referral bonus toggle + independent firstTransactionEnabled toggle
     let globalRefEnabled = env.ENABLE_REFERRAL_COMMISSIONS;
     const bonusSetting = await tx.systemSetting.findUnique({ where: { key: 'BONUS_SETTINGS' } });
     if (bonusSetting) {
@@ -105,10 +124,88 @@ export class ReferralService {
       } catch {}
     }
 
-    const firstTxEnabled = config.firstTransactionEnabled !== false;
+    const tierCfg = config.purchaseTierCommissions || {
+      first: { enabled: true, ratePercent: null },
+      second: { enabled: false, ratePercent: 5 },
+      third: { enabled: false, ratePercent: 3 },
+    };
+
+    const firstTxEnabled =
+      config.firstTransactionEnabled !== false && tierCfg?.first?.enabled !== false;
     let firstTxCommission: any = null;
 
-    if (globalRefEnabled && firstTxEnabled) {
+    // Item #45: Sponsor commission on 2nd & 3rd package purchases (DIRECT sponsor ONLY, never uplines!)
+    if (globalRefEnabled && (purchaseNumber === 2 || purchaseNumber === 3) && commissionBaseCents > 0) {
+      const tierRule = purchaseNumber === 2 ? tierCfg.second : tierCfg.third;
+      const tierRate = Number(tierRule?.ratePercent ?? 0);
+      if (tierRule?.enabled === true && tierRate > 0 && beneficiary.status === 'ACTIVE') {
+        const commType = purchaseNumber === 2 ? 'SECOND_PURCHASE' : 'THIRD_PURCHASE';
+        const alreadyPaidTier = await tx.referralCommission.count({
+          where: { beneficiaryId: beneficiary.id, sourceUserId, commissionType: commType },
+        });
+        if (alreadyPaidTier === 0) {
+          const commissionCents = Math.round((commissionBaseCents * tierRate) / 100);
+          if (commissionCents > 0) {
+            const beneficiaryAccount = await LedgerService.getOrCreateAccount(
+              tx,
+              AccountType.USER_REFERRAL,
+              Currency.USD,
+              beneficiary.id
+            );
+            const sysExpenseAccount = await LedgerService.getOrCreateAccount(
+              tx,
+              AccountType.SYSTEM_EXPENSE_REFERRALS,
+              Currency.USD,
+              null
+            );
+            const ref = `REF-P${purchaseNumber}-${beneficiary.id.slice(0, 6)}-${sourceUserId.slice(0, 6)}-${Date.now()}`;
+            const ordinal = purchaseNumber === 2 ? '2nd' : '3rd';
+            const ledgerTx = await LedgerService.postTransaction(
+              {
+                reference: ref,
+                transactionType: LedgerTransactionType.REFERRAL_COMMISSION,
+                currency: Currency.USD,
+                description: `${ordinal} Package Purchase Commission (${tierRate}%) on ${sourceUser.fullName}'s package`,
+                entries: [
+                  { accountId: sysExpenseAccount.id, entryType: EntryType.DEBIT, amountCents: commissionCents },
+                  { accountId: beneficiaryAccount.id, entryType: EntryType.CREDIT, amountCents: commissionCents },
+                ],
+              },
+              tx
+            );
+            firstTxCommission = await tx.referralCommission.create({
+              data: {
+                beneficiaryId: beneficiary.id,
+                sourceUserId,
+                revenueEventId: revenueEventId || null,
+                commissionType: commType,
+                cycleKey: null,
+                sourceEarningsCents: commissionBaseCents,
+                positionNumber: null,
+                depthLevel: 1,
+                commissionCents,
+                currency: 'USD',
+                ratePercent: tierRate,
+                status: 'CREDITED',
+                ledgerTxId: ledgerTx.id,
+              },
+            });
+            await tx.notification.create({
+              data: {
+                userId: beneficiary.id,
+                title: `${ordinal} Purchase Referral Commission Credited`,
+                message: `${sourceUser.fullName} purchased another package! +$${(commissionCents / 100).toFixed(2)} USD (${tierRate}%) credited to My Earnings.`,
+                type: 'SUCCESS',
+              },
+            });
+          }
+        }
+      }
+      await this.checkAndAwardMilestones(beneficiary.id, Currency.USD, tx, config);
+      return { qualified: true, beneficiaryId: beneficiary.id, commission: firstTxCommission };
+    }
+
+    if (globalRefEnabled && firstTxEnabled && commissionBaseCents > 0) {
       // Strictly one-time per referred user
       const priorFirstTx = await tx.referralCommission.count({
         where: {
@@ -121,7 +218,6 @@ export class ReferralService {
         const useDepthMode = Boolean(config.depthCommissionEnabled);
         const maxLimit = Number(config.maxCommissionReferrals ?? 0);
 
-        // Compute direct sponsor chronological position (always needed for position mode & record keeping)
         const allQualifiedRefs = await tx.user.findMany({
           where: {
             referredById: beneficiary.id,
@@ -140,6 +236,14 @@ export class ReferralService {
           ? config.depthRates.map((x: any) => Number(x) || 0)
           : [20, 5, 2];
 
+        const explicitFirstRate =
+          tierCfg?.first?.ratePercent !== null &&
+          tierCfg?.first?.ratePercent !== undefined &&
+          String(tierCfg.first.ratePercent) !== '' &&
+          Number(tierCfg.first.ratePercent) > 0
+            ? Number(tierCfg.first.ratePercent)
+            : null;
+
         const visitedIds = new Set<string>([sourceUserId]);
         let currentUplineId: string | null = beneficiary.id;
 
@@ -155,14 +259,34 @@ export class ReferralService {
           if (!uplineUser) break;
           const nextUplineId: string | null = uplineUser.referredById;
 
-          // Only active uplines receive commission; Level 1 respects maxCommissionReferrals limit
           const allowedByCap = depth > 1 || maxLimit <= 0 || directPosition <= maxLimit;
           const ratePercent = useDepthMode
             ? Number(depthRates[depth - 1] ?? 0)
+            : depth === 1 && explicitFirstRate !== null
+            ? explicitFirstRate
             : this.resolvePositionRate(directPosition, config);
 
-          if (uplineUser.status === 'ACTIVE' && allowedByCap && ratePercent > 0) {
-            const commissionCents = Math.round((netRevenueCents * ratePercent) / 100);
+          // Item #10: Record $0 — limit reached in Commission History when capped by Total Referral Limit!
+          if (depth === 1 && !allowedByCap) {
+            await tx.referralCommission.create({
+              data: {
+                beneficiaryId: uplineUser.id,
+                sourceUserId,
+                revenueEventId: revenueEventId || null,
+                commissionType: 'FIRST_TRANSACTION',
+                cycleKey: null,
+                sourceEarningsCents: commissionBaseCents,
+                positionNumber: directPosition,
+                depthLevel: 1,
+                commissionCents: 0,
+                currency: 'USD',
+                ratePercent: 0,
+                status: 'LIMIT_REACHED',
+                ledgerTxId: null,
+              },
+            });
+          } else if (uplineUser.status === 'ACTIVE' && allowedByCap && ratePercent > 0) {
+            const commissionCents = Math.round((commissionBaseCents * ratePercent) / 100);
             if (commissionCents > 0) {
               const beneficiaryAccount = await LedgerService.getOrCreateAccount(
                 tx,
@@ -201,7 +325,7 @@ export class ReferralService {
                   revenueEventId: revenueEventId || null,
                   commissionType: 'FIRST_TRANSACTION',
                   cycleKey: null,
-                  sourceEarningsCents: netRevenueCents,
+                  sourceEarningsCents: commissionBaseCents,
                   positionNumber: depth === 1 ? directPosition : null,
                   depthLevel: depth,
                   commissionCents,
@@ -222,7 +346,7 @@ export class ReferralService {
                       : `Level ${depth} Referral Commission Credited`,
                   message: `${sourceUser.fullName} activated a qualifying package! +$${(commissionCents / 100).toFixed(2)} USD (${ratePercent}%${
                     useDepthMode ? ` — Level ${depth}` : ` — Position #${directPosition}`
-                  }) credited to your Referral Earnings.`,
+                  }) credited to My Earnings.`,
                   type: 'SUCCESS',
                 },
               });
@@ -327,15 +451,26 @@ export class ReferralService {
         fullName: true,
         referredById: true,
         isQualifiedReferral: true,
-        packagePurchases: { where: { status: 'ACTIVE' }, select: { id: true } },
+        packagePurchases: {
+          where: { status: 'ACTIVE' },
+          select: { id: true, paidFromOwnFundsCents: true, paidFromAdminCreditCents: true },
+        },
       },
     });
+
+    // Item #8: Referrals whose ONLY purchase was 100% admin-funded do NOT earn daily commission for sponsor
+    const isOwnFundedReferral = (u: any) => {
+      if (u.isQualifiedReferral) return true;
+      return (u.packagePurchases || []).some(
+        (p: any) => !(p.paidFromAdminCreditCents > 0 && p.paidFromOwnFundsCents === 0)
+      );
+    };
 
     // Group by sponsor so we compute accurate chronological referral positions
     const sponsorIds = Array.from(
       new Set(
         referredEarners
-          .filter((u) => u.referredById && u.referredById !== u.id && (u.isQualifiedReferral || u.packagePurchases.length > 0))
+          .filter((u) => u.referredById && u.referredById !== u.id && isOwnFundedReferral(u))
           .map((u) => u.referredById!)
       )
     );
@@ -739,14 +874,32 @@ export class ReferralService {
     const totalReferrals = user.referrals.length;
     const qualifiedReferrals = user.referrals.filter((r) => r.isQualifiedReferral || r.packagePurchases.length > 0).length;
 
+    const rankProgress = await this.getReferralRankAndProgress(userId);
+    const resetHour = await AccountLevelService.getDailyResetHour();
+    const cycle = AccountLevelService.getDailyWindow(resetHour);
+
+    // Item #11: Milestone bonuses MUST count inside Total Commissions AND appear in Commission History!
     let totalCommissionCents = 0;
     for (const c of user.referralCommissions) {
       totalCommissionCents += c.commissionCents;
     }
-
-    const rankProgress = await this.getReferralRankAndProgress(userId);
-    const resetHour = await AccountLevelService.getDailyResetHour();
-    const cycle = AccountLevelService.getDailyWindow(resetHour);
+    const milestoneItems = (rankProgress.milestoneClaims || []).map((m: any) => {
+      totalCommissionCents += Number(m.rewardAmountCents || 0);
+      return {
+        id: `milestone-${m.id}`,
+        sourceUserId: userId,
+        sourceUserName: `${m.rankName} Rank Milestone Bonus`,
+        positionNumber: null,
+        commissionType: 'RANK_MILESTONE',
+        status: 'CREDITED',
+        cycleKey: null,
+        sourceEarningsCents: null,
+        commissionCents: Number(m.rewardAmountCents || 0),
+        currency: 'USD',
+        ratePercent: 0,
+        createdAt: m.claimedAt instanceof Date ? m.claimedAt.toISOString() : String(m.claimedAt),
+      };
+    });
 
     // Stable chronological position numbers for ALL qualified referrals (1, 2, 3, 4, 5...)
     const qualifiedAsc = [...user.referrals]
@@ -835,19 +988,23 @@ export class ReferralService {
       rankProgress,
       referralConfig: rankProgress.config,
       referrals: enrichedReferrals,
-      commissions: user.referralCommissions.map((c) => ({
-        id: c.id,
-        sourceUserId: c.sourceUserId,
-        sourceUserName: c.sourceUser.fullName,
-        positionNumber: (c as any).positionNumber ?? positionBySourceUserId.get(c.sourceUserId) ?? null,
-        commissionType: (c as any).commissionType || 'DAILY_AD_EARNINGS',
-        cycleKey: (c as any).cycleKey || null,
-        sourceEarningsCents: (c as any).sourceEarningsCents ?? null,
-        commissionCents: c.commissionCents,
-        currency: 'USD',
-        ratePercent: c.ratePercent,
-        createdAt: c.createdAt.toISOString(),
-      })),
+      commissions: [
+        ...user.referralCommissions.map((c) => ({
+          id: c.id,
+          sourceUserId: c.sourceUserId,
+          sourceUserName: c.sourceUser.fullName,
+          positionNumber: (c as any).positionNumber ?? positionBySourceUserId.get(c.sourceUserId) ?? null,
+          commissionType: (c as any).commissionType || 'DAILY_AD_EARNINGS',
+          status: (c as any).status || 'CREDITED',
+          cycleKey: (c as any).cycleKey || null,
+          sourceEarningsCents: (c as any).sourceEarningsCents ?? null,
+          commissionCents: c.commissionCents,
+          currency: 'USD',
+          ratePercent: c.ratePercent,
+          createdAt: c.createdAt.toISOString(),
+        })),
+        ...milestoneItems,
+      ].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()),
     };
   }
 }

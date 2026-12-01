@@ -144,10 +144,7 @@ export const DepositPage: React.FC<DepositProps> = ({ navigate }) => {
       }
     }
 
-    if (!txRefInput.trim()) {
-      nextFieldErrors.txRef = 'Enter your transaction ID, TxHash, or wire reference.';
-    }
-
+    // Item #47e: Transaction reference is OPTIONAL (if provided, backend enforces uniqueness)
     // Issue #3: Payment receipt screenshot is strictly required
     if (!proofImage) {
       nextFieldErrors.proof = 'Please upload your payment receipt screenshot before submitting.';
@@ -166,7 +163,7 @@ export const DepositPage: React.FC<DepositProps> = ({ navigate }) => {
         paymentMethodId: selectedMethod.id,
         amountCents,
         currency: 'USD',
-        transactionRef: txRefInput.trim(),
+        transactionRef: txRefInput.trim() || undefined,
         senderName: senderName.trim() || undefined,
         senderPhone: senderPhone.trim() || undefined,
         proofImageUrl: proofImage || undefined,
@@ -334,6 +331,20 @@ export const DepositPage: React.FC<DepositProps> = ({ navigate }) => {
                 <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 leading-relaxed">
                   {selectedMethod.instructions}
                 </div>
+
+                {/* Item #47a/b: Optional QR Code — shown ONLY when admin uploaded one (never an empty box!) */}
+                {selectedMethod.qrCodeUrl && selectedMethod.qrCodeUrl.trim() !== '' && (
+                  <div className="pt-2 flex flex-col items-center gap-2 p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                    <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">
+                      Scan QR Code to Pay
+                    </span>
+                    <img
+                      src={selectedMethod.qrCodeUrl}
+                      alt={`${selectedMethod.name} QR Code`}
+                      className="w-40 h-40 object-contain rounded-xl bg-white p-1.5 border border-slate-200 shadow-2xs"
+                    />
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -408,11 +419,12 @@ export const DepositPage: React.FC<DepositProps> = ({ navigate }) => {
 
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                Transaction ID / TxHash / Wire Reference <span className="text-rose-600">*</span>
+                Transaction ID / TxHash / Wire Reference{' '}
+                <span className="text-slate-400 font-medium">(Optional)</span>
               </label>
               <input
                 type="text"
-                placeholder="Paste your exact transaction reference"
+                placeholder="Optional — paste transaction reference if available"
                 value={txRefInput}
                 onChange={(e) => {
                   setTxRefInput(e.target.value);
@@ -429,7 +441,7 @@ export const DepositPage: React.FC<DepositProps> = ({ navigate }) => {
                 </p>
               ) : (
                 <p className="mt-1 text-[11px] text-slate-400">
-                  Must match your payment receipt. Each reference can only be used once.
+                  Optional. If provided, each reference can only be used once.
                 </p>
               )}
             </div>
@@ -573,10 +585,10 @@ export const DepositPage: React.FC<DepositProps> = ({ navigate }) => {
                     <span
                       className={`text-[11px] font-bold px-2.5 py-1 rounded-full border ${
                         dep.status === 'APPROVED'
-                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          ? 'status-success-pill'
                           : dep.status === 'REJECTED'
-                          ? 'bg-rose-50 text-rose-700 border-rose-200'
-                          : 'bg-amber-50 text-amber-700 border-amber-200'
+                          ? 'status-error-pill'
+                          : 'status-pending-pill'
                       }`}
                     >
                       {dep.status === 'PENDING'
