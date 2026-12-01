@@ -265,7 +265,7 @@ export const WithdrawalPage: React.FC<WithdrawalProps> = () => {
               </span>
             </div>
             <p className="text-[11px] text-slate-500">
-              All earned money is combined into one withdrawable balance. Subscription Credit Balance (deposits) is non-withdrawable.
+              All your earnings (Video Ads, Referrals, and Bonuses) are combined here for easy withdrawal anytime once you reach ${MIN_WITHDRAWAL_USD}.00 USD.
             </p>
           </div>
 

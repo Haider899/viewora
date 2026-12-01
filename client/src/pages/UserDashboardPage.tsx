@@ -94,6 +94,7 @@ export const UserDashboardPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<UserTab>('overview');
   const [activePlayerVideoId, setActivePlayerVideoId] = useState<string | null>(null);
   const [packagesAutoSelectTier, setPackagesAutoSelectTier] = useState<string | null>(null);
+  const [depositPrefill, setDepositPrefill] = useState<{ amountUSD?: string; packageName?: string } | null>(null);
 
   // Live Referral Rank summary (for sidebar card, avatar menu, and dashboard)
   const [referralRank, setReferralRank] = useState<string>('New');
@@ -244,11 +245,18 @@ export const UserDashboardPage: React.FC = () => {
     } else if (target === 'packages') {
       setPackagesAutoSelectTier(state?.autoSelectTier || null);
       setActiveTab('packages');
+    } else if (target === 'deposit') {
+      setPackagesAutoSelectTier(null);
+      if (state?.prefillAmountUSD) {
+        setDepositPrefill({ amountUSD: String(state.prefillAmountUSD), packageName: state.packageName });
+      } else {
+        setDepositPrefill(null);
+      }
+      setActiveTab('deposit');
     } else if (
       [
         'overview',
         'videos',
-        'deposit',
         'withdrawal',
         'transactions',
         'referrals',
@@ -259,6 +267,7 @@ export const UserDashboardPage: React.FC = () => {
       ].includes(target)
     ) {
       setPackagesAutoSelectTier(null);
+      setDepositPrefill(null);
       setActiveTab(target as UserTab);
       if (target === 'overview') refreshUser();
     } else if (target === 'wallet') {
@@ -494,8 +503,8 @@ export const UserDashboardPage: React.FC = () => {
               </button>
             </div>
 
-            {/* Language Selector */}
-            <div className="relative">
+            {/* Language Selector (data-notranslate keeps native language names crisp!) */}
+            <div className="relative" data-notranslate="true">
               <button
                 type="button"
                 onClick={() => setOpenMenu(openMenu === 'lang' ? 'none' : 'lang')}
@@ -914,7 +923,11 @@ export const UserDashboardPage: React.FC = () => {
           )}
           {activeTab === 'deposit' && (
             <div className="animate-page-in">
-              <DepositPage navigate={navigateInternal} />
+              <DepositPage
+                navigate={navigateInternal}
+                prefillAmountUSD={depositPrefill?.amountUSD || null}
+                prefillPackageName={depositPrefill?.packageName || null}
+              />
             </div>
           )}
           {activeTab === 'withdrawal' && (

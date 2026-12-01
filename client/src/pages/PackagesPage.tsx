@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 
 interface PackagesProps {
-  navigate?: (route: string) => void;
+  navigate?: (route: string, state?: any) => void;
   autoSelectTier?: string | null;
   onAutoSelectHandled?: () => void;
 }

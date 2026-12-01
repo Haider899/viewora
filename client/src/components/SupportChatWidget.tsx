@@ -43,10 +43,14 @@ export const SupportChatWidget: React.FC<SupportChatWidgetProps> = ({ navigate, 
   const [lightboxImage, setLightboxImage] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const messagesContainerRef = useRef<HTMLDivElement>(null);
+  const lastScrolledMsgIdRef = useRef<string | null>(null);
 
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  const scrollContainerToBottom = () => {
+    const el = messagesContainerRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+    }
   };
 
   useEffect(() => {
@@ -54,9 +58,22 @@ export const SupportChatWidget: React.FC<SupportChatWidgetProps> = ({ navigate, 
     localStorage.removeItem('uads_support_convo_id');
   }, []);
 
+  // ONLY scroll when drawer opens or a genuinely NEW message arrives (NEVER jump on polling!)
   useEffect(() => {
-    if (isOpen) scrollToBottom();
+    if (!isOpen) return;
+    const lastId = messages.length > 0 ? messages[messages.length - 1].id : null;
+    if (lastId && lastId !== lastScrolledMsgIdRef.current) {
+      lastScrolledMsgIdRef.current = lastId;
+      requestAnimationFrame(scrollContainerToBottom);
+    }
   }, [messages, isOpen]);
+
+  useEffect(() => {
+    if (isOpen) {
+      lastScrolledMsgIdRef.current = null;
+      requestAnimationFrame(scrollContainerToBottom);
+    }
+  }, [isOpen]);
 
   // Load FAQs once (works for both guests and signed-in members)
   useEffect(() => {
@@ -97,15 +114,30 @@ export const SupportChatWidget: React.FC<SupportChatWidgetProps> = ({ navigate, 
     };
   }, [isOpen, user]);
 
-  // Poll for agent updates while open
+  // Poll for agent updates while open — NEVER overwrite messages state if nothing changed!
   useEffect(() => {
     if (!isOpen || !user || !conversation?.id) return;
     const interval = setInterval(async () => {
       try {
         const res = await api.getSupportConversation(conversation.id);
         if (res.success && res.data) {
-          setConversation(res.data);
-          setMessages(res.data.messages || []);
+          const nextMsgs: SupportMessage[] = res.data.messages || [];
+          setConversation((prev) =>
+            prev &&
+            prev.status === res.data.status &&
+            prev.assignedToId === res.data.assignedToId &&
+            prev.queuePosition === res.data.queuePosition
+              ? prev
+              : res.data
+          );
+          setMessages((prev) => {
+            const prevLastId = prev[prev.length - 1]?.id;
+            const nextLastId = nextMsgs[nextMsgs.length - 1]?.id;
+            if (prev.length === nextMsgs.length && prevLastId === nextLastId) {
+              return prev;
+            }
+            return nextMsgs;
+          });
         }
       } catch {
         // silent
@@ -352,7 +384,7 @@ export const SupportChatWidget: React.FC<SupportChatWidgetProps> = ({ navigate, 
               )}
 
               {/* Messages */}
-              <div className="flex-1 overflow-y-auto p-4 space-y-3.5 bg-slate-50">
+              <div ref={messagesContainerRef} className="flex-1 overflow-y-auto p-4 space-y-3.5 bg-slate-50">
                 {loading ? (
                   <div className="space-y-3 py-4">
                     <div className="h-14 w-3/4 rounded-2xl skeleton-shimmer" />
@@ -439,7 +471,6 @@ export const SupportChatWidget: React.FC<SupportChatWidgetProps> = ({ navigate, 
                         </div>
                       );
                     })}
-                    <div ref={messagesEndRef} />
                   </>
                 )}
               </div>

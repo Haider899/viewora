@@ -362,7 +362,7 @@ export const LoginPage: React.FC<LoginProps> = ({ navigate }) => {
             </div>
             <span className="text-2xl font-black tracking-tight text-slate-900">U-ADS</span>
           </div>
-          <div className="relative w-16 flex justify-end">
+          <div className="relative w-16 flex justify-end" data-notranslate="true">
             <button
               type="button"
               onClick={() => setLangOpen((o) => !o)}

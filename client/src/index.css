@@ -114,15 +114,13 @@
   transform: translateY(-2px);
 }
 
-/* Signature Motion Layer (§3: 150-250ms ease-out — calm, expensive, zero snap) */
+/* Signature Motion Layer (§3: opacity-only on page containers so position:fixed modals NEVER get trapped on mobile!) */
 @keyframes pageFadeIn {
   from {
     opacity: 0;
-    transform: translateY(6px);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
   }
 }
 

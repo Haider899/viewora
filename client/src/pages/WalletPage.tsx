@@ -208,7 +208,7 @@ export const WalletPage: React.FC<WalletPageProps> = ({ navigate, referralRank =
               {walletLoaded ? formatUSD(creditBalanceCents) : <span className="inline-block w-16 h-4 rounded skeleton-shimmer align-middle" />}
             </span>
             <span className="text-[11px] text-slate-500 hidden sm:inline">
-              (Subscription credit for packages &amp; upgrades · Not withdrawable)
+              (Ready for lifetime packages &amp; upgrades)
             </span>
           </div>
           <button

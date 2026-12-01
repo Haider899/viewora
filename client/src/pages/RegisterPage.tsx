@@ -147,7 +147,7 @@ export const RegisterPage: React.FC<RegisterProps> = ({ navigate }) => {
             </div>
             <span className="text-2xl font-black tracking-tight text-slate-900">U-ADS</span>
           </div>
-          <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-white border border-slate-200 text-xs font-bold text-slate-700 shadow-xs cursor-pointer hover:border-orange-300 transition-colors">
+          <label data-notranslate="true" className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-white border border-slate-200 text-xs font-bold text-slate-700 shadow-xs cursor-pointer hover:border-orange-300 transition-colors">
             <Globe className="w-3.5 h-3.5 text-orange-600 shrink-0" />
             <select
               aria-label="Select Language"

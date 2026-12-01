@@ -97,14 +97,44 @@ function normalizeStatusText(rawEventType?: string, idx = 0): string {
   return text;
 }
 
+const SESSION_HIDE_KEY = 'uads_popups_hidden_session';
+const PERMANENT_HIDE_KEY = 'uads_popups_hidden_permanent';
+
+function isPopupsHiddenByUser(): boolean {
+  try {
+    if (localStorage.getItem(PERMANENT_HIDE_KEY) === '1') return true;
+    if (sessionStorage.getItem(SESSION_HIDE_KEY) === '1') return true;
+  } catch {}
+  return false;
+}
+
 export const LiveActivityPopups: React.FC<LiveActivityPopupsProps> = ({ hasBottomNav = false }) => {
   const [items, setItems] = useState<LiveActivityPopupItem[]>([]);
   const [settings, setSettings] = useState({ enabled: true, intervalSeconds: 6, durationSeconds: 6 });
-  const [dismissedAll, setDismissedAll] = useState(false);
+  const [dismissedAll, setDismissedAll] = useState<boolean>(() => isPopupsHiddenByUser());
+  const [closeMenuOpen, setCloseMenuOpen] = useState(false);
   const [activePopup, setActivePopup] = useState<RenderedPopup | null>(null);
   const lastIdxRef = useRef<number>(-1);
   const lastNameIdxRef = useRef<number>(-1);
   const keyCounterRef = useRef<number>(1);
+
+  const handleHideForSession = () => {
+    try {
+      sessionStorage.setItem(SESSION_HIDE_KEY, '1');
+    } catch {}
+    setCloseMenuOpen(false);
+    setDismissedAll(true);
+    setActivePopup(null);
+  };
+
+  const handleHidePermanently = () => {
+    try {
+      localStorage.setItem(PERMANENT_HIDE_KEY, '1');
+    } catch {}
+    setCloseMenuOpen(false);
+    setDismissedAll(true);
+    setActivePopup(null);
+  };
 
   useEffect(() => {
     let mounted = true;
@@ -136,6 +166,8 @@ export const LiveActivityPopups: React.FC<LiveActivityPopupsProps> = ({ hasBotto
       setActivePopup(null);
       return;
     }
+    // Pause rotation cleanly while the user is choosing "For this session" vs "Hide permanently"
+    if (closeMenuOpen) return;
 
     const pool =
       items.length > 0
@@ -193,7 +225,7 @@ export const LiveActivityPopups: React.FC<LiveActivityPopupsProps> = ({ hasBotto
       cancelled = true;
       if (timerId) clearTimeout(timerId);
     };
-  }, [dismissedAll, settings.enabled, settings.intervalSeconds, settings.durationSeconds, items]);
+  }, [dismissedAll, closeMenuOpen, settings.enabled, settings.intervalSeconds, settings.durationSeconds, items]);
 
   if (dismissedAll || !settings.enabled || !activePopup) return null;
 
@@ -203,42 +235,72 @@ export const LiveActivityPopups: React.FC<LiveActivityPopupsProps> = ({ hasBotto
     <div
       className={`fixed ${
         hasBottomNav
-          ? 'right-3 sm:right-5 bottom-20 md:bottom-5'
+          ? 'left-3 sm:left-5 bottom-20 md:bottom-5'
           : 'left-3 sm:left-5 bottom-4 sm:bottom-6'
-      } z-30 pointer-events-none max-w-[255px] sm:max-w-[275px]`}
+      } z-30 pointer-events-none max-w-[265px] sm:max-w-[285px]`}
       aria-live="polite"
     >
       <div
         key={activePopup.key}
-        style={{ animationDuration: `${durationSec}s` }}
-        className="animate-live-popup pointer-events-auto bg-white/95 backdrop-blur-md border border-orange-200/90 shadow-xl shadow-orange-950/10 rounded-2xl px-3.5 py-2.5 flex items-center gap-2.5"
+        style={
+          closeMenuOpen
+            ? { animation: 'none', opacity: 1, transform: 'none' }
+            : { animationDuration: `${durationSec}s` }
+        }
+        className={`${
+          closeMenuOpen ? '' : 'animate-live-popup'
+        } pointer-events-auto bg-white/95 backdrop-blur-md border border-orange-200/90 shadow-xl shadow-orange-950/10 rounded-2xl px-3.5 py-2.5 space-y-2`}
       >
-        <div className="relative w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 text-white flex items-center justify-center shrink-0 shadow-xs">
-          <CheckCircle2 className="w-4 h-4" />
-          <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-orange-500 ring-2 ring-white" />
+        <div className="flex items-center gap-2.5">
+          <div className="relative w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 text-white flex items-center justify-center shrink-0 shadow-xs">
+            <CheckCircle2 className="w-4 h-4" />
+            <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-orange-500 ring-2 ring-white" />
+          </div>
+          <div className="min-w-0 flex-1 leading-snug">
+            <div className="flex items-center gap-1.5 text-[11px] sm:text-xs font-extrabold text-slate-900">
+              <span className="font-mono tracking-tight text-slate-800">{activePopup.maskedName}</span>
+              <span className="text-slate-300">•</span>
+              <span className="text-orange-600 font-black tabular-nums">{activePopup.amountText}</span>
+            </div>
+            <div className="text-[10px] sm:text-[11px] font-bold status-money-in truncate">
+              {activePopup.statusText}
+            </div>
+            <div className="text-[9.5px] font-medium text-slate-400">
+              {activePopup.timeText}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setCloseMenuOpen((v) => !v)}
+            title="Close popup options"
+            className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer shrink-0 self-start"
+            aria-label="Close live withdrawal notification"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
-        <div className="min-w-0 flex-1 leading-snug">
-          <div className="flex items-center gap-1.5 text-[11px] sm:text-xs font-extrabold text-slate-900">
-            <span className="font-mono tracking-tight text-slate-800">{activePopup.maskedName}</span>
-            <span className="text-slate-300">•</span>
-            <span className="text-orange-600 font-black tabular-nums">{activePopup.amountText}</span>
+
+        {closeMenuOpen && (
+          <div className="pt-2 border-t border-slate-100 flex flex-col gap-1.5 text-[11px]">
+            <div className="text-[10px] font-bold text-slate-500">Hide these popups?</div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleHideForSession}
+                className="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold cursor-pointer"
+              >
+                For this session
+              </button>
+              <button
+                type="button"
+                onClick={handleHidePermanently}
+                className="flex-1 px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold cursor-pointer"
+              >
+                Permanently
+              </button>
+            </div>
           </div>
-          <div className="text-[10px] sm:text-[11px] font-bold text-emerald-700 truncate">
-            {activePopup.statusText}
-          </div>
-          <div className="text-[9.5px] font-medium text-slate-400">
-            {activePopup.timeText}
-          </div>
-        </div>
-        <button
-          type="button"
-          onClick={() => setDismissedAll(true)}
-          title="Hide live withdrawal notifications"
-          className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer shrink-0 self-start"
-          aria-label="Close live withdrawal notification"
-        >
-          <X className="w-3.5 h-3.5" />
-        </button>
+        )}
       </div>
     </div>
   );

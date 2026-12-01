@@ -123,6 +123,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // Item #44: Clear member's local theme choice on logout so logged-out pages show Super Admin default theme!
     try {
       localStorage.removeItem('uads_member_theme');
+    sessionStorage.removeItem('uads_popups_hidden_session');
     } catch {}
     setUser(null);
     setWallet(null);

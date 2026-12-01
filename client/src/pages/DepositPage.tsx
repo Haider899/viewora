@@ -20,10 +20,16 @@ import {
 } from 'lucide-react';
 
 interface DepositProps {
-  navigate?: (route: string) => void;
+  navigate?: (route: string, state?: any) => void;
+  prefillAmountUSD?: string | null;
+  prefillPackageName?: string | null;
 }
 
-export const DepositPage: React.FC<DepositProps> = ({ navigate }) => {
+export const DepositPage: React.FC<DepositProps> = ({
+  navigate,
+  prefillAmountUSD,
+  prefillPackageName,
+}) => {
   const { user, wallet, walletLoaded, refreshWallet } = useAuth();
   const { showToast } = useToast();
 
@@ -33,12 +39,20 @@ export const DepositPage: React.FC<DepositProps> = ({ navigate }) => {
   const [selectedMethod, setSelectedMethod] = useState<PaymentMethod | null>(null);
   const [deposits, setDeposits] = useState<DepositRequest[]>([]);
 
-  const [amountInput, setAmountInput] = useState('');
+  const [amountInput, setAmountInput] = useState(prefillAmountUSD || '');
   const [txRefInput, setTxRefInput] = useState('');
   const [senderName, setSenderName] = useState(user?.fullName || '');
   const [senderPhone, setSenderPhone] = useState('');
+  const [showOptionalDetails, setShowOptionalDetails] = useState(false);
   const [proofImage, setProofImage] = useState<string>('');
   const [proofFileName, setProofFileName] = useState<string>('');
+
+  // Auto-fill exact package amount when arriving from Packages page; stay empty on manual Deposit
+  useEffect(() => {
+    if (prefillAmountUSD) {
+      setAmountInput(prefillAmountUSD);
+    }
+  }, [prefillAmountUSD]);
 
   const [submitting, setSubmitting] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -204,7 +218,7 @@ export const DepositPage: React.FC<DepositProps> = ({ navigate }) => {
             {walletLoaded ? formatUSD(creditBalanceCents) : <span className="inline-block w-24 h-7 rounded-lg skeleton-shimmer align-middle" />}
           </div>
           <p className="text-xs text-slate-500">
-            Usable for packages and upgrades · Not withdrawable
+            Ready to activate or upgrade your lifetime package
           </p>
         </div>
         {navigate && (
@@ -366,9 +380,16 @@ export const DepositPage: React.FC<DepositProps> = ({ navigate }) => {
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                Deposit Amount (USD) <span className="text-rose-600">*</span>
-              </label>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                <label className="text-xs font-bold text-slate-700">
+                  Deposit Amount (USD) <span className="text-rose-600">*</span>
+                </label>
+                {prefillPackageName && prefillAmountUSD && (
+                  <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-orange-50 border border-orange-200 text-orange-700">
+                    For {prefillPackageName} Plan (${prefillAmountUSD})
+                  </span>
+                )}
+              </div>
               <input
                 type="text"
                 inputMode="decimal"
@@ -417,59 +438,72 @@ export const DepositPage: React.FC<DepositProps> = ({ navigate }) => {
               )}
             </div>
 
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                Transaction ID / TxHash / Wire Reference{' '}
-                <span className="text-slate-400 font-medium">(Optional)</span>
-              </label>
-              <input
-                type="text"
-                placeholder="Optional — paste transaction reference if available"
-                value={txRefInput}
-                onChange={(e) => {
-                  setTxRefInput(e.target.value);
-                  setFieldErrors((f) => ({ ...f, txRef: undefined }));
-                }}
-                className={`w-full h-11 rounded-[10px] px-3.5 text-sm font-mono bg-slate-50 border text-slate-900 placeholder-slate-400 ${
-                  fieldErrors.txRef ? 'border-rose-400 bg-rose-50/30' : 'border-slate-200 focus:border-emerald-500'
-                }`}
-              />
-              {fieldErrors.txRef ? (
-                <p className="mt-1.5 text-xs text-rose-600 flex items-center gap-1">
-                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                  {fieldErrors.txRef}
-                </p>
-              ) : (
-                <p className="mt-1 text-[11px] text-slate-400">
-                  Optional. If provided, each reference can only be used once.
-                </p>
-              )}
+            {/* Simplified Deposit: Optional fields collapsed by default so deposit is super quick & simple! */}
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={() => setShowOptionalDetails((v) => !v)}
+                className="text-xs font-bold text-slate-600 hover:text-orange-600 underline cursor-pointer"
+              >
+                {showOptionalDetails
+                  ? 'Hide optional transaction ID & sender details'
+                  : '+ Add Transaction ID or Sender Details (Optional)'}
+              </button>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">Sender Name</label>
-                <input
-                  type="text"
-                  placeholder="Account holder name"
-                  value={senderName}
-                  onChange={(e) => setSenderName(e.target.value)}
-                  className="w-full h-10 rounded-[10px] px-3.5 text-xs bg-slate-50 border border-slate-200 text-slate-900 focus:border-emerald-500"
-                />
+            {showOptionalDetails && (
+              <div className="space-y-4 p-4 rounded-xl bg-slate-50/70 border border-slate-200">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    Transaction ID / Reference{' '}
+                    <span className="text-slate-400 font-medium">(Optional)</span>
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Optional — paste transaction reference if available"
+                    value={txRefInput}
+                    onChange={(e) => {
+                      setTxRefInput(e.target.value);
+                      setFieldErrors((f) => ({ ...f, txRef: undefined }));
+                    }}
+                    className={`w-full h-10 rounded-[10px] px-3.5 text-xs font-mono bg-white border text-slate-900 placeholder-slate-400 ${
+                      fieldErrors.txRef ? 'border-rose-400 bg-rose-50/30' : 'border-slate-200 focus:border-emerald-500'
+                    }`}
+                  />
+                  {fieldErrors.txRef && (
+                    <p className="mt-1.5 text-xs text-rose-600 flex items-center gap-1">
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                      {fieldErrors.txRef}
+                    </p>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1.5">Sender Name</label>
+                    <input
+                      type="text"
+                      placeholder="Account holder name"
+                      value={senderName}
+                      onChange={(e) => setSenderName(e.target.value)}
+                      className="w-full h-10 rounded-[10px] px-3.5 text-xs bg-white border border-slate-200 text-slate-900 focus:border-emerald-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                      Sender Wallet or Phone
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="Optional sender address or phone"
+                      value={senderPhone}
+                      onChange={(e) => setSenderPhone(e.target.value)}
+                      className="w-full h-10 rounded-[10px] px-3.5 text-xs bg-white border border-slate-200 text-slate-900 focus:border-emerald-500"
+                    />
+                  </div>
+                </div>
               </div>
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  Sender Wallet or Phone
-                </label>
-                <input
-                  type="text"
-                  placeholder="Optional sender address or phone"
-                  value={senderPhone}
-                  onChange={(e) => setSenderPhone(e.target.value)}
-                  className="w-full h-10 rounded-[10px] px-3.5 text-xs bg-slate-50 border border-slate-200 text-slate-900 focus:border-emerald-500"
-                />
-              </div>
-            </div>
+            )}
 
             {/* Receipt Upload (Required — Issue #3) */}
             <div>

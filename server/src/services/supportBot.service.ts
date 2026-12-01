@@ -40,14 +40,14 @@ If more than 30 minutes have passed, attach your receipt here and select **Talk 
     question: 'What is the withdrawal process and minimum limit?',
     keywords: ['withdrawal', 'withdraw', 'payout', 'nikalna', 'paise nikalna', 'min withdraw', 'limit', 'minimum limit'],
     answer: `**USD Withdrawal Process & Limits**
-• **Currency:** USD only
+• **Currency:** USD
 • **Minimum withdrawal:** **$10.00 USD**
-• **Withdrawable funds:** Only earned money (**Video Ad Rewards**, **Referral Commissions**, and **Bonuses**) can be withdrawn. Subscription deposits are non-withdrawable.
+• **Withdrawable balance:** All your earnings (**Video Ad Rewards**, **Referral Commissions**, and **Bonuses**) combine automatically into **My Earnings** and can be withdrawn anytime once you reach $10.00.
 • **How to withdraw:**
 1. Open **Withdraw** from the menu.
-2. Choose your earned wallet (**Video Ad Rewards**, **Referral Wallet**, or **Bonuses**) and payout channel (**USDT TRC-20**, **Binance**, or **USD Bank Wire**).
-3. Your payout details are saved automatically for future withdrawals.
-4. Confirm — our team verifies and settles your payout with a proof receipt.`,
+2. Enter your amount from **My Earnings** and choose your payout channel (**USDT TRC-20**, **Binance**, **Local Bank**, or **USD Bank Wire**).
+3. Your payout details are saved automatically for faster future withdrawals.
+4. Confirm — our team reviews and sends your payout promptly with a confirmation receipt.`,
     quickPrompts: ['How do I deposit USD?', 'How do video rewards work?', 'Talk to a human'],
   },
   {

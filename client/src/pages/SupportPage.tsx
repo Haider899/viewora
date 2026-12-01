@@ -29,10 +29,19 @@ export const SupportPage: React.FC = () => {
   const [attachmentName, setAttachmentName] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const messagesContainerRef = useRef<HTMLDivElement>(null);
+  const lastScrolledMsgIdRef = useRef<string | null>(null);
 
+  // ONLY scroll the chat container itself when a genuinely NEW message arrives (NEVER jump on polling!)
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const lastId = messages.length > 0 ? messages[messages.length - 1].id : null;
+    if (lastId && lastId !== lastScrolledMsgIdRef.current) {
+      lastScrolledMsgIdRef.current = lastId;
+      requestAnimationFrame(() => {
+        const el = messagesContainerRef.current;
+        if (el) el.scrollTop = el.scrollHeight;
+      });
+    }
   }, [messages]);
 
   useEffect(() => {
@@ -45,8 +54,23 @@ export const SupportPage: React.FC = () => {
         const storedId = localStorage.getItem(key) || undefined;
         const res = await api.getOrCreateSupportConversation({ conversationId: storedId });
         if (mounted && res.success && res.data) {
-          setConversation(res.data);
-          setMessages(res.data.messages || []);
+          const nextMsgs: SupportMessage[] = res.data.messages || [];
+          setConversation((prev) =>
+            prev &&
+            prev.status === res.data.status &&
+            prev.assignedToId === res.data.assignedToId &&
+            prev.queuePosition === res.data.queuePosition
+              ? prev
+              : res.data
+          );
+          setMessages((prev) => {
+            const prevLastId = prev[prev.length - 1]?.id;
+            const nextLastId = nextMsgs[nextMsgs.length - 1]?.id;
+            if (prev.length === nextMsgs.length && prevLastId === nextLastId) {
+              return prev;
+            }
+            return nextMsgs;
+          });
           localStorage.setItem(key, res.data.id);
         }
       } finally {
@@ -86,8 +110,23 @@ export const SupportPage: React.FC = () => {
             setTimeout(() => setResolvedNotice(false), 6000);
             return;
           }
-          setConversation(res.data);
-          setMessages(res.data.messages || []);
+          const nextMsgs: SupportMessage[] = res.data.messages || [];
+          setConversation((prev) =>
+            prev &&
+            prev.status === res.data.status &&
+            prev.assignedToId === res.data.assignedToId &&
+            prev.queuePosition === res.data.queuePosition
+              ? prev
+              : res.data
+          );
+          setMessages((prev) => {
+            const prevLastId = prev[prev.length - 1]?.id;
+            const nextLastId = nextMsgs[nextMsgs.length - 1]?.id;
+            if (prev.length === nextMsgs.length && prevLastId === nextLastId) {
+              return prev;
+            }
+            return nextMsgs;
+          });
         }
       } catch {}
     }, 3500);
@@ -281,7 +320,7 @@ export const SupportPage: React.FC = () => {
           </div>
         )}
 
-        <div className="flex-1 overflow-y-auto p-5 space-y-4 bg-slate-50">
+        <div ref={messagesContainerRef} className="flex-1 overflow-y-auto p-5 space-y-4 bg-slate-50">
           {loading ? (
             <div className="space-y-3">
               <div className="h-16 w-2/3 rounded-2xl skeleton-shimmer" />
@@ -339,7 +378,6 @@ export const SupportPage: React.FC = () => {
               );
             })
           )}
-          <div ref={messagesEndRef} />
         </div>
 
         {attachmentData && (
