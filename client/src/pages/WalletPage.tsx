@@ -1,6 +1,8 @@
 import React, { useEffect, useState, useMemo } from 'react';
 import api from '../services/api.js';
 import { useAuth } from '../context/AuthContext.js';
+import { useTheme } from '../context/ThemeContext.js';
+import { useToast } from '../components/ToastProvider.js';
 import { LedgerEntryItem, Package, PackagePurchase, Video } from '../types/index.js';
 import {
   formatDateTime,
@@ -28,6 +30,9 @@ import {
   Send,
   Globe,
   Megaphone,
+  Copy,
+  Check,
+  Link2,
 } from 'lucide-react';
 
 interface WalletPageProps {
@@ -44,7 +49,10 @@ interface CommunityButtonItem {
 }
 
 export const WalletPage: React.FC<WalletPageProps> = ({ navigate, referralRank = 'New Member' }) => {
-  const { wallet, walletLoaded, refreshWallet } = useAuth();
+  const { user, wallet, walletLoaded, refreshWallet } = useAuth();
+  const { rewardCycleText, hideVideoCardRewards } = useTheme();
+  const { showToast } = useToast();
+  const [copiedHomeRef, setCopiedHomeRef] = useState(false);
 
   const [videos, setVideos] = useState<Video[]>([]);
   const [packages, setPackages] = useState<Package[]>([]);
@@ -428,7 +436,38 @@ export const WalletPage: React.FC<WalletPageProps> = ({ navigate, referralRank =
         </div>
       </section>
 
-      {/* 4. TODAY'S ADS (ALL PUBLISHED ADS — LOCKED ONES DARK GREY, 24H 8:00 PM CYCLE, "WATCH ADS" WORDING) */}
+      {/* Item #8: Compact Referral Link Strip below Packages and above Videos (small link + copy icon!) */}
+      {(user?.referralCode || refSummary?.referralCode) && (() => {
+        const refCode = user?.referralCode || refSummary?.referralCode;
+        const shareUrl = `${typeof window !== 'undefined' ? window.location.origin : 'https://u-ads.com'}/?ref=${refCode}`;
+        return (
+          <div className="px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 min-w-0">
+              <Link2 className="w-3.5 h-3.5 text-orange-600 shrink-0" />
+              <span className="text-[11px] font-bold text-slate-500 shrink-0">Referral Link:</span>
+              <span className="font-mono text-[11px] font-semibold text-slate-800 truncate">
+                {shareUrl}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                navigator.clipboard.writeText(shareUrl);
+                setCopiedHomeRef(true);
+                showToast('Referral link copied.', 'success');
+                setTimeout(() => setCopiedHomeRef(false), 1800);
+              }}
+              className="p-1.5 rounded-lg hover:bg-orange-100 text-orange-600 transition-colors shrink-0 cursor-pointer"
+              title="Copy referral link"
+              aria-label="Copy referral link"
+            >
+              {copiedHomeRef ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+            </button>
+          </div>
+        );
+      })()}
+
+      {/* 4. TODAY'S ADS (ALL PUBLISHED ADS — LOCKED ONES DARK GREY, EDITABLE CYCLE TEXT, OPTIONAL HIDE REWARD AMOUNTS) */}
       <section className="space-y-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -436,11 +475,11 @@ export const WalletPage: React.FC<WalletPageProps> = ({ navigate, referralRank =
               Today&apos;s Ads ({videos.length})
             </h2>
             <p className="text-[11px] text-slate-500">
-              Cycle: <strong>8:00 PM – 7:59:59 PM</strong> (unclaimed rewards expire daily) ·{' '}
+              <strong>{rewardCycleText}</strong> ·{' '}
               <strong className="text-orange-700">
                 {claimedTodayCount}/{effectiveUnlockedTotal}
               </strong>{' '}
-              unlocked ads claimed in this cycle
+              unlocked ads claimed
             </p>
           </div>
           <button
@@ -501,9 +540,11 @@ export const WalletPage: React.FC<WalletPageProps> = ({ navigate, referralRank =
                     <div className="p-3 space-y-2.5 bg-slate-900 text-slate-100 flex-1 flex flex-col justify-between">
                       <div>
                         <h3 className="text-xs font-bold text-white leading-snug line-clamp-2">{video.title}</h3>
-                        <p className="text-[11px] text-slate-300 mt-1 tabular-nums">
-                          Reward: <strong className="text-white">{formatUSD(video.rewardAmountCents)}</strong> / ad
-                        </p>
+                        {!hideVideoCardRewards && (
+                          <p className="text-[11px] text-slate-300 mt-1 tabular-nums">
+                            Reward: <strong className="text-white">{formatUSD(video.rewardAmountCents)}</strong> / ad
+                          </p>
+                        )}
                       </div>
                       <button
                         type="button"
@@ -550,9 +591,11 @@ export const WalletPage: React.FC<WalletPageProps> = ({ navigate, referralRank =
                       </div>
                     )}
 
-                    <div className="absolute bottom-2 right-2 text-[11px] font-extrabold text-white bg-orange-600 px-2 py-0.5 rounded tabular-nums shadow-xs">
-                      +{formatUSD(video.rewardAmountCents)}
-                    </div>
+                    {!hideVideoCardRewards && (
+                      <div className="absolute bottom-2 right-2 text-[11px] font-extrabold text-white bg-orange-600 px-2 py-0.5 rounded tabular-nums shadow-xs">
+                        +{formatUSD(video.rewardAmountCents)}
+                      </div>
+                    )}
                   </div>
 
                   <div className="p-3 flex-1 flex flex-col justify-between gap-2.5">

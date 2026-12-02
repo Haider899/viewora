@@ -161,12 +161,20 @@ router.delete(
   AdminController.deletePaymentMethod
 );
 
-// Wallet Management (Manual Credit/Debit Adjustment — SUPER_ADMIN ONLY, Item #7)
+// Wallet Management (SUPER_ADMIN: full Credit/Debit on all wallets; ADMIN: ONLY Credit to USER_AVAILABLE — Item #19!)
 router.post(
   '/wallets/adjust',
-  requireRole(UserRole.SUPER_ADMIN),
+  requireRole(UserRole.SUPER_ADMIN, UserRole.ADMIN),
   async (req, res, next) => {
     try {
+      if (req.user!.role === UserRole.ADMIN) {
+        if (req.body?.walletCategory !== 'USER_AVAILABLE' || req.body?.direction !== 'CREDIT') {
+          return res.status(403).json({
+            success: false,
+            error: { message: 'Admin accounts may only add Credit Balance (CREDIT to USER_AVAILABLE).' },
+          });
+        }
+      }
       const result = await AdminService.adjustUserWallet(req.user!.userId, req.body);
       res.json({ success: true, data: result, message: 'Wallet adjusted and recorded in audit ledger.' });
     } catch (err: any) {
@@ -177,6 +185,45 @@ router.post(
     }
   }
 );
+
+// Item #19: Admin & Super Admin manual package activation for a member
+router.post(
+  '/users/:id/activate-package',
+  requireRole(UserRole.SUPER_ADMIN, UserRole.ADMIN),
+  async (req, res) => {
+    try {
+      const { packageId } = req.body;
+      if (!packageId) {
+        return res.status(400).json({ success: false, error: { message: 'packageId is required.' } });
+      }
+      const purchase = await PackageService.adminActivatePackageForUser(
+        req.user!.userId,
+        req.params.id,
+        packageId
+      );
+      res.json({
+        success: true,
+        data: purchase,
+        message: `${purchase.packageName} plan activated for member.`,
+      });
+    } catch (err: any) {
+      res.status(err.statusCode || 400).json({
+        success: false,
+        error: { message: err.message || 'Failed to activate package.' },
+      });
+    }
+  }
+);
+
+// Item #18: Fixed Currency Exchange Rates Management (SUPER_ADMIN ONLY)
+router.put('/currency-rates', requireRole(UserRole.SUPER_ADMIN), async (req, res, next) => {
+  try {
+    const rates = await PaymentService.updateCurrencyRates(req.user!.userId, req.body.rates || req.body);
+    res.json({ success: true, data: rates, message: 'Fixed exchange rates saved and synced.' });
+  } catch (err) {
+    next(err);
+  }
+});
 
 // Packages & Access CRUD Management (SUPER_ADMIN ONLY — static routes MUST precede /:id!)
 router.put('/packages/reward-matrix', requireRole(UserRole.SUPER_ADMIN), async (req, res, next) => {
@@ -537,8 +584,8 @@ router.post('/users/:id/level', requireRole(UserRole.SUPER_ADMIN), async (req, r
   } catch (err) { next(err); }
 });
 
-// Account Lock / Unlock Presets
-router.post('/users/:id/lock', requireRole(UserRole.SUPER_ADMIN, UserRole.ADMIN), async (req, res, next) => {
+// Account Lock / Unlock Presets (SUPER_ADMIN ONLY — Item #19)
+router.post('/users/:id/lock', requireRole(UserRole.SUPER_ADMIN), async (req, res, next) => {
   try {
     const { durationDays, reason } = req.body;
     const result = await AccountLevelService.lockUserAccount(
@@ -550,7 +597,7 @@ router.post('/users/:id/lock', requireRole(UserRole.SUPER_ADMIN, UserRole.ADMIN)
     res.json({ success: true, data: result });
   } catch (err) { next(err); }
 });
-router.post('/users/:id/unlock', requireRole(UserRole.SUPER_ADMIN, UserRole.ADMIN), async (req, res, next) => {
+router.post('/users/:id/unlock', requireRole(UserRole.SUPER_ADMIN), async (req, res, next) => {
   try {
     const { reason } = req.body;
     const result = await AccountLevelService.unlockUserAccount(
@@ -710,29 +757,29 @@ router.put('/settings/community-buttons', requireRole(UserRole.SUPER_ADMIN), asy
   } catch (err) { next(err); }
 });
 
-// Item #29: Support AI Bot Knowledge Base CRUD (Super Admin & Admin)
-router.get('/support/bot-knowledge', requireRole(UserRole.SUPER_ADMIN, UserRole.ADMIN), async (req, res, next) => {
+// Item #29: Support AI Bot Knowledge Base CRUD (SUPER_ADMIN ONLY — Item #19)
+router.get('/support/bot-knowledge', requireRole(UserRole.SUPER_ADMIN), async (req, res, next) => {
   try {
     const items = await AdminService.getBotKnowledge();
     res.json({ success: true, data: items });
   } catch (err) { next(err); }
 });
 
-router.post('/support/bot-knowledge', requireRole(UserRole.SUPER_ADMIN, UserRole.ADMIN), async (req, res, next) => {
+router.post('/support/bot-knowledge', requireRole(UserRole.SUPER_ADMIN), async (req, res, next) => {
   try {
     const item = await AdminService.createBotKnowledge(req.user!.userId, req.body);
     res.status(201).json({ success: true, data: item, message: 'Bot knowledge entry added.' });
   } catch (err) { next(err); }
 });
 
-router.put('/support/bot-knowledge/:id', requireRole(UserRole.SUPER_ADMIN, UserRole.ADMIN), async (req, res, next) => {
+router.put('/support/bot-knowledge/:id', requireRole(UserRole.SUPER_ADMIN), async (req, res, next) => {
   try {
     const item = await AdminService.updateBotKnowledge(req.params.id, req.body);
     res.json({ success: true, data: item, message: 'Bot knowledge entry updated.' });
   } catch (err) { next(err); }
 });
 
-router.delete('/support/bot-knowledge/:id', requireRole(UserRole.SUPER_ADMIN, UserRole.ADMIN), async (req, res, next) => {
+router.delete('/support/bot-knowledge/:id', requireRole(UserRole.SUPER_ADMIN), async (req, res, next) => {
   try {
     await AdminService.deleteBotKnowledge(req.params.id);
     res.json({ success: true, message: 'Bot knowledge entry deleted.' });

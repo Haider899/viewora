@@ -289,7 +289,14 @@ export class VideoService {
     });
 
     // Always group by Package Tier first (Starter -> Basic -> Premium -> ... -> VIP), then Admin's orderIndex within that package!
-    const videos = await this.sortVideosByPackageAndOrder(rawVideos);
+    const [videos, allPackages] = await Promise.all([
+      this.sortVideosByPackageAndOrder(rawVideos),
+      prisma.package.findMany({
+        orderBy: [{ priceCents: 'asc' }, { createdAt: 'asc' }],
+        select: { id: true, name: true, priceCents: true, customRewardCents: true, videoRewardPercents: true },
+      }),
+    ]);
+    const pkgByLowerName = new Map(allPackages.map((p) => [p.name.trim().toLowerCase(), p]));
 
     const dailyClaimsLimit =
       userActivePurchase?.package?.videoLimit ?? userActivePurchase?.videoLimitGranted ?? 0;
@@ -308,10 +315,16 @@ export class VideoService {
         isAssignedToUser ||
         (!isExplicitlyLocked && hasActivePackage && effectiveUserLevelRank >= requiredLevelRank);
 
+      // Item #11: For locked videos, look up that exact tier package so VIP video cards & VIP package cards ALWAYS show the exact same figure!
+      const tierPkg = pkgByLowerName.get(requiredPackageTier.trim().toLowerCase()) || null;
+      const tierPkgLevelKey = tierPkg
+        ? AccountLevelService.mapPackageToLevel(tierPkg.name, allPackages)
+        : requiredLevelKey;
+
       const rewardCalc = this.computePlanVideoRewardCents(
         v,
-        hasTierAccess && hasActivePackage ? userActivePurchase?.package : null,
-        hasTierAccess && hasActivePackage ? effectiveUserLevel : requiredLevelKey,
+        hasTierAccess && hasActivePackage ? userActivePurchase?.package : tierPkg,
+        hasTierAccess && hasActivePackage ? effectiveUserLevel : tierPkgLevelKey,
         rewardCfg
       );
       const effectiveRewardCents = rewardCalc.cents;

@@ -921,37 +921,65 @@ export const AdminReferralsConfigTab: React.FC<ExtraTabProps> = ({ onSuccess, on
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
+  const loadReferralConfig = async () => {
+    const res = await api.getReferralConfig();
+    if (res.success && res.data) {
+      const firstRaw = res.data.purchaseTierCommissions?.first || {};
+      const secondRaw = res.data.purchaseTierCommissions?.second || {};
+      const thirdRaw = res.data.purchaseTierCommissions?.third || {};
+      setConfig({
+        ...DEFAULT_DOC_REFERRAL_CFG,
+        ...res.data,
+        commissionRates: {
+          ...DEFAULT_DOC_REFERRAL_CFG.commissionRates,
+          ...(res.data.commissionRates || {}),
+        },
+        purchaseTierCommissions: {
+          first: {
+            enabled: firstRaw.enabled !== undefined ? Boolean(firstRaw.enabled) : res.data.firstTransactionEnabled !== false,
+            ratePercent:
+              firstRaw.ratePercent !== null && firstRaw.ratePercent !== undefined && !Number.isNaN(Number(firstRaw.ratePercent))
+                ? Number(firstRaw.ratePercent)
+                : DEFAULT_DOC_REFERRAL_CFG.purchaseTierCommissions.first.ratePercent,
+          },
+          second: {
+            enabled: secondRaw.enabled !== undefined ? Boolean(secondRaw.enabled) : false,
+            ratePercent:
+              secondRaw.ratePercent !== null && secondRaw.ratePercent !== undefined && !Number.isNaN(Number(secondRaw.ratePercent))
+                ? Number(secondRaw.ratePercent)
+                : DEFAULT_DOC_REFERRAL_CFG.purchaseTierCommissions.second.ratePercent,
+          },
+          third: {
+            enabled: thirdRaw.enabled !== undefined ? Boolean(thirdRaw.enabled) : false,
+            ratePercent:
+              thirdRaw.ratePercent !== null && thirdRaw.ratePercent !== undefined && !Number.isNaN(Number(thirdRaw.ratePercent))
+                ? Number(thirdRaw.ratePercent)
+                : DEFAULT_DOC_REFERRAL_CFG.purchaseTierCommissions.third.ratePercent,
+          },
+        },
+        ranks:
+          Array.isArray(res.data.ranks) && res.data.ranks.length > 0
+            ? res.data.ranks
+            : DEFAULT_DOC_REFERRAL_CFG.ranks,
+      });
+    }
+    setLoading(false);
+  };
+
   useEffect(() => {
-    api.getReferralConfig().then((res) => {
-      if (res.success && res.data) {
-        setConfig({
-          ...DEFAULT_DOC_REFERRAL_CFG,
-          ...res.data,
-          commissionRates: {
-            ...DEFAULT_DOC_REFERRAL_CFG.commissionRates,
-            ...(res.data.commissionRates || {}),
-          },
-          purchaseTierCommissions: {
-            first: { ...DEFAULT_DOC_REFERRAL_CFG.purchaseTierCommissions.first, ...(res.data.purchaseTierCommissions?.first || {}) },
-            second: { ...DEFAULT_DOC_REFERRAL_CFG.purchaseTierCommissions.second, ...(res.data.purchaseTierCommissions?.second || {}) },
-            third: { ...DEFAULT_DOC_REFERRAL_CFG.purchaseTierCommissions.third, ...(res.data.purchaseTierCommissions?.third || {}) },
-          },
-          ranks:
-            Array.isArray(res.data.ranks) && res.data.ranks.length > 0
-              ? res.data.ranks
-              : DEFAULT_DOC_REFERRAL_CFG.ranks,
-        });
-      }
-      setLoading(false);
-    });
+    loadReferralConfig();
   }, []);
 
   const handleSave = async () => {
     setSaving(true);
     try {
       const res = await api.updateReferralConfig(config);
-      if (res.success) onSuccess('Referral commission rates & documented rank milestones saved!');
-      else onError(res.error?.message || 'Failed to save referral config.');
+      if (res.success) {
+        await loadReferralConfig();
+        onSuccess('Referral commission rates & documented rank milestones saved!');
+      } else {
+        onError(res.error?.message || 'Failed to save referral config.');
+      }
     } finally {
       setSaving(false);
     }
@@ -1224,16 +1252,18 @@ export const AdminReferralsConfigTab: React.FC<ExtraTabProps> = ({ onSuccess, on
                     min="0"
                     max="50"
                     step="0.5"
-                    value={tier.ratePercent ?? 5}
-                    onChange={(e) =>
+                    value={tier.ratePercent === null || tier.ratePercent === undefined ? '' : tier.ratePercent}
+                    onChange={(e) => {
+                      const parsed = parseFloat(e.target.value);
+                      const cleanRate = Number.isNaN(parsed) ? 0 : Math.max(0, Math.min(50, parsed));
                       setConfig({
                         ...config,
                         purchaseTierCommissions: {
                           ...(config.purchaseTierCommissions || DEFAULT_DOC_REFERRAL_CFG.purchaseTierCommissions),
-                          [tierKey]: { ...tier, ratePercent: Math.max(0, parseFloat(e.target.value) || 0) },
+                          [tierKey]: { ...tier, ratePercent: cleanRate },
                         },
-                      })
-                    }
+                      });
+                    }}
                     className="w-20 px-2.5 py-1 rounded-lg bg-white border border-slate-200 font-mono font-bold text-center text-xs"
                   />
                   <span className="text-slate-500 font-bold">%</span>
@@ -2769,6 +2799,46 @@ export const AdminCmsAndNotificationsPanel: React.FC<ExtraTabProps> = ({ onSucce
                 onChange={(e) => setCms({ ...cms, halalSectionBody: e.target.value })}
                 className="w-full px-3 py-1.5 rounded-xl bg-white border border-slate-200"
               />
+            </div>
+          </div>
+
+          {/* Items #11 & #12: Member Video Ads Display & Reward Cycle Controls */}
+          <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+            <div>
+              <div className="font-extrabold text-slate-900">Member Video Ads &amp; Reward Cycle Display</div>
+              <div className="text-[11px] text-slate-500">
+                Customize the reward cycle info text shown above ads and optionally hide dollar amounts on video cards.
+              </div>
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                Reward Cycle Text (shown on Member Home &amp; Watch Ads)
+              </label>
+              <input
+                value={cms.rewardCycleText ?? 'Rewards run on an 8 PM to 8 PM cycle'}
+                onChange={(e) => setCms({ ...cms, rewardCycleText: e.target.value })}
+                placeholder="Rewards run on an 8 PM to 8 PM cycle"
+                className="w-full px-3 py-1.5 rounded-xl bg-white border border-slate-200"
+              />
+            </div>
+            <div className="flex items-center justify-between gap-3 pt-1">
+              <div>
+                <div className="font-bold text-slate-800">Hide Dollar Amounts on Video/Ad Cards</div>
+                <div className="text-[11px] text-slate-500">
+                  When ON, hides &ldquo;Reward: $X / ad&rdquo;, &ldquo;+$X&rdquo;, and &ldquo;&amp; earn $X/ad&rdquo; on all video cards.
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCms({ ...cms, hideVideoCardRewards: !Boolean(cms.hideVideoCardRewards) })}
+                className={`px-3.5 py-1.5 rounded-full text-[11px] font-extrabold border shrink-0 cursor-pointer transition-colors ${
+                  Boolean(cms.hideVideoCardRewards)
+                    ? 'bg-orange-600 text-white border-orange-600'
+                    : 'bg-white text-slate-600 border-slate-300'
+                }`}
+              >
+                {Boolean(cms.hideVideoCardRewards) ? 'HIDDEN (ON)' : 'SHOWN (OFF)'}
+              </button>
             </div>
           </div>
 

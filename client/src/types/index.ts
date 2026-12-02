@@ -348,6 +348,10 @@ export interface PaymentMethod {
   name: string;
   currency: string;
   exchangeRate?: number;
+  iconUrl?: string;
+  countryName?: string;
+  countryGroup?: string;
+  accountFieldLabel?: string;
   instructions: string;
   accountTitle?: string;
   accountNumber?: string;
@@ -375,6 +379,13 @@ export interface DepositRequest {
   proofImageUrl?: string;
   senderPhone?: string;
   senderName?: string;
+  targetPackage?: {
+    packageId: string;
+    packageName: string;
+    isUpgrade: boolean;
+    requiredAmountCents: number;
+    activated?: boolean;
+  } | null;
   status: 'PENDING' | 'UNDER_REVIEW' | 'APPROVED' | 'REJECTED';
   rejectionReason?: string;
   adminNotes?: string;

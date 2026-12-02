@@ -81,7 +81,7 @@ export const SupportPage: React.FC = () => {
     return () => {
       mounted = false;
     };
-  }, [user]);
+  }, [user?.id]);
 
   const [resolvedNotice, setResolvedNotice] = useState(false);
 
@@ -165,6 +165,10 @@ export const SupportPage: React.FC = () => {
       if (res.success && res.data) {
         setConversation(res.data.conversation);
         setMessages(res.data.conversation.messages || []);
+        requestAnimationFrame(() => {
+          const el = messagesContainerRef.current;
+          if (el) el.scrollTop = el.scrollHeight;
+        });
       }
     } finally {
       setSending(false);
@@ -179,6 +183,10 @@ export const SupportPage: React.FC = () => {
       if (res.success && res.data) {
         setConversation(res.data.conversation);
         setMessages(res.data.conversation.messages || []);
+        requestAnimationFrame(() => {
+          const el = messagesContainerRef.current;
+          if (el) el.scrollTop = el.scrollHeight;
+        });
       }
     } finally {
       setEscalating(false);

@@ -123,9 +123,9 @@ export const WithdrawalPage: React.FC<WithdrawalProps> = () => {
   const [fieldErrors, setFieldErrors] = useState<{ amount?: string; title?: string; number?: string; bank?: string }>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  const fetchWithdrawalData = async (isManual = false) => {
+  const fetchWithdrawalData = async (isManual = false, isSilent = false) => {
     if (isManual) setRefreshing(true);
-    else setLoading(true);
+    else if (!isSilent) setLoading(true);
     try {
       const [res, methodsRes] = await Promise.all([
         api.getMyWithdrawals(),
@@ -138,7 +138,7 @@ export const WithdrawalPage: React.FC<WithdrawalProps> = () => {
         const active = methodsRes.data.filter((m: PaymentMethod) => m.isActive);
         setChannels(active);
         setSelectedChannel((prev) =>
-          prev && active.some((c: PaymentMethod) => c.id === prev.id) ? prev : null
+          prev ? active.find((c: PaymentMethod) => c.id === prev.id) || null : null
         );
       }
       if (isManual) {
@@ -146,16 +146,30 @@ export const WithdrawalPage: React.FC<WithdrawalProps> = () => {
         showToast('Withdrawal channels and status refreshed.', 'success');
       }
     } catch (err) {
-      console.error('Failed to load withdrawals:', err);
+      if (!isSilent) console.error('Failed to load withdrawals:', err);
     } finally {
-      setLoading(false);
+      if (!isSilent) setLoading(false);
       setRefreshing(false);
     }
   };
 
   useEffect(() => {
     refreshWallet();
-    fetchWithdrawalData(false);
+    fetchWithdrawalData(false, false);
+    // Item #3: Live auto-refresh every 10s + on window focus so withdrawal status & channels update without reload!
+    const timer = setInterval(() => {
+      fetchWithdrawalData(false, true);
+      refreshWallet();
+    }, 10000);
+    const onFocus = () => {
+      fetchWithdrawalData(false, true);
+      refreshWallet();
+    };
+    window.addEventListener('focus', onFocus);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', onFocus);
+    };
   }, []);
 
   const handleToggleChannel = (channel: PaymentMethod) => {
@@ -374,18 +388,27 @@ export const WithdrawalPage: React.FC<WithdrawalProps> = () => {
                         onClick={() => handleToggleChannel(channel)}
                         className="w-full text-left p-4 flex items-center justify-between gap-3 cursor-pointer"
                       >
-                        <div className="space-y-0.5">
-                          <div className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                            <span>{channel.name}</span>
-                            <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
-                              {channel.currency || 'USD'}
-                            </span>
-                          </div>
-                          <div className="text-[11px] text-slate-500">
-                            {meta.countryLabel}
-                            {channel.currency && channel.currency !== 'USD' && channel.exchangeRate
-                              ? ` · 1 USD = ${channel.exchangeRate} ${channel.currency}`
-                              : ''}
+                        <div className="flex items-center gap-3 min-w-0">
+                          {channel.iconUrl && (
+                            <img
+                              src={channel.iconUrl}
+                              alt={channel.name}
+                              className="w-8 h-8 rounded-lg object-contain border border-slate-200 bg-white p-0.5 shrink-0"
+                            />
+                          )}
+                          <div className="space-y-0.5 min-w-0">
+                            <div className="text-sm font-bold text-slate-900 flex items-center gap-2 flex-wrap">
+                              <span className="truncate">{channel.name}</span>
+                              <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
+                                {channel.currency || 'USD'}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-slate-500">
+                              {meta.countryLabel}
+                              {channel.currency && channel.currency !== 'USD' && channel.exchangeRate
+                                ? ` · 1 USD = ${channel.exchangeRate} ${channel.currency}`
+                                : ''}
+                            </div>
                           </div>
                         </div>
                         <div className="flex items-center gap-1.5 shrink-0">
@@ -487,6 +510,34 @@ export const WithdrawalPage: React.FC<WithdrawalProps> = () => {
                                 <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                                 {fieldErrors.amount}
                               </p>
+                            )}
+                            {/* Item #18: Fixed Rate & Exact Converted Amount Member Will Receive */}
+                            {channel.currency && channel.currency !== 'USD' && (channel.exchangeRate || 1) > 0 && (
+                              <div className="mt-2 p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 text-xs flex flex-wrap items-center justify-between gap-2">
+                                <span className="text-slate-700 font-semibold">
+                                  Fixed Rate: <strong>1 USD = {channel.exchangeRate} {channel.currency}</strong>
+                                </span>
+                                {(() => {
+                                  const usdVal = parseFloat(amountInput);
+                                  if (Number.isFinite(usdVal) && usdVal > 0) {
+                                    return (
+                                      <span className="font-extrabold text-emerald-700 tabular-nums">
+                                        You will receive:{' '}
+                                        {(usdVal * (channel.exchangeRate || 1)).toLocaleString('en-US', {
+                                          minimumFractionDigits: 2,
+                                          maximumFractionDigits: 2,
+                                        })}{' '}
+                                        {channel.currency}
+                                      </span>
+                                    );
+                                  }
+                                  return (
+                                    <span className="text-[11px] text-slate-500">
+                                      Enter USD amount to see {channel.currency} payout
+                                    </span>
+                                  );
+                                })()}
+                              </div>
                             )}
                           </div>
 

@@ -51,10 +51,19 @@ function AppContent() {
   const { user, loading } = useAuth();
   const [currentRoute, setCurrentRoute] = useState<string>(() => resolveInitialPublicRoute());
   const [routeState, setRouteState] = useState<any>(null);
+  const [forceReferralSignup, setForceReferralSignup] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const ref = new URLSearchParams(window.location.search).get('ref');
+    return Boolean(ref && ref.trim().length > 0);
+  });
   const prevUserRef = useRef<typeof user>(null);
 
   useEffect(() => {
-    const onPopState = () => setCurrentRoute(resolveInitialPublicRoute());
+    const onPopState = () => {
+      setCurrentRoute(resolveInitialPublicRoute());
+      const ref = new URLSearchParams(window.location.search).get('ref');
+      setForceReferralSignup(Boolean(ref && ref.trim().length > 0));
+    };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
@@ -70,10 +79,15 @@ function AppContent() {
         } catch {}
       }
     }
+    // If a new user just signed up from a forced referral link, release the override so they enter their new dashboard!
+    if (user && prevUserRef.current && prevUserRef.current.id !== user.id) {
+      setForceReferralSignup(false);
+    }
     prevUserRef.current = user;
   }, [user]);
 
   const navigate = (route: string, state?: any) => {
+    setForceReferralSignup(false);
     setCurrentRoute(route);
     setRouteState(state || null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -84,6 +98,34 @@ function AppContent() {
       <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center space-y-4">
         <div className="w-12 h-12 border-4 border-emerald-600 border-t-transparent rounded-full animate-spin" />
         <p className="text-xs font-semibold text-slate-500">Loading U-Ads Platform...</p>
+      </div>
+    );
+  }
+
+  // Item #4: Opening a referral link (?ref=CODE) MUST open the Sign-Up form with the referral captured, EVEN IF signed in!
+  if (forceReferralSignup) {
+    return (
+      <div className="min-h-screen flex flex-col bg-white text-slate-900 font-sans selection:bg-orange-500 selection:text-white">
+        {user && (
+          <div className="bg-slate-900 text-white px-4 py-2 text-xs flex items-center justify-between gap-2">
+            <span>You opened a referral registration link. Complete sign-up below or return to your account.</span>
+            <button
+              type="button"
+              onClick={() => {
+                setForceReferralSignup(false);
+                try {
+                  window.history.replaceState({}, '', '/');
+                } catch {}
+              }}
+              className="px-2.5 py-1 rounded-lg bg-orange-500 hover:bg-orange-600 text-white font-bold cursor-pointer shrink-0"
+            >
+              Back to My Dashboard
+            </button>
+          </div>
+        )}
+        <main className="flex-1 animate-page-in">
+          <RegisterPage navigate={navigate} />
+        </main>
       </div>
     );
   }

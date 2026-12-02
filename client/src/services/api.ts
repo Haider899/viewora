@@ -139,7 +139,30 @@ class ApiClient {
       packagesBannerSubtitle?: string;
       halalSectionTitle?: string;
       halalSectionBody?: string;
+      rewardCycleText?: string;
+      hideVideoCardRewards?: boolean;
     }>('/theme-config');
+  }
+
+  async getCurrencyRates() {
+    return this.request<{
+      rates: Record<string, number>;
+      currencies: Array<{ code: string; label: string; country: string; rate: number }>;
+    }>('/currency-rates');
+  }
+
+  async updateAdminCurrencyRates(rates: Record<string, number>) {
+    return this.request<Record<string, number>>('/admin/currency-rates', {
+      method: 'PUT',
+      body: JSON.stringify({ rates }),
+    });
+  }
+
+  async adminActivateUserPackage(userId: string, packageId: string) {
+    return this.request<any>(`/admin/users/${userId}/activate-package`, {
+      method: 'POST',
+      body: JSON.stringify({ packageId }),
+    });
   }
 
   async updateAdminDefaultTheme(theme: 'orange' | 'green') {
@@ -270,6 +293,7 @@ class ApiClient {
     senderPhone?: string;
     senderName?: string;
     proofImageUrl?: string;
+    targetPackageId?: string | null;
   }) {
     return this.request<any>('/payments/deposit', {
       method: 'POST',

@@ -793,18 +793,23 @@ export class PackageService {
   }
 
   /**
-   * Item #7: Per-Package Daily Bonus % Settlement!
-   * For every ACTIVE package holder whose package has dailyBonusPercent > 0,
-   * credits (pkg.priceCents * dailyBonusPercent / 100) once per 24h cycle into USER_OTHER_REWARDS
-   * (part of unified "My Earnings") with strict idempotency per (userId, cycleKey).
+   * Item #5 (Final Fix): Per-Package Daily Bonus % Settlement — preserves bonus even if a member upgrades the same day!
+   * Includes BOTH currently ACTIVE purchases AND purchases UPGRADED during today's 24h cycle so early same-day upgrades
+   * NEVER lose the daily bonus earned on the initial package. Strictly idempotent per (userId, packageId, cycleKey).
    */
   static async settlePackageDailyBonuses(adminId?: string) {
     const resetHour = await AccountLevelService.getDailyResetHour();
     const cycle = AccountLevelService.getDailyWindow(resetHour);
 
-    const activePurchases = await prisma.packagePurchase.findMany({
+    const eligiblePurchases = await prisma.packagePurchase.findMany({
       where: {
-        status: 'ACTIVE',
+        OR: [
+          { status: 'ACTIVE' },
+          {
+            status: 'UPGRADED',
+            purchasedAt: { gte: cycle.windowStart, lt: cycle.windowEnd },
+          },
+        ],
         user: { status: 'ACTIVE' },
         package: { dailyBonusPercent: { gt: 0 } },
       },
@@ -812,18 +817,32 @@ export class PackageService {
         package: true,
         user: { select: { id: true, fullName: true, email: true } },
       },
+      orderBy: { purchasedAt: 'asc' },
     });
 
     let settledCount = 0;
     let totalCreditedCents = 0;
+    const processedUserPkgKeys = new Set<string>();
 
-    for (const p of activePurchases) {
+    for (const p of eligiblePurchases) {
+      const dedupKey = `${p.userId}:${p.packageId}`;
+      if (processedUserPkgKeys.has(dedupKey)) continue;
+      processedUserPkgKeys.add(dedupKey);
+
       const pct = Number((p.package as any)?.dailyBonusPercent ?? 0);
       if (pct <= 0) continue;
       const bonusCents = Math.max(1, Math.round((p.package.priceCents * pct) / 100));
-      const ref = `PKG-DAILY-${cycle.cycleKey}-${p.userId.slice(0, 8)}`;
+      const ref = `PKG-DAILY-${cycle.cycleKey}-${p.userId.slice(0, 8)}-${p.packageId.slice(0, 8)}`;
+      const legacyRef = `PKG-DAILY-${cycle.cycleKey}-${p.userId.slice(0, 8)}`;
 
-      const existing = await prisma.ledgerTransaction.findUnique({ where: { reference: ref } });
+      const existing = await prisma.ledgerTransaction.findFirst({
+        where: {
+          OR: [
+            { reference: ref },
+            ...(p.status === 'ACTIVE' ? [{ reference: legacyRef }] : []),
+          ],
+        },
+      });
       if (existing) continue;
 
       await prisma.$transaction(async (tx) => {
@@ -875,5 +894,82 @@ export class PackageService {
       totalDistributedCents: totalCreditedCents,
       totalCreditedUSD: (totalCreditedCents / 100).toFixed(2),
     };
+  }
+
+  /**
+   * Item #19: Admin & Super Admin manual package activation for a user!
+   * Marks prior active package as UPGRADED, activates the chosen package (admin-funded -> $0 referral commission),
+   * updates account level, records AuditLog, and notifies the member.
+   */
+  static async adminActivatePackageForUser(adminId: string, targetUserId: string, packageId: string) {
+    const [targetUser, pkg] = await Promise.all([
+      prisma.user.findUnique({
+        where: { id: targetUserId },
+        select: { id: true, fullName: true, email: true, role: true, status: true },
+      }),
+      prisma.package.findUnique({ where: { id: packageId } }),
+    ]);
+
+    if (!targetUser) {
+      throw { statusCode: 404, code: 'USER_NOT_FOUND', message: 'Member account not found.' };
+    }
+    if (!pkg || !pkg.isActive) {
+      throw { statusCode: 404, code: 'PACKAGE_NOT_FOUND', message: 'Selected package is inactive or not found.' };
+    }
+
+    const createdPurchase = await prisma.$transaction(async (tx) => {
+      await tx.packagePurchase.updateMany({
+        where: { userId: targetUserId, status: 'ACTIVE' },
+        data: { status: 'UPGRADED' },
+      });
+
+      const priorCount = await tx.packagePurchase.count({ where: { userId: targetUserId } });
+      const purchase = await tx.packagePurchase.create({
+        data: {
+          userId: targetUserId,
+          packageId: pkg.id,
+          packageName: pkg.name,
+          priceCentsPaid: pkg.priceCents,
+          paidFromAdminCreditCents: pkg.priceCents,
+          paidFromOwnFundsCents: 0,
+          purchaseNumber: priorCount + 1,
+          currency: 'USD',
+          videoLimitGranted: pkg.videoLimit,
+          status: 'ACTIVE',
+          expiresAt: null,
+        },
+        include: { package: true },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          userId: adminId,
+          action: 'ADMIN_ACTIVATE_PACKAGE',
+          resourceType: 'PackagePurchase',
+          resourceId: purchase.id,
+          details: JSON.stringify({
+            targetUserId,
+            targetUserName: targetUser.fullName,
+            packageId: pkg.id,
+            packageName: pkg.name,
+            priceCents: pkg.priceCents,
+          }),
+        },
+      });
+
+      return purchase;
+    });
+
+    await AccountLevelService.calculateAndUpdateUserLevel(targetUserId).catch(() => {});
+
+    await NotificationService.send({
+      userId: targetUserId,
+      eventKey: 'rewardCredited',
+      title: `${pkg.name} Plan Activated`,
+      message: `Administration has activated the ${pkg.name} lifetime plan on your account. Your ads are now unlocked!`,
+      type: 'SUCCESS',
+    }).catch(() => {});
+
+    return createdPurchase;
   }
 }

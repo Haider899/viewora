@@ -112,7 +112,7 @@ export const SupportChatWidget: React.FC<SupportChatWidgetProps> = ({ navigate, 
     return () => {
       isMounted = false;
     };
-  }, [isOpen, user]);
+  }, [isOpen, user?.id]);
 
   // Poll for agent updates while open — NEVER overwrite messages state if nothing changed!
   useEffect(() => {
@@ -184,6 +184,7 @@ export const SupportChatWidget: React.FC<SupportChatWidgetProps> = ({ navigate, 
       if (res.success && res.data) {
         setConversation(res.data.conversation);
         setMessages(res.data.conversation.messages || []);
+        requestAnimationFrame(scrollContainerToBottom);
       }
     } catch (err) {
       console.error('Error sending support message:', err);
@@ -200,6 +201,7 @@ export const SupportChatWidget: React.FC<SupportChatWidgetProps> = ({ navigate, 
       if (res.success && res.data) {
         setConversation(res.data.conversation);
         setMessages(res.data.conversation.messages || []);
+        requestAnimationFrame(scrollContainerToBottom);
       }
     } catch (err) {
       console.error('Error escalating conversation:', err);

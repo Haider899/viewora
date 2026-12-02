@@ -769,7 +769,7 @@ describe('U-Ads API & RBAC Integration Tests', () => {
       .set('Authorization', `Bearer ${sToken}`);
     expect(sSum.status).toBe(200);
     expect(sSum.body.data.qualifiedReferrals).toBe(2);
-    expect(sSum.body.data.totalCommissionCents).toBe(240); // $1.00 (5%) + $1.40 (7%) = $2.40!
+    expect(sSum.body.data.totalCommissionCents).toBe(400); // Item #1: Default 1st-purchase 10% ($2.00 + $2.00 = $4.00)
 
     // Part 15: IP Groups returns at most ONE "No IP Recorded Yet" group
     const ipRes = await request(app)
@@ -886,6 +886,10 @@ describe('U-Ads API & RBAC Integration Tests', () => {
           depthCommissionEnabled: true,
           depthLevels: 3,
           depthRates: [20, 5, 0],
+          purchaseTierCommissions: {
+            ...(origCfg.purchaseTierCommissions || {}),
+            first: { enabled: true, ratePercent: 20 },
+          },
         });
       expect(updateDepthCfg.status).toBe(200);
 
@@ -1563,6 +1567,331 @@ describe('U-Ads API & RBAC Integration Tests', () => {
           customRewardCents: starter.customRewardCents ?? null,
           cardConfig: origCardConfig,
         });
+    }
+  });
+
+  it('36. Complete 19-item verification: 1st-purchase % + consistent limit, same-day upgrade daily bonus, deposit auto-activate, 2 Dec 2026 rates & channel meta, strict Admin scope', async () => {
+    const origRefCfg = await request(app)
+      .get('/api/v1/admin/referral-config')
+      .set('Authorization', `Bearer ${adminToken}`);
+    const origRates = await request(app).get('/api/v1/currency-rates');
+    const pkgsRes = await request(app).get('/api/v1/packages');
+    const starter = pkgsRes.body.data.find((p: any) => p.name === 'Starter') || pkgsRes.body.data[0];
+    const basic = pkgsRes.body.data.find((p: any) => p.name === 'Basic') || pkgsRes.body.data[1];
+    const origStarterDaily = starter.dailyBonusPercent ?? 0;
+
+    // 1. Verify exact 2 Dec 2026 Google rates & Super Admin currency rate update (#18)
+    expect(origRates.status).toBe(200);
+    const ratesObj = origRates.body.data.rates;
+    expect(ratesObj.PKR).toBe(278);
+    expect(ratesObj.INR).toBe(92.91);
+    expect(ratesObj.BDT).toBe(124.9);
+    expect(ratesObj.SAR).toBe(3.75);
+    expect(ratesObj.AED).toBe(3.6725);
+    expect(ratesObj.QAR).toBe(3.64);
+    expect(ratesObj.OMR).toBe(0.3845);
+    expect(ratesObj.BHD).toBe(0.377);
+    expect(ratesObj.KWD).toBe(0.311);
+
+    // 2. Verify theme-config exposes rewardCycleText & hideVideoCardRewards (#11 & #12)
+    const themeRes = await request(app).get('/api/v1/theme-config');
+    expect(themeRes.status).toBe(200);
+    expect(String(themeRes.body.data.rewardCycleText || '')).not.toMatch(/expire/i);
+    expect(typeof themeRes.body.data.hideVideoCardRewards).toBe('boolean');
+
+    // Create test users: Sponsor, Member A (ref #1), Member B (ref #2), and an ordinary ADMIN
+    const ts = Date.now();
+    const tinyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+
+    const sponsorReg = await request(app).post('/api/v1/auth/register').send({
+      fullName: 'Sponsor Limit Test',
+      email: `sponsor19_${ts}@test.local`,
+      password: 'Password123!',
+    });
+    const sponsorId = sponsorReg.body.data.user.id;
+    const sponsorCode = sponsorReg.body.data.user.referralCode;
+    const sponsorToken = sponsorReg.body.data.token;
+
+    const memAReg = await request(app).post('/api/v1/auth/register').send({
+      fullName: 'Member A AutoActivate',
+      email: `mema19_${ts}@test.local`,
+      password: 'Password123!',
+      referralCode: sponsorCode,
+    });
+    const memAId = memAReg.body.data.user.id;
+    const memAToken = memAReg.body.data.token;
+
+    const memBReg = await request(app).post('/api/v1/auth/register').send({
+      fullName: 'Member B LimitCap',
+      email: `memb19_${ts}@test.local`,
+      password: 'Password123!',
+      referralCode: sponsorCode,
+    });
+    const memBId = memBReg.body.data.user.id;
+    const memBToken = memBReg.body.data.token;
+
+    const opsAdminReg = await request(app).post('/api/v1/auth/register').send({
+      fullName: 'Ops Admin Scoped',
+      email: `opsadmin19_${ts}@test.local`,
+      password: 'Password123!',
+    });
+    const opsAdminId = opsAdminReg.body.data.user.id;
+    const rolePromo = await request(app)
+      .post(`/api/v1/admin/users/${opsAdminId}/role`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ role: 'ADMIN', reason: 'Test scoped admin permissions' });
+    expect(rolePromo.status).toBe(200);
+    const opsLogin = await request(app).post('/api/v1/auth/login').send({
+      email: `opsadmin19_${ts}@test.local`,
+      password: 'Password123!',
+    });
+    const opsToken = opsLogin.body.data.token;
+
+    let tempChannelId: string | null = null;
+    try {
+      // 3. Configure Referral Rules: 1st = 5%, 2nd = 10%, Total Referral Limit = 1 (#1)
+      const cfgSave = await request(app)
+        .put('/api/v1/admin/referral-config')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          ...(origRefCfg.body.data || {}),
+          firstTransactionEnabled: true,
+          maxCommissionReferrals: 1,
+          depthCommissionEnabled: false,
+          purchaseTierCommissions: {
+            first: { enabled: true, ratePercent: 5 },
+            second: { enabled: true, ratePercent: 10 },
+            third: { enabled: false, ratePercent: 3 },
+          },
+          commissionRates: {
+            ...(origRefCfg.body.data?.commissionRates || {}),
+            pos1: 20, // Deliberately 20% to prove 1st purchase uses 5% and NOT 20%!
+            pos2: 25,
+          },
+        });
+      expect(cfgSave.status).toBe(200);
+
+      // 4. Create channel with iconUrl, countryGroup & accountFieldLabel (#15)
+      const chRes = await request(app)
+        .post('/api/v1/admin/payment-methods')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          code: `TEST_CH_${ts}`,
+          name: 'Test Bank Channel',
+          currency: 'PKR',
+          exchangeRate: 278,
+          countryName: 'Pakistan',
+          countryGroup: 'Pakistan — Pakistani Accounts',
+          accountFieldLabel: 'IBAN Number',
+          iconUrl: tinyPng,
+          accountTitle: 'U-Ads Test',
+          accountNumber: 'PK00TEST123456',
+          instructions: 'Test instructions',
+          minAmountCents: 1000,
+          maxAmountCents: 500000,
+          isActive: true,
+        });
+      expect(chRes.status).toBe(201);
+      tempChannelId = chRes.body.data.id;
+      expect(chRes.body.data.accountFieldLabel).toBe('IBAN Number');
+      expect(chRes.body.data.countryGroup).toBe('Pakistan — Pakistani Accounts');
+      expect(chRes.body.data.iconUrl).toContain('data:image/png');
+
+      // 5. One-flow Deposit with targetPackageId -> approves & AUTO-ACTIVATES Starter for Member A (#14)
+      // Also enable 2% daily bonus on Starter to test #5 (same-day upgrade keeps daily bonus!)
+      await request(app)
+        .put(`/api/v1/admin/packages/${starter.id}`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ dailyBonusPercent: 2 });
+
+      const depARes = await request(app)
+        .post('/api/v1/payments/deposit')
+        .set('Authorization', `Bearer ${memAToken}`)
+        .send({
+          paymentMethodId: tempChannelId,
+          amountCents: starter.priceCents,
+          targetPackageId: starter.id,
+          transactionRef: `AUTOACT-${ts}`,
+          senderName: 'Member A',
+          proofImageUrl: tinyPng,
+        });
+      expect(depARes.status).toBe(201);
+
+      // Approve deposit using scoped ADMIN (#19 + #14)
+      const approveARes = await request(app)
+        .post(`/api/v1/admin/deposits/${depARes.body.data.id}/review`)
+        .set('Authorization', `Bearer ${opsToken}`)
+        .send({ action: 'APPROVE' });
+      expect(approveARes.status).toBe(200);
+
+      // Verify Member A's Starter package was auto-activated!
+      const memAPkgs = await request(app)
+        .get('/api/v1/packages/my-purchases')
+        .set('Authorization', `Bearer ${memAToken}`);
+      expect(memAPkgs.status).toBe(200);
+      expect(memAPkgs.body.data.some((p: any) => p.packageId === starter.id && p.status === 'ACTIVE')).toBe(true);
+
+      // Verify Sponsor got EXACTLY 5% of Starter (NOT 20% position rate!) (#1)
+      const sponsorWalAfterA = await request(app)
+        .get('/api/v1/wallet/summary')
+        .set('Authorization', `Bearer ${sponsorToken}`);
+      const expectedFirstCents = Math.round((starter.priceCents * 5) / 100);
+      expect(sponsorWalAfterA.body.data.USD.referralCents).toBe(expectedFirstCents);
+
+      // 6. Member A upgrades SAME DAY to Basic, then settle daily bonuses -> Starter's daily bonus MUST NOT be lost! (#5)
+      const upgradeDiff = Math.max(0, basic.priceCents - starter.priceCents);
+      if (upgradeDiff > 0) {
+        const depUpg = await request(app)
+          .post('/api/v1/payments/deposit')
+          .set('Authorization', `Bearer ${memAToken}`)
+          .send({
+            paymentMethodId: tempChannelId,
+            amountCents: upgradeDiff,
+            targetPackageId: basic.id,
+            transactionRef: `UPGACT-${ts}`,
+            senderName: 'Member A Upgrade',
+            proofImageUrl: tinyPng,
+          });
+        expect(depUpg.status).toBe(201);
+        const appUpg = await request(app)
+          .post(`/api/v1/admin/deposits/${depUpg.body.data.id}/review`)
+          .set('Authorization', `Bearer ${opsToken}`)
+          .send({ action: 'APPROVE' });
+        expect(appUpg.status).toBe(200);
+      }
+      const settleRes = await request(app)
+        .post('/api/v1/admin/packages/settle-daily-bonuses')
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(settleRes.status).toBe(200);
+      const memAWal = await request(app)
+        .get('/api/v1/wallet/summary')
+        .set('Authorization', `Bearer ${memAToken}`);
+      const expectedStarterDailyCents = Math.round((starter.priceCents * 2) / 100);
+      expect(memAWal.body.data.USD.otherRewardsCents).toBeGreaterThanOrEqual(expectedStarterDailyCents);
+
+      // 7. Member B (2nd referral, exceeds Total Referral Limit = 1) buys Starter AND upgrades to Basic -> BOTH 1st & 2nd MUST be blocked by Total Referral Limit! (#1)
+      const sponsorRefBeforeB = (
+        await request(app).get('/api/v1/wallet/summary').set('Authorization', `Bearer ${sponsorToken}`)
+      ).body.data.USD.referralCents;
+
+      const depB1 = await request(app)
+        .post('/api/v1/payments/deposit')
+        .set('Authorization', `Bearer ${memBToken}`)
+        .send({
+          paymentMethodId: tempChannelId,
+          amountCents: starter.priceCents,
+          targetPackageId: starter.id,
+          transactionRef: `MEMB1-${ts}`,
+          senderName: 'Member B',
+          proofImageUrl: tinyPng,
+        });
+      expect(depB1.status).toBe(201);
+      await request(app)
+        .post(`/api/v1/admin/deposits/${depB1.body.data.id}/review`)
+        .set('Authorization', `Bearer ${opsToken}`)
+        .send({ action: 'APPROVE' });
+
+      if (upgradeDiff > 0) {
+        const depB2 = await request(app)
+          .post('/api/v1/payments/deposit')
+          .set('Authorization', `Bearer ${memBToken}`)
+          .send({
+            paymentMethodId: tempChannelId,
+            amountCents: upgradeDiff,
+            targetPackageId: basic.id,
+            transactionRef: `MEMB2-${ts}`,
+            senderName: 'Member B Upgrade',
+            proofImageUrl: tinyPng,
+          });
+        expect(depB2.status).toBe(201);
+        await request(app)
+          .post(`/api/v1/admin/deposits/${depB2.body.data.id}/review`)
+          .set('Authorization', `Bearer ${opsToken}`)
+          .send({ action: 'APPROVE' });
+      }
+
+      const sponsorRefAfterB = (
+        await request(app).get('/api/v1/wallet/summary').set('Authorization', `Bearer ${sponsorToken}`)
+      ).body.data.USD.referralCents;
+      expect(sponsorRefAfterB).toBe(sponsorRefBeforeB);
+
+      // 8. Verify strict ADMIN permissions (#19)
+      // (a) ADMIN CAN add CREDIT to USER_AVAILABLE
+      const adminAddCredit = await request(app)
+        .post('/api/v1/admin/wallets/adjust')
+        .set('Authorization', `Bearer ${opsToken}`)
+        .send({
+          userId: memBId,
+          walletCategory: 'USER_AVAILABLE',
+          direction: 'CREDIT',
+          amountCents: 500,
+          reason: 'Allowed ops credit',
+        });
+      expect(adminAddCredit.status).toBe(200);
+
+      // (b) ADMIN CANNOT DEBIT or touch USER_VIDEO_REWARDS
+      const adminDebitBlocked = await request(app)
+        .post('/api/v1/admin/wallets/adjust')
+        .set('Authorization', `Bearer ${opsToken}`)
+        .send({
+          userId: memBId,
+          walletCategory: 'USER_AVAILABLE',
+          direction: 'DEBIT',
+          amountCents: 100,
+          reason: 'Should be blocked',
+        });
+      expect(adminDebitBlocked.status).toBe(403);
+
+      const adminVideoWalBlocked = await request(app)
+        .post('/api/v1/admin/wallets/adjust')
+        .set('Authorization', `Bearer ${opsToken}`)
+        .send({
+          userId: memBId,
+          walletCategory: 'USER_VIDEO_REWARDS',
+          direction: 'CREDIT',
+          amountCents: 100,
+          reason: 'Should be blocked',
+        });
+      expect(adminVideoWalBlocked.status).toBe(403);
+
+      // (c) ADMIN CAN activate a package for a member
+      const adminActPkg = await request(app)
+        .post(`/api/v1/admin/users/${sponsorId}/activate-package`)
+        .set('Authorization', `Bearer ${opsToken}`)
+        .send({ packageId: starter.id });
+      expect(adminActPkg.status).toBe(200);
+
+      // (d) ADMIN CANNOT edit Bot Trainer or Currency Rates
+      const adminBotBlocked = await request(app)
+        .get('/api/v1/admin/support/bot-knowledge')
+        .set('Authorization', `Bearer ${opsToken}`);
+      expect(adminBotBlocked.status).toBe(403);
+
+      const adminRateBlocked = await request(app)
+        .put('/api/v1/admin/currency-rates')
+        .set('Authorization', `Bearer ${opsToken}`)
+        .send({ PKR: 300 });
+      expect(adminRateBlocked.status).toBe(403);
+    } finally {
+      if (tempChannelId) {
+        await request(app)
+          .delete(`/api/v1/admin/payment-methods/${tempChannelId}`)
+          .set('Authorization', `Bearer ${adminToken}`);
+      }
+      await request(app)
+        .put(`/api/v1/admin/packages/${starter.id}`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ dailyBonusPercent: origStarterDaily });
+      if (origRefCfg.body?.data) {
+        await request(app)
+          .put('/api/v1/admin/referral-config')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send(origRefCfg.body.data);
+      }
+      await request(app).delete(`/api/v1/admin/users/${memAId}`).set('Authorization', `Bearer ${adminToken}`);
+      await request(app).delete(`/api/v1/admin/users/${memBId}`).set('Authorization', `Bearer ${adminToken}`);
+      await request(app).delete(`/api/v1/admin/users/${sponsorId}`).set('Authorization', `Bearer ${adminToken}`);
+      await request(app).delete(`/api/v1/admin/users/${opsAdminId}`).set('Authorization', `Bearer ${adminToken}`);
     }
   });
 });

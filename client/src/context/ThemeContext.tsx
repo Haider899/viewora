@@ -19,6 +19,8 @@ interface ThemeContextValue {
   packagesBannerSubtitle: string;
   halalSectionTitle: string;
   halalSectionBody: string;
+  rewardCycleText: string;
+  hideVideoCardRewards: boolean;
   setMemberTheme: (next: WebsiteTheme) => Promise<void>;
   refreshThemeConfig: () => Promise<void>;
 }
@@ -44,6 +46,8 @@ const ThemeContext = createContext<ThemeContextValue>({
     'Pay once and stay a member for life. Upgrading charges only the price difference between your current plan and the new tier.',
   halalSectionTitle: 'How Your Earnings Work (Halal 95% Ad-Revenue Share)',
   halalSectionBody: DEFAULT_HALAL_BODY,
+  rewardCycleText: 'Rewards run on an 8 PM to 8 PM cycle',
+  hideVideoCardRewards: false,
   setMemberTheme: async () => {},
   refreshThemeConfig: async () => {},
 });
@@ -73,6 +77,8 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     'How Your Earnings Work (Halal 95% Ad-Revenue Share)'
   );
   const [halalSectionBody, setHalalSectionBody] = useState<string>(DEFAULT_HALAL_BODY);
+  const [rewardCycleText, setRewardCycleText] = useState<string>('Rewards run on an 8 PM to 8 PM cycle');
+  const [hideVideoCardRewards, setHideVideoCardRewards] = useState<boolean>(false);
   const [localChoice, setLocalChoice] = useState<WebsiteTheme | null>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
@@ -100,6 +106,8 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         if (res.data.packagesBannerSubtitle) setPackagesBannerSubtitle(res.data.packagesBannerSubtitle);
         if (res.data.halalSectionTitle) setHalalSectionTitle(res.data.halalSectionTitle);
         if (res.data.halalSectionBody) setHalalSectionBody(res.data.halalSectionBody);
+        if (res.data.rewardCycleText) setRewardCycleText(res.data.rewardCycleText);
+        setHideVideoCardRewards(Boolean(res.data.hideVideoCardRewards));
       }
     } catch {
       // silent fallback
@@ -165,6 +173,8 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         packagesBannerSubtitle,
         halalSectionTitle,
         halalSectionBody,
+        rewardCycleText,
+        hideVideoCardRewards,
         setMemberTheme,
         refreshThemeConfig,
       }}

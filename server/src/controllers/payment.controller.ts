@@ -13,6 +13,7 @@ export const depositRequestSchema = z
     senderPhone: z.string().optional(),
     senderName: z.string().optional(),
     proofImageUrl: z.string().optional(),
+    targetPackageId: z.string().uuid().optional().nullable(),
   })
   .transform((data, ctx) => {
     let resolvedCents = data.amountCents;

@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import api from '../services/api.js';
+import { useTheme } from '../context/ThemeContext.js';
 import { Video } from '../types/index.js';
 import { formatDurationMMSS, formatUSD } from '../utils/formatters.js';
 import {
@@ -17,6 +18,7 @@ interface VideoCatalogProps {
 }
 
 export const VideoCatalogPage: React.FC<VideoCatalogProps> = ({ navigate }) => {
+  const { rewardCycleText, hideVideoCardRewards } = useTheme();
   const [videos, setVideos] = useState<Video[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
@@ -72,7 +74,7 @@ export const VideoCatalogPage: React.FC<VideoCatalogProps> = ({ navigate }) => {
               )}
             </div>
             <p className="text-xs text-slate-500 mt-0.5">
-              Watch unlocked ads to earn 1 reward per ad per 24-hour cycle (8:00 PM – 7:59:59 PM). Unclaimed rewards expire at 7:59:59 PM.
+              {rewardCycleText}
             </p>
           </div>
 
@@ -128,7 +130,8 @@ export const VideoCatalogPage: React.FC<VideoCatalogProps> = ({ navigate }) => {
                       <div className="min-w-0">
                         <h4 className="text-xs font-bold text-slate-900 truncate">{assignedVid.title}</h4>
                         <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
-                          {formatDurationMMSS(assignedVid.durationSeconds)} · {formatUSD(assignedVid.rewardAmountCents)} reward
+                          {formatDurationMMSS(assignedVid.durationSeconds)}
+                          {!hideVideoCardRewards && ` · ${formatUSD(assignedVid.rewardAmountCents)} reward`}
                         </p>
                       </div>
                     </div>
@@ -228,7 +231,9 @@ export const VideoCatalogPage: React.FC<VideoCatalogProps> = ({ navigate }) => {
                           Locked — Requires {video.minPackageTier} Plan
                         </div>
                         <div className="text-[11px] text-slate-300">
-                          Click to upgrade to {video.minPackageTier} &amp; earn {formatUSD(video.rewardAmountCents)}/ad
+                          {hideVideoCardRewards
+                            ? `Click to upgrade to ${video.minPackageTier}`
+                            : `Click to upgrade to ${video.minPackageTier} & earn ${formatUSD(video.rewardAmountCents)}/ad`}
                         </div>
                       </div>
                     </div>
@@ -303,7 +308,7 @@ export const VideoCatalogPage: React.FC<VideoCatalogProps> = ({ navigate }) => {
                     </div>
                   )}
 
-                  {video.rewardEligible && (
+                  {video.rewardEligible && !hideVideoCardRewards && (
                     <div className="absolute bottom-2.5 right-3 text-[11px] font-extrabold text-white bg-orange-600 px-2.5 py-0.5 rounded-md tabular-nums shadow-xs">
                       +{formatUSD(video.rewardAmountCents)}
                     </div>

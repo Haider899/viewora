@@ -80,17 +80,20 @@ const CHANNEL_CURRENCY_OPTIONS: Array<{
   code: string;
   label: string;
   defaultRate: number;
+  countryName: string;
+  defaultGroup: string;
+  defaultAccountLabel: string;
 }> = [
-  { code: 'USD', label: 'USD — US Dollar ($)', defaultRate: 1 },
-  { code: 'PKR', label: 'PKR — Pakistani Rupee (Pakistan)', defaultRate: 278 },
-  { code: 'INR', label: 'INR — Indian Rupee (India)', defaultRate: 84.5 },
-  { code: 'BDT', label: 'BDT — Bangladeshi Taka (Bangladesh)', defaultRate: 119.5 },
-  { code: 'QAR', label: 'QAR — Qatari Riyal (Qatar)', defaultRate: 3.64 },
-  { code: 'OMR', label: 'OMR — Omani Rial (Oman)', defaultRate: 0.385 },
-  { code: 'BHD', label: 'BHD — Bahraini Dinar (Bahrain)', defaultRate: 0.376 },
-  { code: 'AED', label: 'AED — UAE Dirham (UAE)', defaultRate: 3.6725 },
-  { code: 'SAR', label: 'SAR — Saudi Riyal (Saudi Arabia)', defaultRate: 3.75 },
-  { code: 'KWD', label: 'KWD — Kuwaiti Dinar (Kuwait)', defaultRate: 0.307 },
+  { code: 'USD', label: 'USD — US Dollar ($)', defaultRate: 1, countryName: 'USD (Global)', defaultGroup: 'USD — USDT (TRC-20)', defaultAccountLabel: 'Wallet Address' },
+  { code: 'PKR', label: 'PKR — Pakistani Rupee (Pakistan)', defaultRate: 278, countryName: 'Pakistan', defaultGroup: 'Pakistan — Pakistani Accounts', defaultAccountLabel: 'Account Number / IBAN' },
+  { code: 'INR', label: 'INR — Indian Rupee (India)', defaultRate: 92.91, countryName: 'India', defaultGroup: 'India — Indian Accounts', defaultAccountLabel: 'Account Number / UPI / IFSC' },
+  { code: 'BDT', label: 'BDT — Bangladeshi Taka (Bangladesh)', defaultRate: 124.9, countryName: 'Bangladesh', defaultGroup: 'Bangladesh — Bangladeshi Accounts', defaultAccountLabel: 'Account Number / Mobile Wallet' },
+  { code: 'SAR', label: 'SAR — Saudi Riyal (Saudi Arabia)', defaultRate: 3.75, countryName: 'Saudi Arabia', defaultGroup: 'Saudi Arabia — Saudi Accounts', defaultAccountLabel: 'IBAN / Account Number' },
+  { code: 'AED', label: 'AED — UAE Dirham (UAE)', defaultRate: 3.6725, countryName: 'UAE', defaultGroup: 'UAE — UAE Accounts', defaultAccountLabel: 'IBAN / Account Number' },
+  { code: 'QAR', label: 'QAR — Qatari Riyal (Qatar)', defaultRate: 3.64, countryName: 'Qatar', defaultGroup: 'Qatar — Qatari Accounts', defaultAccountLabel: 'IBAN / Account Number' },
+  { code: 'OMR', label: 'OMR — Omani Rial (Oman)', defaultRate: 0.3845, countryName: 'Oman', defaultGroup: 'Oman — Omani Accounts', defaultAccountLabel: 'Account Number / IBAN' },
+  { code: 'BHD', label: 'BHD — Bahraini Dinar (Bahrain)', defaultRate: 0.377, countryName: 'Bahrain', defaultGroup: 'Bahrain — Bahraini Accounts', defaultAccountLabel: 'IBAN / Account Number' },
+  { code: 'KWD', label: 'KWD — Kuwaiti Dinar (Kuwait)', defaultRate: 0.311, countryName: 'Kuwait', defaultGroup: 'Kuwait — Kuwaiti Accounts', defaultAccountLabel: 'IBAN / Account Number' },
 ];
 
 export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
@@ -114,7 +117,36 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
     | 'popups'
     | 'reports'
     | 'settings'
+    | 'my_password'
   >(isSupportAgentOnly ? 'support' : 'kpis');
+
+  // Items #16 & #19: Strict role-based tab whitelist — closes every shortcut & fallback!
+  const allowedTabs: string[] = isSupportAgentOnly
+    ? ['support']
+    : isSuperAdmin
+    ? ['kpis', 'deposits', 'withdrawals', 'users', 'wallets', 'gateways', 'packages', 'referrals', 'bonuses', 'videos', 'documents', 'support', 'popups', 'reports', 'settings', 'my_password']
+    : ['kpis', 'deposits', 'withdrawals', 'users', 'support', 'my_password'];
+
+  // Item #18: Fixed Exchange Rates Editor State (Super Admin)
+  const [currencyRates, setCurrencyRates] = useState<Record<string, number>>({
+    USD: 1, PKR: 278, INR: 92.91, BDT: 124.9, SAR: 3.75, AED: 3.6725, QAR: 3.64, OMR: 0.3845, BHD: 0.377, KWD: 0.311,
+  });
+  const [savingCurrencyRates, setSavingCurrencyRates] = useState(false);
+
+  // Item #19: Admin Quick Actions (+ Credit to user & Activate Package for user + My Password)
+  const [addCreditModal, setAddCreditModal] = useState<{ userId: string; fullName: string; email: string } | null>(null);
+  const [addCreditAmountUSD, setAddCreditAmountUSD] = useState('');
+  const [addCreditReason, setAddCreditReason] = useState('Manual deposit credit by operations admin');
+  const [savingAddCredit, setSavingAddCredit] = useState(false);
+
+  const [activatePkgModal, setActivatePkgModal] = useState<{ userId: string; fullName: string; email: string } | null>(null);
+  const [activatePkgId, setActivatePkgId] = useState('');
+  const [savingActivatePkg, setSavingActivatePkg] = useState(false);
+
+  const [ownPwCurrent, setOwnPwCurrent] = useState('');
+  const [ownPwNext, setOwnPwNext] = useState('');
+  const [ownPwConfirm, setOwnPwConfirm] = useState('');
+  const [savingOwnPw, setSavingOwnPw] = useState(false);
   const [soundAlertsEnabled, setSoundAlertsEnabled] = useState(true);
   const [chimeIntervalSec] = useState<number>(3);
   const [receiptZoomed, setReceiptZoomed] = useState(false);
@@ -367,8 +399,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
   const [savingLevel, setSavingLevel] = useState(false);
   const [triggeringBonusBatch, setTriggeringBonusBatch] = useState(false);
 
-  const loadKpis = async (fromOverride?: string, toOverride?: string) => {
-    setLoadingKpis(true);
+  const loadKpis = async (fromOverride?: string, toOverride?: string, silent = false) => {
+    if (!silent) setLoadingKpis(true);
     try {
       const res = await api.getAdminKpis({
         from: fromOverride !== undefined ? fromOverride : kpiFrom,
@@ -380,7 +412,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
     } catch (err) {
       console.error(err);
     } finally {
-      setLoadingKpis(false);
+      if (!silent) setLoadingKpis(false);
     }
   };
 
@@ -613,10 +645,17 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
   const loadGateways = async () => {
     setLoadingGateways(true);
     try {
-      const [res, logRes] = await Promise.all([
+      const [res, logRes, rateRes] = await Promise.all([
         api.getAdminPaymentMethods(),
         api.getAdminPaymentMethodLogs().catch(() => ({ success: false, data: [] })),
+        api.getCurrencyRates().catch(() => ({ success: false, data: null })),
       ]);
+      if (rateRes.success && rateRes.data) {
+        const ratesMap = (rateRes.data as any).rates || rateRes.data;
+        if (ratesMap && typeof ratesMap === 'object') {
+          setCurrencyRates((prev) => ({ ...prev, ...ratesMap }));
+        }
+      }
       if (res.success && res.data) {
         setGateways(res.data);
       }
@@ -1077,10 +1116,13 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
 
   // Enforce RBAC for SUPPORT_AGENT (Part 3 #1: Live Support Desk ONLY — no Users IP list or Dossier browsing!)
   useEffect(() => {
-    if (isSupportAgentOnly && activeTab !== 'support') {
-      setActiveTab('support');
+    if (!allowedTabs.includes(activeTab)) {
+      setActiveTab(isSupportAgentOnly ? 'support' : 'kpis');
     }
-  }, [isSupportAgentOnly, activeTab]);
+    if (!isSuperAdmin && supportSubTab === 'bot') {
+      setSupportSubTab('chats');
+    }
+  }, [isSupportAgentOnly, isSuperAdmin, activeTab, supportSubTab]);
 
   // Load scoped read-only summary for ONLY the currently chatting member (Part 3 #1)
   useEffect(() => {
@@ -1252,7 +1294,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
   }, [ringingConvoId, soundAlertsEnabled, mutedConvoIds, selectedConvoId]);
 
   useEffect(() => {
-    if (isSupportAgentOnly && activeTab !== 'support') {
+    if (!allowedTabs.includes(activeTab)) {
       return;
     }
     if (activeTab === 'kpis') loadKpis();
@@ -1275,7 +1317,37 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
     } else if (activeTab === 'documents') {
       loadDocuments();
     }
-  }, [activeTab, isSupportAgentOnly]);
+  }, [activeTab, isSupportAgentOnly, isSuperAdmin]);
+
+  // Item #3: Auto-refresh Dashboard KPIs, Deposits & Withdrawals silently without reloading!
+  useEffect(() => {
+    if (activeTab === 'kpis') {
+      const t = setInterval(() => loadKpis(kpiFrom, kpiTo, true), 15000);
+      return () => clearInterval(t);
+    }
+    if (activeTab === 'deposits') {
+      const t = setInterval(() => {
+        api.getAdminDeposits('PENDING').then((res) => {
+          if (res.success && res.data) {
+            setPendingDeposits(res.data);
+            setPendingDepositsCount(res.data.length);
+          }
+        }).catch(() => {});
+      }, 10000);
+      return () => clearInterval(t);
+    }
+    if (activeTab === 'withdrawals') {
+      const t = setInterval(() => {
+        api.getAdminWithdrawals().then((res) => {
+          if (res.success && res.data) {
+            setPendingWithdrawals(res.data);
+            setPendingWithdrawalsCount(res.data.filter((w: any) => w.status === 'PENDING').length);
+          }
+        }).catch(() => {});
+      }, 10000);
+      return () => clearInterval(t);
+    }
+  }, [activeTab, kpiFrom, kpiTo]);
 
   useEffect(() => {
     if (activeTab === 'videos') {
@@ -1392,10 +1464,11 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
     setActionError(null);
     try {
       const selectedCurrency = (editingGateway.currency || 'USD').toUpperCase();
+      const matchOpt = CHANNEL_CURRENCY_OPTIONS.find((c) => c.code === selectedCurrency);
       const parsedRate =
         selectedCurrency === 'USD'
           ? 1
-          : Math.max(0.0001, parseFloat(String(editingGateway.exchangeRate ?? 1)) || 1);
+          : Math.max(0.0001, parseFloat(String(editingGateway.exchangeRate ?? currencyRates[selectedCurrency] ?? 1)) || 1);
       const payload = {
         code: (editingGateway.code || `${selectedCurrency}_${Date.now()}`).toUpperCase().replace(/\s+/g, '_'),
         name: editingGateway.name,
@@ -1404,6 +1477,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
         accountTitle: editingGateway.accountTitle,
         accountNumber: editingGateway.accountNumber,
         qrCodeUrl: editingGateway.qrCodeUrl && String(editingGateway.qrCodeUrl).trim() ? String(editingGateway.qrCodeUrl).trim() : null,
+        iconUrl: editingGateway.iconUrl && String(editingGateway.iconUrl).trim() ? String(editingGateway.iconUrl).trim() : null,
+        countryName: (editingGateway.countryName || matchOpt?.countryName || selectedCurrency).trim(),
+        countryGroup: (editingGateway.countryGroup || matchOpt?.defaultGroup || `${selectedCurrency} Accounts`).trim(),
+        accountFieldLabel: (editingGateway.accountFieldLabel || matchOpt?.defaultAccountLabel || 'Account Number / IBAN').trim(),
         instructions: editingGateway.instructions,
         minAmountCents: parseInt(editingGateway.minAmountCents) || 2000,
         maxAmountCents: parseInt(editingGateway.maxAmountCents) || 5000000,
@@ -1427,6 +1504,123 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
       setActionError('Error saving payment channel details.');
     } finally {
       setSavingGateway(false);
+    }
+  };
+
+  // Item #18: Save Super Admin Fixed Exchange Rates & sync channels
+  const handleSaveCurrencyRates = async () => {
+    setSavingCurrencyRates(true);
+    setActionSuccess(null);
+    setActionError(null);
+    try {
+      const res = await api.updateAdminCurrencyRates(currencyRates);
+      if (res.success) {
+        if (res.data) {
+          const ratesMap = (res.data as any).rates || res.data;
+          if (ratesMap && typeof ratesMap === 'object') {
+            setCurrencyRates((prev) => ({ ...prev, ...ratesMap }));
+          }
+        }
+        setActionSuccess('Fixed exchange rates saved and synced across all Deposit & Withdrawal channels!');
+        await loadGateways();
+      } else {
+        setActionError(res.error?.message || 'Failed to save exchange rates.');
+      }
+    } catch {
+      setActionError('Error saving exchange rates.');
+    } finally {
+      setSavingCurrencyRates(false);
+    }
+  };
+
+  // Item #19: Admin & Super Admin quick Add Credit (USER_AVAILABLE CREDIT only)
+  const handleConfirmAddCredit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!addCreditModal) return;
+    const amt = parseFloat(addCreditAmountUSD);
+    if (!Number.isFinite(amt) || amt <= 0) {
+      setActionError('Enter a valid USD credit amount greater than 0.');
+      return;
+    }
+    setSavingAddCredit(true);
+    setActionSuccess(null);
+    setActionError(null);
+    try {
+      const res = await api.adminAdjustWallet({
+        userId: addCreditModal.userId,
+        walletCategory: 'USER_AVAILABLE',
+        direction: 'CREDIT',
+        amountCents: Math.round(amt * 100),
+        reason: addCreditReason.trim() || 'Manual credit added by operations admin',
+      });
+      if (res.success) {
+        setActionSuccess(`Added $${amt.toFixed(2)} USD credit to ${addCreditModal.fullName}.`);
+        setAddCreditModal(null);
+        setAddCreditAmountUSD('');
+        loadIpGroups(userSearch);
+        loadUsers();
+      } else {
+        setActionError(res.error?.message || 'Failed to add credit.');
+      }
+    } catch {
+      setActionError('Error adding credit to user.');
+    } finally {
+      setSavingAddCredit(false);
+    }
+  };
+
+  // Item #19: Admin & Super Admin quick Activate Package for a user
+  const handleConfirmActivatePkg = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activatePkgModal || !activatePkgId) return;
+    setSavingActivatePkg(true);
+    setActionSuccess(null);
+    setActionError(null);
+    try {
+      const res = await api.adminActivateUserPackage(activatePkgModal.userId, activatePkgId);
+      if (res.success) {
+        setActionSuccess(res.message || `Package activated for ${activatePkgModal.fullName}!`);
+        setActivatePkgModal(null);
+        loadIpGroups(userSearch);
+        loadUsers();
+      } else {
+        setActionError(res.error?.message || 'Failed to activate package.');
+      }
+    } catch {
+      setActionError('Error activating package for user.');
+    } finally {
+      setSavingActivatePkg(false);
+    }
+  };
+
+  // Item #19: Admin Change Own Password
+  const handleChangeMyOwnPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (ownPwNext.length < 8) {
+      setActionError('New password must be at least 8 characters.');
+      return;
+    }
+    if (ownPwNext !== ownPwConfirm) {
+      setActionError('New password and confirmation do not match.');
+      return;
+    }
+    setSavingOwnPw(true);
+    setActionSuccess(null);
+    setActionError(null);
+    try {
+      const res = await api.changePassword({ currentPassword: ownPwCurrent, newPassword: ownPwNext });
+      if (res.success) {
+        setActionSuccess('Your account password has been updated!');
+        setOwnPwCurrent('');
+        setOwnPwNext('');
+        setOwnPwConfirm('');
+      } else {
+        setActionError(res.error?.message || 'Failed to update password.');
+      }
+    } catch {
+      setActionError('Error updating password.');
+    } finally {
+      setSavingOwnPw(false);
     }
   };
 
@@ -1888,6 +2082,12 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
             { id: 'support' as const, label: 'Live Support', icon: <MessageSquare className="w-4 h-4" />, badge: waitingSupportCount },
           ],
         },
+        {
+          label: 'Account',
+          items: [
+            { id: 'my_password' as const, label: 'My Password', icon: <KeyRound className="w-4 h-4" /> },
+          ],
+        },
       ];
 
   const activeAdminItem = adminNavGroups.flatMap((g) => g.items).find((i) => i.id === activeTab);
@@ -2184,7 +2384,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                   disabled={loadingKpis}
                   className="h-9 px-3.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer"
                 >
-                  {loadingKpis ? 'Loading…' : 'Apply'}
+                  {loadingKpis && kpis ? 'Updating…' : 'Apply'}
                 </button>
                 <button
                   type="button"
@@ -2416,8 +2616,14 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
 
               <div className="p-6 rounded-3xl bg-white border border-slate-200/90 shadow-xs space-y-4">
                 <div>
-                  <h3 className="text-sm font-extrabold text-slate-900">Platform Management Shortcuts</h3>
-                  <p className="text-[11px] text-slate-500">Direct access to key member, campaign, and revenue controls</p>
+                  <h3 className="text-sm font-extrabold text-slate-900">
+                    {isSuperAdmin ? 'Platform Management Shortcuts' : 'Operations Shortcuts'}
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    {isSuperAdmin
+                      ? 'Direct access to key member, campaign, and revenue controls'
+                      : 'Quick access to your authorized operations & account security'}
+                  </p>
                 </div>
                 <div className="grid grid-cols-2 gap-3 text-xs">
                   <button
@@ -2426,32 +2632,63 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                     className="p-3.5 rounded-2xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-left space-y-1 transition-colors cursor-pointer"
                   >
                     <div className="font-extrabold text-slate-900">Users &amp; Audit Dossiers</div>
-                    <div className="text-[11px] text-slate-500">{`${kpis?.totalUsers ?? 0} accounts`}</div>
+                    <div className="text-[11px] text-slate-500">{kpis ? `${kpis.totalUsers ?? 0} accounts` : 'Member directory'}</div>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('videos')}
-                    className="p-3.5 rounded-2xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-left space-y-1 transition-colors cursor-pointer"
-                  >
-                    <div className="font-extrabold text-slate-900">Ad Video Catalog</div>
-                    <div className="text-[11px] text-slate-500">{`${kpis?.totalVideosCount ?? 0} campaigns`}</div>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('referrals')}
-                    className="p-3.5 rounded-2xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-left space-y-1 transition-colors cursor-pointer"
-                  >
-                    <div className="font-extrabold text-slate-900">Referral Rules &amp; Rates</div>
-                    <div className="text-[11px] text-slate-500">{`${kpis?.totalReferrals ?? 0} total referrals`}</div>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('settings')}
-                    className="p-3.5 rounded-2xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-left space-y-1 transition-colors cursor-pointer"
-                  >
-                    <div className="font-extrabold text-slate-900">CMS Banners &amp; Settings</div>
-                    <div className="text-[11px] text-slate-500">Theme, banners &amp; 8 PM cycle</div>
-                  </button>
+                  {isSuperAdmin ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('videos')}
+                        className="p-3.5 rounded-2xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-left space-y-1 transition-colors cursor-pointer"
+                      >
+                        <div className="font-extrabold text-slate-900">Ad Video Catalog</div>
+                        <div className="text-[11px] text-slate-500">{kpis ? `${kpis.totalVideosCount ?? 0} campaigns` : 'Manage ads'}</div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('referrals')}
+                        className="p-3.5 rounded-2xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-left space-y-1 transition-colors cursor-pointer"
+                      >
+                        <div className="font-extrabold text-slate-900">Referral Rules &amp; Rates</div>
+                        <div className="text-[11px] text-slate-500">{kpis ? `${kpis.totalReferrals ?? 0} total referrals` : 'Commission tiers'}</div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('settings')}
+                        className="p-3.5 rounded-2xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-left space-y-1 transition-colors cursor-pointer"
+                      >
+                        <div className="font-extrabold text-slate-900">CMS Banners &amp; Settings</div>
+                        <div className="text-[11px] text-slate-500">Theme, banners &amp; 8 PM cycle</div>
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('deposits')}
+                        className="p-3.5 rounded-2xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-left space-y-1 transition-colors cursor-pointer"
+                      >
+                        <div className="font-extrabold text-slate-900">Deposit Approvals</div>
+                        <div className="text-[11px] text-slate-500">{`${pendingDepositsCount} pending`}</div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('withdrawals')}
+                        className="p-3.5 rounded-2xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-left space-y-1 transition-colors cursor-pointer"
+                      >
+                        <div className="font-extrabold text-slate-900">Withdrawal Payouts</div>
+                        <div className="text-[11px] text-slate-500">{`${pendingWithdrawalsCount} pending`}</div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('my_password')}
+                        className="p-3.5 rounded-2xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-left space-y-1 transition-colors cursor-pointer"
+                      >
+                        <div className="font-extrabold text-slate-900">My Account Password</div>
+                        <div className="text-[11px] text-slate-500">Update your login security</div>
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
             </div>
@@ -2526,6 +2763,11 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                               {dep.paymentMethod.currency}
                             </div>
                           )}
+                          {dep.targetPackage && (
+                            <span className="inline-block mt-1 font-sans text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-orange-50 text-orange-700 border border-orange-200">
+                              Auto-activates: {dep.targetPackage.packageName} Plan
+                            </span>
+                          )}
                         </td>
 
                         <td className="py-4 px-6 font-mono text-[11px] text-emerald-700 font-bold">
@@ -2555,7 +2797,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                             onClick={() => handleApproveDeposit(dep.id)}
                             className="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white transition-colors"
                           >
-                            Approve & Credit
+                            {dep.targetPackage ? 'Approve & Activate' : 'Approve & Credit'}
                           </button>
                           <button
                             onClick={() => setRejectModal({ type: 'deposit', id: dep.id })}
@@ -2948,6 +3190,38 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                                   <Send className="w-3 h-3 text-slate-500" />
                                   Message
                                 </button>
+                                {/* Item #19: Admin & Super Admin quick Add Credit + Activate Package on regular members */}
+                                {u.role === 'USER' && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setAddCreditModal({ userId: u.id, fullName: u.fullName, email: u.email });
+                                        setAddCreditAmountUSD('');
+                                        setAddCreditReason('Manual credit added by operations admin');
+                                      }}
+                                      className="px-2 py-1 rounded-lg text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 cursor-pointer inline-flex items-center gap-1 transition-colors"
+                                      title="Add USD Credit Balance to this member"
+                                    >
+                                      <Plus className="w-3 h-3" />
+                                      Credit
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setActivatePkgModal({ userId: u.id, fullName: u.fullName, email: u.email });
+                                        if (adminPackagesDropdown.length > 0 && !activatePkgId) {
+                                          setActivatePkgId(adminPackagesDropdown[0].id);
+                                        }
+                                      }}
+                                      className="px-2 py-1 rounded-lg text-[11px] font-bold bg-orange-50 text-orange-700 border border-orange-200 hover:bg-orange-100 cursor-pointer inline-flex items-center gap-1 transition-colors"
+                                      title="Activate a lifetime package for this member"
+                                    >
+                                      <Layers className="w-3 h-3" />
+                                      Activate Plan
+                                    </button>
+                                  </>
+                                )}
                                 {/* Item #23a,b: Super Admin can change ANY password; ordinary Admin can change USER & SUPPORT_AGENT */}
                                 {u.id !== user?.id &&
                                   (user?.role === 'SUPER_ADMIN' ||
@@ -3057,17 +3331,64 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
           </div>
         )}
 
-        {/* TAB 5: PAYMENT CHANNELS & WALLET ADDRESSES (S2: Multi-Currency + Editable Exchange Rates) */}
-        {activeTab === 'gateways' && (
+        {/* TAB 5: PAYMENT CHANNELS & WALLET ADDRESSES (S2 + Items #15, #17, #18 — Super Admin Only) */}
+        {isSuperAdmin && activeTab === 'gateways' && (
           <div className="space-y-6">
+            {/* Item #18: Fixed Platform Exchange Rates Card (Syncs all Deposit & Withdrawal Channels) */}
+            <div className="p-6 rounded-3xl bg-white border border-slate-200/90 shadow-xs space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
+                    <DollarSign className="w-4 h-4 text-emerald-600" />
+                    Fixed Exchange Rates (1 USD = Local Currency)
+                  </h3>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Used on both Deposit (&ldquo;Send&rdquo;) and Withdrawal (&ldquo;You will receive&rdquo;) screens. Saving syncs every active channel immediately.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleSaveCurrencyRates}
+                  disabled={savingCurrencyRates}
+                  className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  {savingCurrencyRates ? 'Saving Rates…' : 'Save Fixed Rates'}
+                </button>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 text-xs">
+                {CHANNEL_CURRENCY_OPTIONS.filter((c) => c.code !== 'USD').map((c) => (
+                  <div key={c.code} className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span className="font-extrabold text-slate-800">{c.code}</span>
+                      <span className="text-[10px] text-slate-400">{c.countryName}</span>
+                    </div>
+                    <input
+                      type="number"
+                      step="0.0001"
+                      min="0.0001"
+                      value={currencyRates[c.code] ?? c.defaultRate}
+                      onChange={(e) =>
+                        setCurrencyRates((prev) => ({
+                          ...prev,
+                          [c.code]: Math.max(0.0001, parseFloat(e.target.value) || c.defaultRate),
+                        }))
+                      }
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-slate-300 font-mono font-bold text-slate-900 text-xs"
+                    />
+                  </div>
+                ))}
+              </div>
+            </div>
+
             <div className="p-6 rounded-3xl bg-white border border-slate-200/90 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div>
                 <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
                   <Wallet className="w-5 h-5 text-purple-600" />
-                  Deposit Payment Channels &amp; Multi-Currency Accounts
+                  Deposit &amp; Payout Payment Channels
                 </h3>
                 <p className="text-xs text-slate-500 mt-1">
-                  Add or edit USD &amp; regional currency deposit channels (PKR, INR, BDT, QAR, OMR, BHD, AED, SAR, KWD) with editable exchange rates. Limits are always set in USD.
+                  Members can deposit and withdraw strictly using the channels listed here. Group accounts by country and upload a small icon for each channel.
                 </p>
               </div>
               <div className="flex items-center gap-2 self-start sm:self-auto">
@@ -3077,11 +3398,15 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                       id: null,
                       code: '',
                       name: '',
-                      currency: 'USD',
-                      exchangeRate: 1,
+                      currency: 'PKR',
+                      exchangeRate: currencyRates.PKR ?? 278,
+                      countryName: 'Pakistan',
+                      countryGroup: 'Pakistan — Pakistani Accounts',
+                      accountFieldLabel: 'Account Number / IBAN',
+                      iconUrl: '',
                       accountTitle: '',
                       accountNumber: '',
-                      instructions: 'Send the exact converted amount to the account above and submit your transaction reference and receipt. Verified in 10–30 minutes.',
+                      instructions: 'Send the exact amount shown to the account above and upload your payment receipt.',
                       minAmountCents: 2000,
                       maxAmountCents: 5000000,
                       isActive: true,
@@ -3115,24 +3440,40 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                     className="p-6 rounded-3xl bg-white border border-slate-200/90 shadow-xs space-y-4 hover:border-slate-300 transition-all"
                   >
                     <div className="flex items-start justify-between gap-3">
-                      <div>
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <h4 className="text-sm font-bold text-slate-900">{gw.name}</h4>
-                          <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
-                            {gw.currency || 'USD'}
-                          </span>
-                          {isLocal && (
-                            <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                              1 USD = {rate} {gw.currency}
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        {gw.iconUrl && (
+                          <img
+                            src={gw.iconUrl}
+                            alt={gw.name}
+                            className="w-9 h-9 rounded-xl object-contain bg-slate-50 border border-slate-200 p-1 shrink-0"
+                          />
+                        )}
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <h4 className="text-sm font-bold text-slate-900">{gw.name}</h4>
+                            <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
+                              {gw.currency || 'USD'}
                             </span>
-                          )}
+                            {isLocal && (
+                              <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                1 USD = {rate} {gw.currency}
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2 flex-wrap mt-0.5">
+                            <span className="text-[10px] font-mono text-purple-700 font-bold">
+                              {gw.code}
+                            </span>
+                            {gw.countryGroup && (
+                              <span className="text-[10px] font-semibold text-slate-500">
+                                · {gw.countryGroup}
+                              </span>
+                            )}
+                          </div>
                         </div>
-                        <span className="text-[10px] font-mono text-purple-700 font-bold">
-                          {gw.code}
-                        </span>
                       </div>
                       <span
-                        className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${
+                        className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border shrink-0 ${
                           gw.isActive
                             ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                             : 'bg-rose-50 text-rose-700 border-rose-200'
@@ -3151,7 +3492,9 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                       </div>
 
                       <div>
-                        <span className="text-[11px] text-slate-500 font-medium">Account Number / Wallet Address:</span>
+                        <span className="text-[11px] text-slate-500 font-medium">
+                          {gw.accountFieldLabel || 'Account Number / Wallet Address'}:
+                        </span>
                         <div className="font-mono font-bold text-slate-900 break-all p-2.5 rounded-xl bg-white border border-slate-200 mt-0.5 select-all text-xs">
                           {gw.accountNumber || 'Not Configured'}
                         </div>
@@ -3285,16 +3628,16 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
           </div>
         )}
 
-        {/* TAB: LIVE ACTIVITY POPUPS MANAGER (PART 2 #6) */}
-        {activeTab === 'popups' && (
+        {/* TAB: LIVE ACTIVITY POPUPS MANAGER (PART 2 #6 — Super Admin Only) */}
+        {isSuperAdmin && activeTab === 'popups' && (
           <AdminLivePopupsTab
             onSuccess={(msg) => setActionSuccess(msg)}
             onError={(msg) => setActionError(msg)}
           />
         )}
 
-        {/* TAB 6: SYSTEM SETTINGS */}
-        {activeTab === 'settings' && (
+        {/* TAB 6: SYSTEM SETTINGS (Super Admin Only) */}
+        {isSuperAdmin && activeTab === 'settings' && (
           <div className="p-8 rounded-3xl bg-white border border-slate-200/90 shadow-xs space-y-6">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
@@ -3451,15 +3794,15 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
         {/* ------------------------------------------------------------- */}
         {activeTab === 'support' && (
           <div className="space-y-6">
-            {/* Items #29 & #30: Live Support Sub-Tabs (Live Chats | AI Bot Trainer | Customer Questions) */}
+            {/* Items #29, #30 & #19: Live Support Sub-Tabs — AI Bot Trainer is Super Admin Only! */}
             {!isSupportAgentOnly && (
               <div className="flex flex-wrap items-center gap-2 bg-white p-2 rounded-2xl border border-slate-200 shadow-2xs w-fit">
                 {(
                   [
                     ['chats', 'Live Support Chats'],
-                    ['bot', 'AI Bot Trainer'],
+                    ...(isSuperAdmin ? ([['bot', 'AI Bot Trainer']] as const) : []),
                     ['questions', 'Customer Questions Feed'],
-                  ] as const
+                  ] as ReadonlyArray<readonly ['chats' | 'bot' | 'questions', string]>
                 ).map(([subKey, label]) => (
                   <button
                     key={subKey}
@@ -3477,7 +3820,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
               </div>
             )}
 
-            {supportSubTab === 'bot' && !isSupportAgentOnly && (
+            {supportSubTab === 'bot' && isSuperAdmin && (
               <AdminBotKnowledgePanel
                 onSuccess={(m) => {
                   setActionError(null);
@@ -4034,8 +4377,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
           </div>
         )}
 
-        {/* TAB 8: VIDEOS & USER ASSIGNMENTS */}
-        {activeTab === 'videos' && (
+        {/* TAB 8: VIDEOS & USER ASSIGNMENTS (Super Admin Only) */}
+        {isSuperAdmin && activeTab === 'videos' && (
           <div className="space-y-6">
             {/* Header Banner */}
             <div className="p-6 rounded-3xl bg-white border border-slate-200/90 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -4353,8 +4696,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
           </div>
         )}
 
-        {/* TAB: COMPANY DOCUMENTS (SECTION 2.1) */}
-        {activeTab === 'documents' && (
+        {/* TAB: COMPANY DOCUMENTS (SECTION 2.1 — Super Admin Only) */}
+        {isSuperAdmin && activeTab === 'documents' && (
           <div className="rounded-3xl bg-white border border-slate-200/90 shadow-xs overflow-hidden space-y-6 p-6">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-100">
               <div className="space-y-1">
@@ -4468,36 +4811,96 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
 
         {/* Legacy Account Levels tab removed per Round 7 Part 3 — earnings come strictly from Package tiers & Ad Revenue Share */}
 
-        {/* NEW ADMIN TABS: PACKAGES, REFERRALS CONFIG, BONUSES, WALLETS, REPORTS */}
-        {activeTab === 'packages' && (
+        {/* NEW ADMIN TABS: PACKAGES, REFERRALS CONFIG, BONUSES, WALLETS, REPORTS (Strictly Super Admin Only!) */}
+        {isSuperAdmin && activeTab === 'packages' && (
           <AdminPackagesTab
             onSuccess={(m) => { setActionError(null); setActionSuccess(m); }}
             onError={(m) => { setActionSuccess(null); setActionError(m); }}
           />
         )}
-        {activeTab === 'referrals' && (
+        {isSuperAdmin && activeTab === 'referrals' && (
           <AdminReferralsConfigTab
             onSuccess={(m) => { setActionError(null); setActionSuccess(m); }}
             onError={(m) => { setActionSuccess(null); setActionError(m); }}
           />
         )}
-        {activeTab === 'bonuses' && (
+        {isSuperAdmin && activeTab === 'bonuses' && (
           <AdminBonusesConfigTab
             onSuccess={(m) => { setActionError(null); setActionSuccess(m); }}
             onError={(m) => { setActionSuccess(null); setActionError(m); }}
           />
         )}
-        {activeTab === 'wallets' && (
+        {isSuperAdmin && activeTab === 'wallets' && (
           <AdminWalletAdjustTab
             onSuccess={(m) => { setActionError(null); setActionSuccess(m); }}
             onError={(m) => { setActionSuccess(null); setActionError(m); }}
           />
         )}
-        {activeTab === 'reports' && (
+        {isSuperAdmin && activeTab === 'reports' && (
           <AdminReportsAuditTab
             onSuccess={(m) => { setActionError(null); setActionSuccess(m); }}
             onError={(m) => { setActionSuccess(null); setActionError(m); }}
           />
+        )}
+
+        {/* Item #19: Change My Account Password Tab (Accessible to Admin & Super Admin without opening Settings & CMS) */}
+        {activeTab === 'my_password' && (
+          <div className="max-w-lg rounded-3xl bg-white border border-slate-200/90 shadow-xs p-6 sm:p-8 space-y-5">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-orange-50 border border-orange-200 text-orange-600 flex items-center justify-center">
+                <KeyRound className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900">Change My Account Password</h3>
+                <p className="text-xs text-slate-500">Update your own login password securely.</p>
+              </div>
+            </div>
+            <form onSubmit={handleChangeMyOwnPassword} className="space-y-4 text-xs">
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Current Password</label>
+                <input
+                  type="password"
+                  required
+                  value={ownPwCurrent}
+                  onChange={(e) => setOwnPwCurrent(e.target.value)}
+                  placeholder="Enter your current password"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-300 text-slate-900"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">New Password (min 8 characters)</label>
+                <input
+                  type="password"
+                  required
+                  minLength={8}
+                  value={ownPwNext}
+                  onChange={(e) => setOwnPwNext(e.target.value)}
+                  placeholder="Enter new strong password"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-300 text-slate-900"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Confirm New Password</label>
+                <input
+                  type="password"
+                  required
+                  minLength={8}
+                  value={ownPwConfirm}
+                  onChange={(e) => setOwnPwConfirm(e.target.value)}
+                  placeholder="Re-enter new password"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-300 text-slate-900"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={savingOwnPw}
+                className="btn-primary w-full !h-10"
+              >
+                <Save className="w-4 h-4" />
+                <span>{savingOwnPw ? 'Updating Password…' : 'Update My Password'}</span>
+              </button>
+            </form>
+          </div>
         )}
       </main>
       </div>
@@ -4551,7 +4954,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                       setEditingGateway({
                         ...editingGateway,
                         currency: code,
-                        exchangeRate: match ? match.defaultRate : 1,
+                        exchangeRate: currencyRates[code] ?? (match ? match.defaultRate : 1),
+                        countryName: match ? match.countryName : code,
+                        countryGroup: match ? match.defaultGroup : `${code} Accounts`,
+                        accountFieldLabel: match ? match.defaultAccountLabel : 'Account Number / IBAN',
                       });
                     }}
                     className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold text-slate-900"
@@ -4585,6 +4991,82 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                     <span className="text-[10px] font-semibold text-emerald-700">
                       $50 USD = {(50 * (Number(editingGateway.exchangeRate) || 1)).toLocaleString(undefined, { maximumFractionDigits: 2 })} {editingGateway.currency}
                     </span>
+                  )}
+                </div>
+              </div>
+
+              {/* Item #15: Country Group Heading + Small Channel Icon Upload + Editable Account Label */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Country Group Heading (Deposit Accordion)</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Pakistan — Pakistani Accounts"
+                    value={editingGateway.countryGroup || ''}
+                    onChange={(e) => setEditingGateway({ ...editingGateway, countryGroup: e.target.value })}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2 text-xs text-slate-900 focus:outline-none focus:border-purple-500"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Account Field Label (Shown to Member)</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Account Number / IBAN or Wallet Address"
+                    value={editingGateway.accountFieldLabel || ''}
+                    onChange={(e) => setEditingGateway({ ...editingGateway, accountFieldLabel: e.target.value })}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2 text-xs text-slate-900 focus:outline-none focus:border-purple-500"
+                  />
+                </div>
+              </div>
+
+              {/* Item #15a: Small Channel Icon Upload */}
+              <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  {editingGateway.iconUrl ? (
+                    <img
+                      src={editingGateway.iconUrl}
+                      alt="Channel Icon"
+                      className="w-9 h-9 rounded-xl object-contain bg-white border border-slate-200 p-1 shrink-0"
+                    />
+                  ) : (
+                    <div className="w-9 h-9 rounded-xl bg-white border border-dashed border-slate-300 flex items-center justify-center text-slate-400 shrink-0">
+                      <ImageIcon className="w-4 h-4" />
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <div className="font-bold text-slate-800">Channel Icon (Optional)</div>
+                    <div className="text-[10px] text-slate-500">Small bank/wallet logo shown next to channel name.</div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <label className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-bold cursor-pointer">
+                    Upload Icon
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        if (file.size > 1.5 * 1024 * 1024) {
+                          setActionError('Channel icon must be under 1.5 MB.');
+                          return;
+                        }
+                        const reader = new FileReader();
+                        reader.onload = () =>
+                          setEditingGateway({ ...editingGateway, iconUrl: reader.result as string });
+                        reader.readAsDataURL(file);
+                      }}
+                    />
+                  </label>
+                  {editingGateway.iconUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setEditingGateway({ ...editingGateway, iconUrl: '' })}
+                      className="px-2 py-1.5 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 text-[11px] font-bold cursor-pointer"
+                    >
+                      Remove
+                    </button>
                   )}
                 </div>
               </div>
@@ -6837,6 +7319,143 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
               </div>
             </form>
           </div>
+        </div>
+      )}
+
+      {/* Item #19: ADD CREDIT MODAL (Available to Admin & Super Admin — USER_AVAILABLE CREDIT only) */}
+      {addCreditModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+          <form
+            onSubmit={handleConfirmAddCredit}
+            className="w-full max-w-md rounded-3xl bg-white border border-slate-200 p-6 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-start justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-600 flex items-center justify-center">
+                  <DollarSign className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">Add USD Credit Balance</h3>
+                  <p className="text-[11px] text-slate-500">
+                    For <strong>{addCreditModal.fullName}</strong> ({addCreditModal.email})
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAddCreditModal(null)}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Credit Amount ($ USD)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0.01"
+                  required
+                  value={addCreditAmountUSD}
+                  onChange={(e) => setAddCreditAmountUSD(e.target.value)}
+                  placeholder="e.g. 50.00"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-300 font-mono font-bold text-slate-900"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Audit Note / Reason</label>
+                <input
+                  type="text"
+                  required
+                  value={addCreditReason}
+                  onChange={(e) => setAddCreditReason(e.target.value)}
+                  placeholder="Reason for credit adjustment"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-300 text-slate-900"
+                />
+              </div>
+            </div>
+            <div className="flex gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setAddCreditModal(null)}
+                className="btn-secondary flex-1"
+              >
+                Cancel
+              </button>
+              <button type="submit" disabled={savingAddCredit} className="btn-primary flex-1">
+                {savingAddCredit ? 'Adding…' : 'Add Credit'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Item #19: ACTIVATE PACKAGE FOR MEMBER MODAL (Available to Admin & Super Admin) */}
+      {activatePkgModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+          <form
+            onSubmit={handleConfirmActivatePkg}
+            className="w-full max-w-md rounded-3xl bg-white border border-slate-200 p-6 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-start justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-orange-50 border border-orange-200 text-orange-600 flex items-center justify-center">
+                  <Layers className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">Activate Package for Member</h3>
+                  <p className="text-[11px] text-slate-500">
+                    For <strong>{activatePkgModal.fullName}</strong> ({activatePkgModal.email})
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActivatePkgModal(null)}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="space-y-2 text-xs">
+              <label className="block font-bold text-slate-700">Select Lifetime Package</label>
+              <select
+                required
+                value={activatePkgId}
+                onChange={(e) => setActivatePkgId(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-300 font-bold text-slate-900"
+              >
+                <option value="" disabled>
+                  Choose a package…
+                </option>
+                {adminPackagesDropdown.map((pkg: any) => (
+                  <option key={pkg.id} value={pkg.id}>
+                    {pkg.name} — ${(pkg.priceCents / 100).toFixed(2)} USD ({pkg.videoLimit} ads/day)
+                  </option>
+                ))}
+              </select>
+              <p className="text-[11px] text-slate-500">
+                Activates the chosen plan directly for this member (admin-activated plans earn $0 referral commission).
+              </p>
+            </div>
+            <div className="flex gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setActivatePkgModal(null)}
+                className="btn-secondary flex-1"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingActivatePkg || !activatePkgId}
+                className="btn-primary flex-1"
+              >
+                {savingActivatePkg ? 'Activating…' : 'Activate Package'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

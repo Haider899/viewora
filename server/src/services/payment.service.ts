@@ -2,30 +2,223 @@ import prisma from '../lib/prisma.js';
 import { LedgerService } from './ledger.service.js';
 import { NotificationService } from './notification.service.js';
 import { AccountLevelService } from './accountLevel.service.js';
+import { PackageService } from './package.service.js';
 import { AccountType, Currency, DepositStatus, EntryType, LedgerTransactionType } from '../types/index.js';
 
+// Item #18: Fixed default exchange rates (checked on Google, 2 December 2026) — Super Admin editable!
 export const SUPPORTED_CHANNEL_CURRENCIES: Record<string, { label: string; country: string; defaultRate: number }> = {
-  USD: { label: 'USD — US Dollar', country: 'Global', defaultRate: 1 },
+  USD: { label: 'USD — US Dollar', country: 'USD', defaultRate: 1 },
   PKR: { label: 'PKR — Pakistani Rupee', country: 'Pakistan', defaultRate: 278 },
-  INR: { label: 'INR — Indian Rupee', country: 'India', defaultRate: 84.5 },
-  BDT: { label: 'BDT — Bangladeshi Taka', country: 'Bangladesh', defaultRate: 119.5 },
-  QAR: { label: 'QAR — Qatari Riyal', country: 'Qatar', defaultRate: 3.64 },
-  OMR: { label: 'OMR — Omani Rial', country: 'Oman', defaultRate: 0.385 },
-  BHD: { label: 'BHD — Bahraini Dinar', country: 'Bahrain', defaultRate: 0.376 },
-  AED: { label: 'AED — UAE Dirham', country: 'UAE', defaultRate: 3.6725 },
+  INR: { label: 'INR — Indian Rupee', country: 'India', defaultRate: 92.91 },
+  BDT: { label: 'BDT — Bangladeshi Taka', country: 'Bangladesh', defaultRate: 124.9 },
   SAR: { label: 'SAR — Saudi Riyal', country: 'Saudi Arabia', defaultRate: 3.75 },
-  KWD: { label: 'KWD — Kuwaiti Dinar', country: 'Kuwait', defaultRate: 0.307 },
+  AED: { label: 'AED — UAE Dirham', country: 'UAE', defaultRate: 3.6725 },
+  QAR: { label: 'QAR — Qatari Riyal', country: 'Qatar', defaultRate: 3.64 },
+  OMR: { label: 'OMR — Omani Rial', country: 'Oman', defaultRate: 0.3845 },
+  BHD: { label: 'BHD — Bahraini Dinar', country: 'Bahrain', defaultRate: 0.377 },
+  KWD: { label: 'KWD — Kuwaiti Dinar', country: 'Kuwait', defaultRate: 0.311 },
 };
 
+export interface PaymentChannelMeta {
+  iconUrl?: string;
+  countryName?: string;
+  countryGroup?: string;
+  accountFieldLabel?: string;
+}
+
+export interface DepositTargetPackageInfo {
+  packageId: string;
+  packageName: string;
+  isUpgrade: boolean;
+  requiredAmountCents: number;
+  activated?: boolean;
+}
+
+const CURRENCY_RATES_KEY = 'CURRENCY_EXCHANGE_RATES';
+const CHANNEL_META_KEY = 'PAYMENT_CHANNEL_META';
+const DEPOSIT_TARGET_PACKAGES_KEY = 'DEPOSIT_TARGET_PACKAGES';
+
 export class PaymentService {
-  static async getActivePaymentMethods() {
-    return await prisma.paymentMethod.findMany({
-      where: {
-        isActive: true,
-        NOT: { code: { startsWith: '__DELETED__' } },
+  static async getCurrencyRates(): Promise<Record<string, number>> {
+    const defaults: Record<string, number> = {};
+    for (const [code, info] of Object.entries(SUPPORTED_CHANNEL_CURRENCIES)) {
+      defaults[code] = info.defaultRate;
+    }
+    const row = await prisma.systemSetting.findUnique({ where: { key: CURRENCY_RATES_KEY } });
+    if (!row) return defaults;
+    try {
+      const parsed = JSON.parse(row.value);
+      if (parsed && typeof parsed === 'object') {
+        for (const [k, v] of Object.entries(parsed)) {
+          const code = k.toUpperCase();
+          const num = Number(v);
+          if (code in defaults && Number.isFinite(num) && num > 0) {
+            defaults[code] = code === 'USD' ? 1 : num;
+          }
+        }
+      }
+    } catch {}
+    return defaults;
+  }
+
+  static async updateCurrencyRates(adminId: string, incoming: Record<string, number>) {
+    const current = await this.getCurrencyRates();
+    const updated: Record<string, number> = { ...current };
+    for (const [k, v] of Object.entries(incoming || {})) {
+      const code = k.toUpperCase();
+      const num = Number(v);
+      if (code in SUPPORTED_CHANNEL_CURRENCIES && Number.isFinite(num) && num > 0) {
+        updated[code] = code === 'USD' ? 1 : num;
+      }
+    }
+
+    await prisma.systemSetting.upsert({
+      where: { key: CURRENCY_RATES_KEY },
+      update: { value: JSON.stringify(updated), updatedAt: new Date() },
+      create: {
+        key: CURRENCY_RATES_KEY,
+        value: JSON.stringify(updated),
+        description: 'Fixed exchange rates per 1 USD managed by Super Admin',
       },
-      orderBy: { createdAt: 'asc' },
     });
+
+    // Keep all existing channels using each currency synced with the updated fixed rate
+    for (const [curCode, rateVal] of Object.entries(updated)) {
+      if (curCode === 'USD') continue;
+      await prisma.paymentMethod.updateMany({
+        where: { currency: curCode, NOT: { code: { startsWith: '__DELETED__' } } },
+        data: { exchangeRate: rateVal },
+      }).catch(() => {});
+    }
+
+    await prisma.auditLog.create({
+      data: {
+        userId: adminId,
+        action: 'UPDATE_CURRENCY_RATES',
+        resourceType: 'SystemSetting',
+        resourceId: CURRENCY_RATES_KEY,
+        details: JSON.stringify(updated),
+      },
+    }).catch(() => {});
+
+    return updated;
+  }
+
+  static async getChannelMetaMap(): Promise<Record<string, PaymentChannelMeta>> {
+    const row = await prisma.systemSetting.findUnique({ where: { key: CHANNEL_META_KEY } });
+    if (!row) return {};
+    try {
+      const parsed = JSON.parse(row.value);
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  static async saveChannelMeta(channelId: string, meta: PaymentChannelMeta) {
+    const all = await this.getChannelMetaMap();
+    all[channelId] = {
+      ...(all[channelId] || {}),
+      ...meta,
+    };
+    await prisma.systemSetting.upsert({
+      where: { key: CHANNEL_META_KEY },
+      update: { value: JSON.stringify(all), updatedAt: new Date() },
+      create: {
+        key: CHANNEL_META_KEY,
+        value: JSON.stringify(all),
+        description: 'Per-channel icon, country group, and account field label metadata',
+      },
+    });
+    return all[channelId];
+  }
+
+  static async getDepositTargetPackagesMap(): Promise<Record<string, DepositTargetPackageInfo>> {
+    const row = await prisma.systemSetting.findUnique({ where: { key: DEPOSIT_TARGET_PACKAGES_KEY } });
+    if (!row) return {};
+    try {
+      const parsed = JSON.parse(row.value);
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  static async setDepositTargetPackage(depositId: string, info: DepositTargetPackageInfo | null) {
+    const all = await this.getDepositTargetPackagesMap();
+    if (info === null) {
+      delete all[depositId];
+    } else {
+      all[depositId] = info;
+    }
+    await prisma.systemSetting.upsert({
+      where: { key: DEPOSIT_TARGET_PACKAGES_KEY },
+      update: { value: JSON.stringify(all), updatedAt: new Date() },
+      create: {
+        key: DEPOSIT_TARGET_PACKAGES_KEY,
+        value: JSON.stringify(all),
+        description: 'Links one-flow package deposit requests to their target package for automatic activation on approval',
+      },
+    });
+  }
+
+  static enrichChannel<T extends { id: string; code: string; name: string; currency?: string | null; exchangeRate?: number | null }>(
+    m: T,
+    metaMap: Record<string, PaymentChannelMeta>,
+    ratesMap: Record<string, number>
+  ) {
+    const cur = (m.currency || 'USD').toUpperCase();
+    const curInfo = SUPPORTED_CHANNEL_CURRENCIES[cur];
+    const saved = metaMap[m.id] || {};
+    const hay = `${m.code || ''} ${m.name || ''}`.toLowerCase();
+    const isCrypto = hay.includes('usdt') || hay.includes('trc') || hay.includes('crypto');
+
+    const countryName =
+      saved.countryName?.trim() ||
+      (cur === 'USD' ? 'USD' : curInfo?.country || cur);
+    const countryGroup =
+      saved.countryGroup?.trim() ||
+      (cur === 'USD'
+        ? isCrypto
+          ? 'USD — USDT (TRC-20)'
+          : 'USD — International Accounts'
+        : cur === 'PKR'
+        ? 'Pakistan — Pakistani Accounts'
+        : `${countryName} — ${countryName} Accounts`);
+    const accountFieldLabel =
+      saved.accountFieldLabel?.trim() ||
+      (isCrypto ? 'Wallet Address' : 'Account Number / IBAN');
+    const resolvedRate =
+      cur === 'USD'
+        ? 1
+        : Number(m.exchangeRate) > 0
+        ? Number(m.exchangeRate)
+        : ratesMap[cur] || curInfo?.defaultRate || 1;
+
+    return {
+      ...m,
+      currency: cur,
+      exchangeRate: resolvedRate,
+      iconUrl: saved.iconUrl || '',
+      countryName,
+      countryGroup,
+      accountFieldLabel,
+    };
+  }
+
+  static async getActivePaymentMethods() {
+    const [methods, metaMap, ratesMap] = await Promise.all([
+      prisma.paymentMethod.findMany({
+        where: {
+          isActive: true,
+          NOT: { code: { startsWith: '__DELETED__' } },
+        },
+        orderBy: { createdAt: 'asc' },
+      }),
+      this.getChannelMetaMap(),
+      this.getCurrencyRates(),
+    ]);
+    return methods.map((m) => this.enrichChannel(m, metaMap, ratesMap));
   }
 
   static async submitDepositRequest(userId: string, data: {
@@ -36,16 +229,57 @@ export class PaymentService {
     senderPhone?: string;
     senderName?: string;
     proofImageUrl?: string;
+    targetPackageId?: string | null;
   }) {
     const paymentMethod = await prisma.paymentMethod.findUnique({
       where: { id: data.paymentMethodId },
     });
 
-    if (!paymentMethod || !paymentMethod.isActive) {
+    if (!paymentMethod || !paymentMethod.isActive || paymentMethod.code.startsWith('__DELETED__')) {
       throw { statusCode: 400, code: 'INVALID_PAYMENT_METHOD', message: 'Selected payment channel is invalid or inactive.' };
     }
 
-    if (data.amountCents < paymentMethod.minAmountCents || data.amountCents > paymentMethod.maxAmountCents) {
+    // Item #14: One-flow package purchase deposit — validate exact package/upgrade price!
+    let targetPkgMeta: DepositTargetPackageInfo | null = null;
+    if (data.targetPackageId) {
+      const targetPkg = await prisma.package.findUnique({ where: { id: data.targetPackageId } });
+      if (!targetPkg || !targetPkg.isActive) {
+        throw { statusCode: 400, code: 'PACKAGE_UNAVAILABLE', message: 'Selected package is unavailable.' };
+      }
+      const activePurchase = await prisma.packagePurchase.findFirst({
+        where: { userId, status: 'ACTIVE' },
+        orderBy: { purchasedAt: 'desc' },
+        include: { package: true },
+      });
+      const currentValueCents = activePurchase?.package?.priceCents ?? activePurchase?.priceCentsPaid ?? 0;
+      const isUpgrade = Boolean(activePurchase && targetPkg.priceCents > currentValueCents);
+      if (activePurchase && targetPkg.priceCents <= currentValueCents) {
+        throw {
+          statusCode: 400,
+          code: 'ALREADY_ON_TIER_OR_HIGHER',
+          message: `You already hold ${activePurchase.packageName}. Select a higher tier to upgrade.`,
+        };
+      }
+      const requiredAmountCents = isUpgrade
+        ? Math.max(0, targetPkg.priceCents - currentValueCents)
+        : targetPkg.priceCents;
+
+      if (data.amountCents !== requiredAmountCents) {
+        throw {
+          statusCode: 400,
+          code: 'PACKAGE_AMOUNT_MISMATCH',
+          message: `Deposit amount must match the exact ${isUpgrade ? 'upgrade difference' : 'package price'} ($${(requiredAmountCents / 100).toFixed(2)} USD).`,
+        };
+      }
+      targetPkgMeta = {
+        packageId: targetPkg.id,
+        packageName: targetPkg.name,
+        isUpgrade,
+        requiredAmountCents,
+      };
+    }
+
+    if (!targetPkgMeta && (data.amountCents < paymentMethod.minAmountCents || data.amountCents > paymentMethod.maxAmountCents)) {
       throw {
         statusCode: 400,
         code: 'AMOUNT_OUT_OF_BOUNDS',
@@ -99,35 +333,60 @@ export class PaymentService {
       include: { paymentMethod: true },
     });
 
+    if (targetPkgMeta) {
+      await this.setDepositTargetPackage(created.id, targetPkgMeta);
+    }
+
     await NotificationService.send({
       userId,
       eventKey: 'depositSubmitted',
-      title: 'Deposit Request Submitted',
-      message: `Your $${(data.amountCents / 100).toFixed(2)} USD deposit via ${paymentMethod.name} (Ref: ${cleanRef}) is Pending / Under Review. Typical verification takes 10–30 minutes.`,
+      title: targetPkgMeta
+        ? `Deposit Submitted for ${targetPkgMeta.packageName} Plan`
+        : 'Deposit Request Submitted',
+      message: targetPkgMeta
+        ? `Your $${(data.amountCents / 100).toFixed(2)} USD deposit via ${paymentMethod.name} is Pending Review. Your ${targetPkgMeta.packageName} plan will activate automatically upon approval.`
+        : `Your $${(data.amountCents / 100).toFixed(2)} USD deposit via ${paymentMethod.name} (Ref: ${cleanRef}) is Pending / Under Review.`,
       type: 'INFO',
     });
 
-    return created;
+    return {
+      ...created,
+      targetPackage: targetPkgMeta,
+    };
   }
 
   static async getUserDeposits(userId: string) {
-    return await prisma.depositRequest.findMany({
-      where: { userId },
-      orderBy: { createdAt: 'desc' },
-      include: { paymentMethod: true },
-    });
+    const [deposits, targetMap] = await Promise.all([
+      prisma.depositRequest.findMany({
+        where: { userId },
+        orderBy: { createdAt: 'desc' },
+        include: { paymentMethod: true },
+      }),
+      this.getDepositTargetPackagesMap(),
+    ]);
+    return deposits.map((d) => ({
+      ...d,
+      targetPackage: targetMap[d.id] || null,
+    }));
   }
 
   // Finance / Super Admin Verification
   static async getDepositsForReview(status: string = DepositStatus.PENDING) {
-    return await prisma.depositRequest.findMany({
-      where: status === 'ALL' ? {} : { status },
-      orderBy: { createdAt: 'desc' },
-      include: {
-        user: { select: { id: true, memberCode: true, email: true, fullName: true, status: true } },
-        paymentMethod: true,
-      },
-    });
+    const [deposits, targetMap] = await Promise.all([
+      prisma.depositRequest.findMany({
+        where: status === 'ALL' ? {} : { status },
+        orderBy: { createdAt: 'desc' },
+        include: {
+          user: { select: { id: true, memberCode: true, email: true, fullName: true, status: true } },
+          paymentMethod: true,
+        },
+      }),
+      this.getDepositTargetPackagesMap(),
+    ]);
+    return deposits.map((d) => ({
+      ...d,
+      targetPackage: targetMap[d.id] || null,
+    }));
   }
 
   static async reviewDeposit(
@@ -260,23 +519,47 @@ export class PaymentService {
       return updatedDeposit;
     });
 
+    // Item #14: If this deposit was created via one-flow package checkout, automatically activate the package NOW!
+    let autoActivatedPackage: any = null;
+    const targetMap = await this.getDepositTargetPackagesMap();
+    const targetPkg = targetMap[depositId];
+    if (targetPkg && targetPkg.packageId && !targetPkg.activated) {
+      try {
+        autoActivatedPackage = await PackageService.purchasePackageWithWallet(
+          deposit.userId,
+          targetPkg.packageId,
+          'COMBINED'
+        );
+        await this.setDepositTargetPackage(depositId, { ...targetPkg, activated: true });
+      } catch (err) {
+        console.error('[One-Flow Package Auto-Activate] Fallback to Credit Balance:', err);
+      }
+    }
+
     await NotificationService.send({
       userId: deposit.userId,
       eventKey: 'depositApproved',
-      title: 'Subscription Deposit Approved',
-      message: `Your deposit of $${(deposit.amountCents / 100).toFixed(2)} USD has been verified and is ready to activate or upgrade your lifetime package.`,
+      title: autoActivatedPackage
+        ? `Deposit Approved & ${targetPkg?.packageName} Plan Activated!`
+        : 'Subscription Deposit Approved',
+      message: autoActivatedPackage
+        ? `Your $${(deposit.amountCents / 100).toFixed(2)} USD deposit has been approved and your ${targetPkg?.packageName} lifetime plan is now active!`
+        : `Your deposit of $${(deposit.amountCents / 100).toFixed(2)} USD has been verified and is ready to activate or upgrade your lifetime package.`,
       type: 'SUCCESS',
     });
 
     // Automatically evaluate account level progression after verified deposit
     await AccountLevelService.calculateAndUpdateUserLevel(deposit.userId).catch(() => {});
 
-    return result;
+    return {
+      ...result,
+      autoActivatedPackage,
+    };
   }
 
-  // Admin Payment Channel Management (Create, List, Edit, Delete — S2 Multi-Currency + Item #47 QR, Logs & Per-Wallet Stats)
+  // Admin Payment Channel Management (Create, List, Edit, Delete — Multi-Currency + Icons + Country Groups + Custom Field Labels)
   static async getAllPaymentMethods() {
-    const [methods, depositGroups] = await Promise.all([
+    const [methods, depositGroups, metaMap, ratesMap] = await Promise.all([
       prisma.paymentMethod.findMany({
         where: {
           NOT: { code: { startsWith: '__DELETED__' } },
@@ -288,6 +571,8 @@ export class PaymentService {
         _count: { id: true },
         _sum: { amountCents: true },
       }),
+      this.getChannelMetaMap(),
+      this.getCurrencyRates(),
     ]);
 
     const statsMap = new Map<
@@ -316,7 +601,7 @@ export class PaymentService {
     }
 
     return methods.map((m) => ({
-      ...m,
+      ...this.enrichChannel(m, metaMap, ratesMap),
       depositStats: statsMap.get(m.id) || {
         totalCount: 0,
         approvedCount: 0,
@@ -353,14 +638,19 @@ export class PaymentService {
       maxAmountCents?: number;
       isActive?: boolean;
       qrCodeUrl?: string;
+      iconUrl?: string;
+      countryName?: string;
+      countryGroup?: string;
+      accountFieldLabel?: string;
     }
   ) {
     const cur = (data.currency || 'USD').toUpperCase();
     const validCur = SUPPORTED_CHANNEL_CURRENCIES[cur] ? cur : 'USD';
+    const liveRates = await this.getCurrencyRates();
     const rate =
       Number.isFinite(Number(data.exchangeRate)) && Number(data.exchangeRate) > 0
         ? Number(data.exchangeRate)
-        : SUPPORTED_CHANNEL_CURRENCIES[validCur].defaultRate;
+        : liveRates[validCur] || SUPPORTED_CHANNEL_CURRENCIES[validCur].defaultRate;
 
     const code =
       (data.code || data.name.replace(/[^a-zA-Z0-9]+/g, '_').toUpperCase()) +
@@ -383,6 +673,13 @@ export class PaymentService {
       },
     });
 
+    await this.saveChannelMeta(created.id, {
+      iconUrl: data.iconUrl || '',
+      countryName: data.countryName?.trim() || SUPPORTED_CHANNEL_CURRENCIES[validCur].country,
+      countryGroup: data.countryGroup?.trim() || '',
+      accountFieldLabel: data.accountFieldLabel?.trim() || '',
+    });
+
     await prisma.auditLog.create({
       data: {
         userId: adminId,
@@ -393,7 +690,8 @@ export class PaymentService {
       },
     });
 
-    return created;
+    const [metaMap, ratesMap] = await Promise.all([this.getChannelMetaMap(), this.getCurrencyRates()]);
+    return this.enrichChannel(created, metaMap, ratesMap);
   }
 
   static async updatePaymentMethod(
@@ -410,6 +708,10 @@ export class PaymentService {
       maxAmountCents?: number;
       isActive?: boolean;
       qrCodeUrl?: string;
+      iconUrl?: string;
+      countryName?: string;
+      countryGroup?: string;
+      accountFieldLabel?: string;
     }
   ) {
     const nextCur = data.currency ? data.currency.toUpperCase() : undefined;
@@ -435,6 +737,20 @@ export class PaymentService {
       },
     });
 
+    if (
+      data.iconUrl !== undefined ||
+      data.countryName !== undefined ||
+      data.countryGroup !== undefined ||
+      data.accountFieldLabel !== undefined
+    ) {
+      await this.saveChannelMeta(id, {
+        ...(data.iconUrl !== undefined && { iconUrl: data.iconUrl }),
+        ...(data.countryName !== undefined && { countryName: data.countryName.trim() }),
+        ...(data.countryGroup !== undefined && { countryGroup: data.countryGroup.trim() }),
+        ...(data.accountFieldLabel !== undefined && { accountFieldLabel: data.accountFieldLabel.trim() }),
+      });
+    }
+
     await prisma.auditLog.create({
       data: {
         userId: adminId,
@@ -445,7 +761,8 @@ export class PaymentService {
       },
     });
 
-    return updated;
+    const [metaMap, ratesMap] = await Promise.all([this.getChannelMetaMap(), this.getCurrencyRates()]);
+    return this.enrichChannel(updated, metaMap, ratesMap);
   }
 
   static async deletePaymentMethod(adminId: string, id: string) {

@@ -64,6 +64,20 @@ export const PackagesPage: React.FC<PackagesProps> = ({
 
   useEffect(() => {
     fetchPackagesData(packages.length > 0);
+    // Item #3: Auto-refresh packages & active plan every 10s + on window focus (no skeleton flash!)
+    const timer = setInterval(() => {
+      fetchPackagesData(true);
+      refreshWallet();
+    }, 10000);
+    const onFocus = () => {
+      fetchPackagesData(true);
+      refreshWallet();
+    };
+    window.addEventListener('focus', onFocus);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', onFocus);
+    };
   }, [user?.id]);
 
   // Rule 9: When arriving directly from clicking a locked ad, open THAT exact package's checkout modal immediately!
@@ -685,11 +699,17 @@ export const PackagesPage: React.FC<PackagesProps> = ({
                           type="button"
                           onClick={() => {
                             setModalOpen(false);
-                            navigate?.('deposit');
+                            // Item #14: One-flow package deposit — prefill exact package/upgrade amount & auto-activate on approval!
+                            navigate?.('deposit', {
+                              prefillAmountUSD: (reqCents / 100).toFixed(2),
+                              packageId: selectedPackage.id,
+                              packageName: selectedPackage.name,
+                              isUpgrade,
+                            });
                           }}
                           className="btn-primary flex-1"
                         >
-                          Deposit {formatUSD(shortfallCents)}
+                          Deposit {formatUSD(reqCents)} &amp; Activate
                         </button>
                       </div>
                     </div>

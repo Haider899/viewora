@@ -182,24 +182,28 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
             <h3 className="text-base font-bold text-slate-900">Account Identifiers</h3>
 
             <div className="space-y-3">
-              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
-                <div>
-                  <div className="text-[11px] font-semibold text-slate-500">Member ID</div>
-                  <div className="text-sm font-mono font-bold text-slate-900 mt-0.5">
-                    {user?.memberCode || '—'}
+              {/* Item #9: Full shareable referral link with copy button (Member ID removed!) */}
+              {user?.referralCode && (() => {
+                const shareLink = `${typeof window !== 'undefined' ? window.location.origin : 'https://u-ads.com'}/?ref=${user.referralCode}`;
+                return (
+                  <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                    <div className="text-[11px] font-semibold text-slate-500">Your Referral Link</div>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="text-xs font-mono font-bold text-orange-700 truncate flex-1">
+                        {shareLink}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => copyText(shareLink, 'id', 'Referral link')}
+                        className="btn-primary !h-8 !px-3 shrink-0"
+                      >
+                        {copiedField === 'id' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                        <span>{copiedField === 'id' ? 'Copied' : 'Copy Link'}</span>
+                      </button>
+                    </div>
                   </div>
-                </div>
-                {user?.memberCode && (
-                  <button
-                    type="button"
-                    onClick={() => copyText(user.memberCode!, 'id', 'Member ID')}
-                    className="btn-secondary !h-8 !px-3"
-                  >
-                    {copiedField === 'id' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-                    <span>{copiedField === 'id' ? 'Copied' : 'Copy'}</span>
-                  </button>
-                )}
-              </div>
+                );
+              })()}
 
               <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
                 <div>

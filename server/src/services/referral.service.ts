@@ -125,7 +125,7 @@ export class ReferralService {
     }
 
     const tierCfg = config.purchaseTierCommissions || {
-      first: { enabled: true, ratePercent: null },
+      first: { enabled: true, ratePercent: 10 },
       second: { enabled: false, ratePercent: 5 },
       third: { enabled: false, ratePercent: 3 },
     };
@@ -137,7 +137,21 @@ export class ReferralService {
         : config.firstTransactionEnabled !== false;
     let firstTxCommission: any = null;
 
-    // Item #45: Sponsor commission on 2nd & 3rd package purchases (DIRECT sponsor ONLY, never uplines!)
+    // Compute chronological referral position & Total Referral Limit ONCE so 1st, 2nd & 3rd purchases ALL obey the EXACT same cap!
+    const maxLimit = Number(config.maxCommissionReferrals ?? 0);
+    const allQualifiedRefs = await tx.user.findMany({
+      where: {
+        referredById: beneficiary.id,
+        OR: [{ isQualifiedReferral: true }, { packagePurchases: { some: { status: 'ACTIVE' } } }],
+      },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      select: { id: true },
+    });
+    const idx = allQualifiedRefs.findIndex((r) => r.id === sourceUserId);
+    const directPosition = idx >= 0 ? idx + 1 : allQualifiedRefs.length + 1;
+    const directAllowedByCap = maxLimit <= 0 || directPosition <= maxLimit;
+
+    // Item #1 + #45: Sponsor commission on 2nd & 3rd package purchases (DIRECT sponsor ONLY + consistent Total Referral Limit!)
     if (globalRefEnabled && (purchaseNumber === 2 || purchaseNumber === 3) && commissionBaseCents > 0) {
       const tierRule = purchaseNumber === 2 ? tierCfg.second : tierCfg.third;
       const tierRate = Number(tierRule?.ratePercent ?? 0);
@@ -147,36 +161,8 @@ export class ReferralService {
           where: { beneficiaryId: beneficiary.id, sourceUserId, commissionType: commType },
         });
         if (alreadyPaidTier === 0) {
-          const commissionCents = Math.round((commissionBaseCents * tierRate) / 100);
-          if (commissionCents > 0) {
-            const beneficiaryAccount = await LedgerService.getOrCreateAccount(
-              tx,
-              AccountType.USER_REFERRAL,
-              Currency.USD,
-              beneficiary.id
-            );
-            const sysExpenseAccount = await LedgerService.getOrCreateAccount(
-              tx,
-              AccountType.SYSTEM_EXPENSE_REFERRALS,
-              Currency.USD,
-              null
-            );
-            const ref = `REF-P${purchaseNumber}-${beneficiary.id.slice(0, 6)}-${sourceUserId.slice(0, 6)}-${Date.now()}`;
-            const ordinal = purchaseNumber === 2 ? '2nd' : '3rd';
-            const ledgerTx = await LedgerService.postTransaction(
-              {
-                reference: ref,
-                transactionType: LedgerTransactionType.REFERRAL_COMMISSION,
-                currency: Currency.USD,
-                description: `${ordinal} Package Purchase Commission (${tierRate}%) on ${sourceUser.fullName}'s package`,
-                entries: [
-                  { accountId: sysExpenseAccount.id, entryType: EntryType.DEBIT, amountCents: commissionCents },
-                  { accountId: beneficiaryAccount.id, entryType: EntryType.CREDIT, amountCents: commissionCents },
-                ],
-              },
-              tx
-            );
-            firstTxCommission = await tx.referralCommission.create({
+          if (!directAllowedByCap) {
+            await tx.referralCommission.create({
               data: {
                 beneficiaryId: beneficiary.id,
                 sourceUserId,
@@ -184,23 +170,71 @@ export class ReferralService {
                 commissionType: commType,
                 cycleKey: null,
                 sourceEarningsCents: commissionBaseCents,
-                positionNumber: null,
+                positionNumber: directPosition,
                 depthLevel: 1,
-                commissionCents,
+                commissionCents: 0,
                 currency: 'USD',
-                ratePercent: tierRate,
-                status: 'CREDITED',
-                ledgerTxId: ledgerTx.id,
+                ratePercent: 0,
+                status: 'LIMIT_REACHED',
+                ledgerTxId: null,
               },
             });
-            await tx.notification.create({
-              data: {
-                userId: beneficiary.id,
-                title: `${ordinal} Purchase Referral Commission Credited`,
-                message: `${sourceUser.fullName} purchased another package! +$${(commissionCents / 100).toFixed(2)} USD (${tierRate}%) credited to My Earnings.`,
-                type: 'SUCCESS',
-              },
-            });
+          } else {
+            const commissionCents = Math.round((commissionBaseCents * tierRate) / 100);
+            if (commissionCents > 0) {
+              const beneficiaryAccount = await LedgerService.getOrCreateAccount(
+                tx,
+                AccountType.USER_REFERRAL,
+                Currency.USD,
+                beneficiary.id
+              );
+              const sysExpenseAccount = await LedgerService.getOrCreateAccount(
+                tx,
+                AccountType.SYSTEM_EXPENSE_REFERRALS,
+                Currency.USD,
+                null
+              );
+              const ref = `REF-P${purchaseNumber}-${beneficiary.id.slice(0, 6)}-${sourceUserId.slice(0, 6)}-${Date.now()}`;
+              const ordinal = purchaseNumber === 2 ? '2nd' : '3rd';
+              const ledgerTx = await LedgerService.postTransaction(
+                {
+                  reference: ref,
+                  transactionType: LedgerTransactionType.REFERRAL_COMMISSION,
+                  currency: Currency.USD,
+                  description: `${ordinal} Package Purchase Commission (${tierRate}%) on ${sourceUser.fullName}'s package`,
+                  entries: [
+                    { accountId: sysExpenseAccount.id, entryType: EntryType.DEBIT, amountCents: commissionCents },
+                    { accountId: beneficiaryAccount.id, entryType: EntryType.CREDIT, amountCents: commissionCents },
+                  ],
+                },
+                tx
+              );
+              firstTxCommission = await tx.referralCommission.create({
+                data: {
+                  beneficiaryId: beneficiary.id,
+                  sourceUserId,
+                  revenueEventId: revenueEventId || null,
+                  commissionType: commType,
+                  cycleKey: null,
+                  sourceEarningsCents: commissionBaseCents,
+                  positionNumber: directPosition,
+                  depthLevel: 1,
+                  commissionCents,
+                  currency: 'USD',
+                  ratePercent: tierRate,
+                  status: 'CREDITED',
+                  ledgerTxId: ledgerTx.id,
+                },
+              });
+              await tx.notification.create({
+                data: {
+                  userId: beneficiary.id,
+                  title: `${ordinal} Purchase Referral Commission Credited`,
+                  message: `${sourceUser.fullName} purchased another package! +$${(commissionCents / 100).toFixed(2)} USD (${tierRate}%) credited to My Earnings.`,
+                  type: 'SUCCESS',
+                },
+              });
+            }
           }
         }
       }
@@ -219,18 +253,6 @@ export class ReferralService {
 
       if (priorFirstTx === 0) {
         const useDepthMode = Boolean(config.depthCommissionEnabled);
-        const maxLimit = Number(config.maxCommissionReferrals ?? 0);
-
-        const allQualifiedRefs = await tx.user.findMany({
-          where: {
-            referredById: beneficiary.id,
-            OR: [{ isQualifiedReferral: true }, { packagePurchases: { some: { status: 'ACTIVE' } } }],
-          },
-          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-          select: { id: true },
-        });
-        const idx = allQualifiedRefs.findIndex((r) => r.id === sourceUserId);
-        const directPosition = idx >= 0 ? idx + 1 : allQualifiedRefs.length + 1;
 
         const maxDepth = useDepthMode
           ? Math.min(5, Math.max(1, Number(config.depthLevels ?? 3)))
@@ -263,7 +285,7 @@ export class ReferralService {
           const nextUplineId: string | null = uplineUser.referredById;
 
           const allowedByCap = depth > 1 || maxLimit <= 0 || directPosition <= maxLimit;
-          // Item #3: 1st Purchase custom % ALWAYS applies to direct sponsor (depth 1), never overridden by depth/position table!
+          // Item #1: 1st Purchase custom % from "1st Package Purchase" ALWAYS applies to direct sponsor (depth 1), never overridden by depth/position table!
           const ratePercent =
             depth === 1 && explicitFirstRate !== null
               ? explicitFirstRate

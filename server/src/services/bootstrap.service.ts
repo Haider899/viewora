@@ -39,9 +39,9 @@ export const DEFAULT_REFERRAL_CONFIG = {
   depthRates: [20, 5, 2],        // % per depth level [Level 1 Direct, Level 2 Upline, Level 3 Upline]; 0 disables that level
   dailyDirectRatePercent: null as number | null, // Optional flat % for direct sponsor's daily ad earnings (null = use position table, 0 = OFF)
   purchaseTierCommissions: {
-    first: { enabled: true, ratePercent: null as number | null },  // null = follow position/depth rate table; number = explicit direct %
-    second: { enabled: false, ratePercent: 5 },                    // 2nd package purchase — direct sponsor only (Item #45)
-    third: { enabled: false, ratePercent: 3 },                     // 3rd package purchase — direct sponsor only (Item #45)
+    first: { enabled: true, ratePercent: 10 as number | null },    // 1st package purchase — pays its own set % (Item #1)
+    second: { enabled: false, ratePercent: 5 },                    // 2nd package purchase — direct sponsor only
+    third: { enabled: false, ratePercent: 3 },                     // 3rd package purchase — direct sponsor only
   },
   commissionRates: {
     pos1: 5,
@@ -258,14 +258,14 @@ export class BootstrapService {
         isActive: true,
       },
       {
-        code: 'USD_BANK_WIRE',
-        name: 'USD International Bank / Wire Transfer',
-        currency: 'USD',
-        exchangeRate: 1,
-        accountTitle: 'U-Ads Digital Operations LLC',
-        accountNumber: 'ACCT-9048112200 (SWIFT: CHASUS33)',
+        code: 'PAK_MEEZAN_BANK',
+        name: 'Meezan Bank (Pakistan)',
+        currency: 'PKR',
+        exchangeRate: 278,
+        accountTitle: 'U-Ads Pakistan Operations',
+        accountNumber: 'PK00MEZN0000000000000000',
         instructions:
-          'Transfer USD via bank wire / ACH and upload your bank confirmation receipt.',
+          'Send exact PKR equivalent to the Pakistani account above and upload your payment receipt screenshot.',
         minAmountCents: 2000,
         maxAmountCents: 5000000,
         isActive: true,

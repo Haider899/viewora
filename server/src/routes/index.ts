@@ -75,6 +75,30 @@ router.get('/theme-config', async (req, res, next) => {
         halalSectionBody:
           lc.halalSectionBody ||
           'You earn money by watching ads. Advertisers pay U-Ads to show their ads to our members. 95% of the money advertisers pay is shared with the members who watch those ads — that is where your earnings come from, and that is what makes them halal. The bigger your package, the bigger your share of every ad you watch. Your package is a lifetime subscription: watch ads, and keep earning.',
+        rewardCycleText: lc.rewardCycleText || 'Rewards run on an 8 PM to 8 PM cycle',
+        hideVideoCardRewards: Boolean(lc.hideVideoCardRewards),
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Item #18: Public Fixed Currency Exchange Rates (Super Admin editable)
+router.get('/currency-rates', async (req, res, next) => {
+  try {
+    const { PaymentService, SUPPORTED_CHANNEL_CURRENCIES } = await import('../services/payment.service.js');
+    const rates = await PaymentService.getCurrencyRates();
+    res.json({
+      success: true,
+      data: {
+        rates,
+        currencies: Object.entries(SUPPORTED_CHANNEL_CURRENCIES).map(([code, info]) => ({
+          code,
+          label: info.label,
+          country: info.country,
+          rate: rates[code] ?? info.defaultRate,
+        })),
       },
     });
   } catch (err) {

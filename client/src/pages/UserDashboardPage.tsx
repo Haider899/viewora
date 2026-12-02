@@ -75,12 +75,12 @@ const PAGE_TITLES: Record<UserTab, { title: string; subtitle: string }> = {
   videos: { title: 'Ads', subtitle: 'Watch verified ads to earn your 95% ad-revenue share' },
   player: { title: 'Ad Player', subtitle: 'Full-duration verified playback' },
   packages: { title: 'Packages', subtitle: 'Lifetime subscriptions — bigger packages earn more per ad' },
-  deposit: { title: 'Deposit', subtitle: 'Add USD subscription credit to activate or upgrade a package' },
-  withdrawal: { title: 'Withdraw', subtitle: 'Withdraw your earned rewards to USDT, Binance, or Bank Wire' },
+  deposit: { title: 'Deposit', subtitle: 'Choose an account to deposit or activate your package' },
+  withdrawal: { title: 'Withdraw', subtitle: 'Withdraw your earned rewards to your available payout channels' },
   transactions: { title: 'Transactions', subtitle: 'Complete USD activity and double-entry records' },
   referrals: { title: 'Referrals', subtitle: 'Commissions, ranks, and invitation network' },
   support: { title: 'Support', subtitle: '24/7 account help and live specialists' },
-  profile: { title: 'Profile', subtitle: 'Personal details, Member ID, and account standing' },
+  profile: { title: 'Profile', subtitle: 'Personal details, referral link, and account standing' },
   settings: { title: 'Settings', subtitle: 'Password, notifications, and active session' },
   notifications: { title: 'Notifications', subtitle: 'Alerts and direct messages from U-Ads Administration' },
 };
@@ -94,7 +94,12 @@ export const UserDashboardPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<UserTab>('overview');
   const [activePlayerVideoId, setActivePlayerVideoId] = useState<string | null>(null);
   const [packagesAutoSelectTier, setPackagesAutoSelectTier] = useState<string | null>(null);
-  const [depositPrefill, setDepositPrefill] = useState<{ amountUSD?: string; packageName?: string } | null>(null);
+  const [depositPrefill, setDepositPrefill] = useState<{
+    amountUSD?: string;
+    packageId?: string;
+    packageName?: string;
+    isUpgrade?: boolean;
+  } | null>(null);
 
   // Live Referral Rank summary (for sidebar card, avatar menu, and dashboard)
   const [referralRank, setReferralRank] = useState<string>('New');
@@ -264,7 +269,12 @@ export const UserDashboardPage: React.FC = () => {
     } else if (target === 'deposit') {
       setPackagesAutoSelectTier(null);
       if (state?.prefillAmountUSD) {
-        setDepositPrefill({ amountUSD: String(state.prefillAmountUSD), packageName: state.packageName });
+        setDepositPrefill({
+          amountUSD: String(state.prefillAmountUSD),
+          packageId: state.packageId || undefined,
+          packageName: state.packageName || undefined,
+          isUpgrade: Boolean(state.isUpgrade),
+        });
       } else {
         setDepositPrefill(null);
       }
@@ -457,24 +467,21 @@ export const UserDashboardPage: React.FC = () => {
           ref={topBarRef}
           className="sticky top-0 z-30 h-[60px] bg-white/95 backdrop-blur-md border-b border-slate-200/90 px-4 sm:px-6 flex items-center justify-between gap-3"
         >
-          {/* Left: Mobile Avatar OR Desktop Page Title */}
-          <div className="flex items-center gap-3 min-w-0">
+          {/* Left: Item #10 — Company Logo on Top Bar (removes initials & page-title clutter!) */}
+          <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
-              onClick={() => setOpenMenu(openMenu === 'avatar' ? 'none' : 'avatar')}
-              className="md:hidden w-9 h-9 rounded-full bg-slate-900 text-white text-xs font-extrabold flex items-center justify-center shrink-0 cursor-pointer"
-              aria-label="Account menu"
+              onClick={() => navigateInternal('overview')}
+              className="flex items-center gap-2 cursor-pointer group shrink-0"
+              aria-label="U-Ads Home"
             >
-              {getInitials(user?.fullName)}
+              <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-orange-500 to-amber-500 text-white font-black text-sm flex items-center justify-center shadow-xs group-hover:scale-105 transition-transform">
+                U
+              </div>
+              <span className="text-base sm:text-lg font-black tracking-tight text-slate-900">
+                U-<span className="text-orange-600">ADS</span>
+              </span>
             </button>
-            <div className="min-w-0">
-              <h1 className="text-base sm:text-lg font-extrabold text-slate-900 truncate leading-tight">
-                {pageMeta.title}
-              </h1>
-              <p className="hidden sm:block text-[11px] text-slate-500 truncate leading-tight">
-                {pageMeta.subtitle}
-              </p>
-            </div>
           </div>
 
           {/* Right: Theme Switcher · Combined Balance Dropdown · Bell · Avatar Menu */}
@@ -748,131 +755,7 @@ export const UserDashboardPage: React.FC = () => {
               )}
             </div>
 
-            {/* 3. Avatar Menu (Desktop & Tablet — mobile uses top-left avatar trigger sharing this dropdown) */}
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setOpenMenu(openMenu === 'avatar' ? 'none' : 'avatar')}
-                className="hidden md:flex items-center gap-2.5 h-9 pl-1.5 pr-2.5 rounded-[10px] border border-slate-200 bg-white hover:bg-slate-50 transition-colors cursor-pointer"
-              >
-                <div className="w-7 h-7 rounded-full bg-slate-900 text-white text-[11px] font-extrabold flex items-center justify-center shrink-0">
-                  {getInitials(user?.fullName)}
-                </div>
-                <div className="hidden lg:block text-left leading-tight">
-                  <div className="text-xs font-bold text-slate-900 max-w-[120px] truncate">
-                    {user?.fullName}
-                  </div>
-                  <div className="text-[10px] text-slate-500 font-semibold">
-                    {hasActivePackageLevel ? formatAccountLevelLabel(user?.accountLevel) : `${referralRank} Rank`}
-                  </div>
-                </div>
-                <ChevronDown
-                  className={`w-3.5 h-3.5 text-slate-400 transition-transform duration-150 ${
-                    openMenu === 'avatar' ? 'rotate-180' : ''
-                  }`}
-                />
-              </button>
-
-              {openMenu === 'avatar' && (
-                <div className="absolute right-0 mt-2 w-72 bg-white rounded-2xl border border-slate-200 shadow-xl z-50 overflow-hidden animate-dropdown-in">
-                  {/* Identity Block (Part 5b: Clear Member ID vs Referral Code!) */}
-                  <div className="p-4 bg-slate-50 border-b border-slate-100 space-y-2">
-                    <div>
-                      <div className="text-sm font-bold text-slate-900 truncate">{user?.fullName}</div>
-                      <div className="text-[11px] text-slate-500 truncate">{user?.email}</div>
-                    </div>
-                    {user?.referralCode && (
-                      <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white border border-emerald-200 text-[11px]">
-                        <div className="min-w-0">
-                          <span className="text-[9px] uppercase font-bold text-slate-400 block leading-none">
-                            Referral Code
-                          </span>
-                          <span className="font-mono font-extrabold text-emerald-700">{user.referralCode}</span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handleCopyCode(user.referralCode, 'ref', 'Referral code')}
-                          className="text-emerald-700 hover:underline font-bold flex items-center gap-1 cursor-pointer shrink-0"
-                        >
-                          {copiedField === 'ref' ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                          {copiedField === 'ref' ? 'Copied' : 'Copy'}
-                        </button>
-                      </div>
-                    )}
-                    {user?.memberCode && (
-                      <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-[11px]">
-                        <div className="min-w-0">
-                          <span className="text-[9px] uppercase font-bold text-slate-400 block leading-none">
-                            Member ID
-                          </span>
-                          <span className="font-mono font-bold text-slate-700">{user.memberCode}</span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handleCopyCode(user.memberCode, 'id', 'Member ID')}
-                          className="text-slate-600 hover:underline font-bold flex items-center gap-1 cursor-pointer shrink-0"
-                        >
-                          {copiedField === 'id' ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                          {copiedField === 'id' ? 'Copied' : 'Copy'}
-                        </button>
-                      </div>
-                    )}
-                    <div className="flex items-center gap-1.5 pt-0.5">
-                      {hasActivePackageLevel && (
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                          {formatAccountLevelLabel(user?.accountLevel)}
-                        </span>
-                      )}
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-200/70 text-slate-700">
-                        {referralRank} Rank
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Menu Actions */}
-                  <div className="p-2 space-y-0.5 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => navigateInternal('profile')}
-                      className="w-full px-3 py-2 rounded-lg text-left font-semibold text-slate-700 hover:bg-slate-100 hover:text-slate-900 flex items-center gap-2.5 cursor-pointer"
-                    >
-                      <UserIcon className="w-4 h-4 text-slate-400" />
-                      <span>Profile</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => navigateInternal('settings')}
-                      className="w-full px-3 py-2 rounded-lg text-left font-semibold text-slate-700 hover:bg-slate-100 hover:text-slate-900 flex items-center gap-2.5 cursor-pointer"
-                    >
-                      <Settings className="w-4 h-4 text-slate-400" />
-                      <span>Settings</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => navigateInternal('support')}
-                      className="w-full px-3 py-2 rounded-lg text-left font-semibold text-slate-700 hover:bg-slate-100 hover:text-slate-900 flex items-center gap-2.5 cursor-pointer"
-                    >
-                      <Headphones className="w-4 h-4 text-slate-400" />
-                      <span>Support</span>
-                    </button>
-                  </div>
-
-                  <div className="p-2 border-t border-slate-100">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setOpenMenu('none');
-                        setSignOutConfirmOpen(true);
-                      }}
-                      className="w-full px-3 py-2 rounded-lg text-left text-xs font-bold text-rose-600 hover:bg-rose-50 flex items-center gap-2.5 cursor-pointer"
-                    >
-                      <LogOut className="w-4 h-4" />
-                      <span>Sign Out</span>
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
+            {/* Item #10: Member initials/avatar removed from top bar to give clean room for logo, theme, language, balance & bell (Profile is in navigation). */}
           </div>
         </header>
 
@@ -913,8 +796,24 @@ export const UserDashboardPage: React.FC = () => {
         {/* MAIN PAGE CONTENT (key={activeTab} ensures smooth 200ms fade/slide on every page transition #16) */}
         <main
           key={activeTab}
-          className="flex-1 w-full max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-24 md:pb-10 animate-page-in"
+          className="flex-1 w-full max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 py-5 pb-24 md:pb-10 animate-page-in"
         >
+          {/* Item #10: Time-of-day Greeting ONLY on Home page, right below top line */}
+          {activeTab === 'overview' && (
+            <div className="mb-4">
+              <h1 className="text-lg sm:text-xl font-extrabold text-slate-900 tracking-tight">
+                {(() => {
+                  const hr = new Date().getHours();
+                  const greet = hr < 12 ? 'Good Morning' : hr < 17 ? 'Good Afternoon' : 'Good Evening';
+                  const displayName =
+                    (user?.fullName && user.fullName.trim()) ||
+                    (user?.email ? user.email.split('@')[0] : 'Member');
+                  return `${greet}, ${displayName}`;
+                })()}
+              </h1>
+            </div>
+          )}
+
           {activeTab === 'overview' && (
             <WalletPage navigate={navigateInternal} referralRank={referralRank} />
           )}
@@ -942,7 +841,10 @@ export const UserDashboardPage: React.FC = () => {
               <DepositPage
                 navigate={navigateInternal}
                 prefillAmountUSD={depositPrefill?.amountUSD || null}
+                prefillPackageId={depositPrefill?.packageId || null}
                 prefillPackageName={depositPrefill?.packageName || null}
+                prefillIsUpgrade={Boolean(depositPrefill?.isUpgrade)}
+                onClearPackageFlow={() => setDepositPrefill(null)}
               />
             </div>
           )}

@@ -261,20 +261,6 @@ export const LoginPage: React.FC<LoginProps> = ({ navigate }) => {
               <span>{loading ? 'Signing in…' : 'Sign In to Admin Portal'}</span>
               <ArrowRight className="w-4 h-4" />
             </button>
-            <div className="text-center pt-1">
-              <button
-                type="button"
-                onClick={() => {
-                  setResetMode('request');
-                  setResetEmail(email.includes('@') ? email : '');
-                  setResetMsg(null);
-                  setResetErr(null);
-                }}
-                className="text-xs font-bold text-slate-600 hover:text-slate-900 hover:underline cursor-pointer"
-              >
-                Forgot Password?
-              </button>
-            </div>
           </form>
 
           {/* Item #23d: Admin Portal Forgot Password Modal */}
@@ -531,19 +517,7 @@ export const LoginPage: React.FC<LoginProps> = ({ navigate }) => {
             <ArrowRight className="w-4 h-4" />
           </button>
 
-          <div className="flex items-center justify-between text-xs pt-1 border-t border-slate-100">
-            <button
-              type="button"
-              onClick={() => {
-                setResetEmail(email);
-                setResetErr(null);
-                setResetMsg(null);
-                setResetMode('request');
-              }}
-              className="text-slate-600 hover:text-orange-600 font-semibold cursor-pointer"
-            >
-              {t('forgotPassword')}
-            </button>
+          <div className="flex items-center justify-center text-xs pt-1 border-t border-slate-100">
             <div className="text-slate-500">
               {t('newUser')}{' '}
               <button
