@@ -1198,7 +1198,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
     return () => clearInterval(badgeInterval);
   }, [isSupportAgentOnly]);
 
-  // Detect newly arrived user messages on non-muted chats -> trigger 10-second ringing sound (Part 6 #3)
+  // Detect newly arrived user messages on non-muted chats -> ring ONCE per new message (never re-triggering on every poll!)
   useEffect(() => {
     if (!soundAlertsEnabled) return;
     for (const convo of supportConversations) {
@@ -1206,17 +1206,13 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
       const prevTs = lastSeenConvoTimeRef.current[convo.id];
       const latestMsg = convo.messages?.[0];
       const isNewUserMsg =
-        prevTs &&
+        Boolean(prevTs) &&
         prevTs !== convo.lastMessageAt &&
         (!latestMsg || latestMsg.senderType === 'USER') &&
         selectedConvoId !== convo.id;
-      const isUnopenedWaiting =
-        !prevTs &&
-        (convo.status === 'WAITING_FOR_AGENT' || convo.status === 'ESCALATED_TO_ADMIN') &&
-        selectedConvoId !== convo.id;
 
       lastSeenConvoTimeRef.current[convo.id] = convo.lastMessageAt;
-      if (isNewUserMsg || isUnopenedWaiting) {
+      if (isNewUserMsg) {
         setRingingConvoId(convo.id);
       }
     }
@@ -3983,9 +3979,16 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                       const isRinging = ringingConvoId === convo.id;
                       const displayName = convo.user?.fullName || convo.guestName || 'Customer';
                       const email = convo.user?.email || convo.guestEmail || 'No email provided';
-                      const rawLastMsg = convo.messages?.[0]?.message || 'Conversation initiated';
+                      const lastMsgObj = convo.messages?.[0];
+                      const rawLastMsg = lastMsgObj?.message || 'Conversation initiated';
                       const lastMsg = rawLastMsg.replace(/\*\*|__|`/g, '').replace(/\s+/g, ' ').trim();
                       const msgCount = convo._count?.messages || 0;
+                      // Distinct unread / unreplied indicator dot whenever customer's latest message hasn't been replied to yet
+                      const needsReply =
+                        convo.status !== 'RESOLVED' &&
+                        (convo.status === 'WAITING_FOR_AGENT' ||
+                          convo.status === 'ESCALATED_TO_ADMIN' ||
+                          lastMsgObj?.senderType === 'USER');
 
                       return (
                         <div
@@ -3999,18 +4002,36 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                               ? 'bg-rose-50 border-rose-400 ring-2 ring-rose-300/60'
                               : isSelected
                               ? 'bg-purple-50/60 border-purple-400 shadow-2xs'
+                              : needsReply
+                              ? 'bg-rose-50/40 hover:bg-rose-50/70 border-rose-200'
                               : 'bg-white hover:bg-slate-50 border-slate-200'
                           }`}
                         >
                           <div className="flex items-start justify-between gap-2 mb-1.5">
                             <div className="flex items-center gap-2 min-w-0">
-                              <div className="w-7 h-7 rounded-lg bg-gradient-to-tr from-purple-600 to-indigo-600 text-white font-bold text-[11px] flex items-center justify-center shrink-0">
-                                {displayName.charAt(0).toUpperCase()}
+                              <div className="relative shrink-0">
+                                <div className="w-7 h-7 rounded-lg bg-gradient-to-tr from-purple-600 to-indigo-600 text-white font-bold text-[11px] flex items-center justify-center">
+                                  {displayName.charAt(0).toUpperCase()}
+                                </div>
+                                {needsReply && (
+                                  <span
+                                    title="Unreplied customer message"
+                                    className="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-rose-500 ring-2 ring-white animate-pulse"
+                                  />
+                                )}
                               </div>
                               <div className="flex flex-col min-w-0">
-                                <span className="text-xs font-bold text-slate-900 truncate max-w-[120px]">
-                                  {displayName}
-                                </span>
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <span className="text-xs font-bold text-slate-900 truncate max-w-[115px]">
+                                    {displayName}
+                                  </span>
+                                  {needsReply && (
+                                    <span
+                                      title="Needs Reply"
+                                      className="w-2 h-2 rounded-full bg-rose-500 shrink-0"
+                                    />
+                                  )}
+                                </div>
                                 <span className="text-[10px] text-slate-400 truncate max-w-[120px]">
                                   {email}
                                 </span>
