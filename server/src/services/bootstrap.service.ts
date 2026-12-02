@@ -271,12 +271,16 @@ export class BootstrapService {
         isActive: true,
       },
     ];
-    for (const pm of defaultMethods) {
-      await prisma.paymentMethod.upsert({
-        where: { code: pm.code },
-        update: {},
-        create: pm,
-      });
+    // Seed default channels ONLY on a brand-new empty database — NEVER resurrect channels Super Admin deleted!
+    const existingMethodsCount = await prisma.paymentMethod.count();
+    if (existingMethodsCount === 0) {
+      for (const pm of defaultMethods) {
+        await prisma.paymentMethod.upsert({
+          where: { code: pm.code },
+          update: {},
+          create: pm,
+        });
+      }
     }
     // Item #43: Fix any existing Meezan Bank channel accidentally saved as USD -> proper PKR @ 278
     const meezanChannels = await prisma.paymentMethod.findMany({

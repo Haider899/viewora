@@ -40,18 +40,6 @@ const CURRENCY_TO_COUNTRY: Record<string, string> = {
   KWD: 'Kuwait',
 };
 
-const LOCAL_BANK_COUNTRIES = [
-  'Pakistan',
-  'India',
-  'Bangladesh',
-  'Qatar',
-  'Oman',
-  'Bahrain',
-  'UAE',
-  'Saudi Arabia',
-  'Kuwait',
-];
-
 function inferChannelPayoutMeta(channel: PaymentMethod): {
   payoutMethod: 'CRYPTO_USDT' | 'BINANCE' | 'LOCAL_BANK' | 'USD_BANK_WIRE';
   countryLabel: string;
@@ -182,13 +170,13 @@ export const WithdrawalPage: React.FC<WithdrawalProps> = () => {
     const meta = inferChannelPayoutMeta(channel);
     setPayoutMethod(meta.payoutMethod);
     if (meta.payoutMethod === 'LOCAL_BANK') {
-      setCountry(
-        user?.savedPayoutMethod === 'LOCAL_BANK' && user?.savedCountry
-          ? user.savedCountry
-          : meta.defaultCountry || 'Pakistan'
-      );
+      // Strictly lock Country to the exact country of the Super Admin-added channel — NEVER let users pick unadded countries!
+      const lockedCountry = meta.defaultCountry || 'Local Bank';
+      setCountry(lockedCountry);
       setBankName(
-        user?.savedPayoutMethod === 'LOCAL_BANK' && user?.savedBankName
+        user?.savedPayoutMethod === 'LOCAL_BANK' &&
+          user?.savedCountry === lockedCountry &&
+          user?.savedBankName
           ? user.savedBankName
           : channel.name
       );
@@ -198,7 +186,9 @@ export const WithdrawalPage: React.FC<WithdrawalProps> = () => {
     }
     setAccountTitle(user?.savedAccountTitle || user?.fullName || '');
     setAccountNumber(
-      user?.savedPayoutMethod === meta.payoutMethod && user?.savedAccountNumber
+      user?.savedPayoutMethod === meta.payoutMethod &&
+        (meta.payoutMethod !== 'LOCAL_BANK' || user?.savedCountry === meta.defaultCountry) &&
+        user?.savedAccountNumber
         ? user.savedAccountNumber
         : ''
     );
@@ -421,19 +411,14 @@ export const WithdrawalPage: React.FC<WithdrawalProps> = () => {
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200">
                               <div>
                                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                                  Country <span className="text-rose-600">*</span>
+                                  Country (Channel Provided)
                                 </label>
-                                <select
-                                  value={country}
-                                  onChange={(e) => setCountry(e.target.value)}
-                                  className="w-full h-10 bg-white border border-slate-200 rounded-[10px] px-3 text-xs font-semibold text-slate-900 focus:border-orange-500"
-                                >
-                                  {LOCAL_BANK_COUNTRIES.map((c) => (
-                                    <option key={c} value={c}>
-                                      {c}
-                                    </option>
-                                  ))}
-                                </select>
+                                <div className="w-full h-10 bg-slate-100 border border-slate-200 rounded-[10px] px-3 text-xs font-bold text-slate-800 flex items-center justify-between">
+                                  <span>{country}</span>
+                                  <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-600">
+                                    {channel.currency}
+                                  </span>
+                                </div>
                               </div>
                               <div>
                                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
@@ -441,7 +426,7 @@ export const WithdrawalPage: React.FC<WithdrawalProps> = () => {
                                 </label>
                                 <input
                                   type="text"
-                                  placeholder="e.g. Meezan Bank / HBL / HDFC"
+                                  placeholder={`Your bank name in ${country}`}
                                   value={bankName}
                                   onChange={(e) => {
                                     setBankName(e.target.value);
@@ -458,7 +443,7 @@ export const WithdrawalPage: React.FC<WithdrawalProps> = () => {
                                 )}
                               </div>
                               <p className="sm:col-span-2 text-[11px] text-slate-500">
-                                Your balance is calculated in USD. Once approved, administration sends the equivalent {channel.currency} amount directly to your local bank account.
+                                Your balance is calculated in USD. Once approved, administration sends the equivalent {channel.currency} amount directly to your {country} bank account.
                               </p>
                             </div>
                           )}
@@ -646,7 +631,7 @@ export const WithdrawalPage: React.FC<WithdrawalProps> = () => {
             <div className="py-12 px-4 text-center space-y-2">
               <div className="text-sm font-bold text-slate-900">No withdrawal requests yet</div>
               <p className="text-xs text-slate-500 max-w-xs mx-auto">
-                Once your balance reaches ${MIN_WITHDRAWAL_USD}.00 USD, you can request a payout to USDT TRC-20 or USD Bank Wire.
+                Once your balance reaches ${MIN_WITHDRAWAL_USD}.00 USD, select any available payout channel above to request a withdrawal.
               </p>
             </div>
           ) : (

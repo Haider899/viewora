@@ -1126,10 +1126,17 @@ export class ReferralService {
       rankProgress.config?.dailyCommissionEnabled !== false &&
       (dailyFlatRate === null || dailyFlatRate > 0);
 
-    // Video reward commissions are credited instantly now — show today's already-credited total (never stuck as pending!)
-    const todayCreditedCommissionCents = user.referralCommissions
-      .filter((c) => c.createdAt >= cycle.windowStart && c.createdAt < cycle.windowEnd)
-      .reduce((sum, c) => sum + c.commissionCents, 0);
+    // Video reward commissions are credited instantly now — show today's credited video commissions (0 when OFF)
+    const todayCreditedCommissionCents = dailyEnabled
+      ? user.referralCommissions
+          .filter(
+            (c) =>
+              c.commissionType === 'VIDEO_REWARD_COMMISSION' &&
+              c.createdAt >= cycle.windowStart &&
+              c.createdAt < cycle.windowEnd
+          )
+          .reduce((sum, c) => sum + c.commissionCents, 0)
+      : 0;
     const todayPendingCommissionCents = todayCreditedCommissionCents;
 
     // Sort referrals: qualified first by their true qualification position, then pending by join date
