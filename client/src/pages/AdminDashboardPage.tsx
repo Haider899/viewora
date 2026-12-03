@@ -6991,9 +6991,11 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
             <div className="flex items-center justify-between pb-3 border-b border-slate-800">
               <div className="space-y-0.5">
                 <div className="flex items-center gap-2">
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-purple-500/20 text-purple-300 border border-purple-500/40">
-                    {videoPreviewModal.category}
-                  </span>
+                  {videoPreviewModal.minPackageTier && (
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-purple-500/20 text-purple-300 border border-purple-500/40">
+                      {videoPreviewModal.minPackageTier} Plan
+                    </span>
+                  )}
                   {videoPreviewModal.assignedUser && (
                     <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 flex items-center gap-1">
                       <Sparkles className="w-3 h-3 text-amber-400" />
@@ -7014,15 +7016,15 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
               </button>
             </div>
 
-            {/* Video Player Display */}
+            {/* Video Player Display (115px top/bottom overscan hides YouTube title, Share, More Videos & watermark!) */}
             <div className="relative aspect-video bg-black rounded-2xl overflow-hidden border border-slate-800">
               {getYouTubeEmbedUrl(videoPreviewModal.videoUrl) ? (
                 <iframe
                   src={getYouTubeEmbedUrl(videoPreviewModal.videoUrl)!}
                   title={videoPreviewModal.title}
-                  className="w-full h-full border-0"
+                  className="absolute left-0 w-full border-0"
+                  style={{ top: '-115px', height: 'calc(100% + 230px)' }}
                   allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                  allowFullScreen
                 />
               ) : (
                 <video

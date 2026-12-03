@@ -12,7 +12,7 @@ export function getYouTubeEmbedUrl(url?: string | null): string | null {
     typeof window !== 'undefined' && window.location?.origin
       ? `&origin=${encodeURIComponent(window.location.origin)}`
       : '';
-  return `https://www.youtube-nocookie.com/embed/${id}?autoplay=1&enablejsapi=1&rel=0&controls=0&modestbranding=1&iv_load_policy=3&disablekb=1&fs=0&playsinline=1${origin}`;
+  return `https://www.youtube-nocookie.com/embed/${id}?autoplay=1&enablejsapi=1&rel=0&controls=0&modestbranding=1&iv_load_policy=3&cc_load_policy=0&disablekb=1&fs=0&playsinline=1${origin}`;
 }
 
 export function getYouTubeThumbnail(url?: string | null): string | null {

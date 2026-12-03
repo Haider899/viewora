@@ -396,14 +396,14 @@ export const VideoPlayerPage: React.FC<VideoPlayerProps> = ({ videoId, navigate 
 
               {restrictedYtUrl ? (
                 <>
-                  {/* Overscan wrapper (-76px top & +152px height inside overflow-hidden) clips 100% of YouTube's top title/channel header & bottom YouTube logo/Share/Watch Later chrome while keeping 16:9 video centered with zero crop. Unmounts cleanly when completed so YouTube end-screen NEVER appears! */}
+                  {/* Overscan wrapper (-115px top & +230px height inside overflow-hidden) clips 100% of YouTube's top title/channel header & bottom YouTube watermark/More Videos/Share/Watch Later chrome on both mobile and desktop while keeping 16:9 video centered with zero crop. Unmounts cleanly when completed so YouTube end-screen NEVER appears! */}
                   {!isCompleted && !ytEndedEarly && (
                     <iframe
                       ref={iframeRef}
                       src={restrictedYtUrl}
                       title={video?.title || 'U-Ads Video Player'}
                       className="absolute left-0 w-full border-0 pointer-events-none"
-                      style={{ top: '-76px', height: 'calc(100% + 152px)' }}
+                      style={{ top: '-115px', height: 'calc(100% + 230px)' }}
                       onLoad={() => {
                         setVideoBuffering(false);
                         // Register for YouTube IFrame API state events (onStateChange)
