@@ -48,6 +48,8 @@ export const VideoPlayerPage: React.FC<VideoPlayerProps> = ({ videoId, navigate 
   const [needsUserStart, setNeedsUserStart] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [ytEndedEarly, setYtEndedEarly] = useState(false);
+  const [ytIntroCovering, setYtIntroCovering] = useState(true);
 
   const playerContainerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -226,6 +228,48 @@ export const VideoPlayerPage: React.FC<VideoPlayerProps> = ({ videoId, navigate 
     }
   }, [isCompleted, hasClaimed, sessionToken, video]);
 
+  // Listen for YouTube iframe player state changes so YouTube's end-screen / logo NEVER flashes when a video ends
+  useEffect(() => {
+    const handleYtMessage = (event: MessageEvent) => {
+      if (typeof event.origin !== 'string' || !event.origin.includes('youtube')) return;
+      try {
+        const data = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
+        if (!data || typeof data !== 'object') return;
+        const playerState =
+          data.event === 'onStateChange'
+            ? data.info
+            : data.event === 'infoDelivery' && data.info && typeof data.info.playerState === 'number'
+            ? data.info.playerState
+            : null;
+        if (playerState === 1) {
+          setVideoBuffering(false);
+          setYtIntroCovering(false);
+          setYtEndedEarly(false);
+        } else if (playerState === 0) {
+          setYtEndedEarly(true);
+          setWatchSeconds((prev) => Math.max(prev, targetDuration));
+          setIsCompleted(true);
+        }
+      } catch {
+        // ignore non-JSON postMessages
+      }
+    };
+    window.addEventListener('message', handleYtMessage);
+    return () => window.removeEventListener('message', handleYtMessage);
+  }, [targetDuration]);
+
+  // Safety fallback: clear YouTube intro loading cover shortly after video mounts
+  useEffect(() => {
+    if (!video?.id) return;
+    setYtEndedEarly(false);
+    setYtIntroCovering(true);
+    const fallback = setTimeout(() => {
+      setVideoBuffering(false);
+      setYtIntroCovering(false);
+    }, 1800);
+    return () => clearTimeout(fallback);
+  }, [video?.id]);
+
   const toggleMute = () => {
     const nextMuted = !isMuted;
     setIsMuted(nextMuted);
@@ -295,9 +339,7 @@ export const VideoPlayerPage: React.FC<VideoPlayerProps> = ({ videoId, navigate 
   }
 
   const baseYtUrl = getYouTubeEmbedUrl(video?.videoUrl);
-  const restrictedYtUrl = baseYtUrl
-    ? `${baseYtUrl}${baseYtUrl.includes('?') ? '&' : '?'}autoplay=1&controls=0&disablekb=1&rel=0&modestbranding=1&fs=0&enablejsapi=1`
-    : null;
+  const restrictedYtUrl = baseYtUrl || null;
 
   const rewardFormatted = formatUSD(video?.rewardAmountCents ?? 0);
   const effectiveVideoCents = Math.max(
@@ -334,19 +376,19 @@ export const VideoPlayerPage: React.FC<VideoPlayerProps> = ({ videoId, navigate 
             className="rounded-2xl bg-slate-950 border border-slate-800 overflow-hidden shadow-lg relative select-none"
             onContextMenu={(e) => e.preventDefault()}
           >
-            <div className="relative aspect-video bg-slate-950">
-              {/* Poster & Shimmer while loading (never a dead black box!) */}
-              {videoBuffering && !restrictedYtUrl && (
-                <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-slate-900">
+            <div className="relative aspect-video bg-slate-950 overflow-hidden">
+              {/* Branded Loading Cover (Hides YouTube initial title/channel flash AND HTML5 buffering) */}
+              {(videoBuffering || (restrictedYtUrl && ytIntroCovering && !isCompleted)) && (
+                <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-slate-950">
                   {video?.thumbnailUrl && (
                     <img
                       src={video.thumbnailUrl}
                       alt={video.title}
-                      className="absolute inset-0 w-full h-full object-cover opacity-40"
+                      className="absolute inset-0 w-full h-full object-cover opacity-30 blur-[2px] scale-105"
                     />
                   )}
-                  <div className="relative z-10 flex flex-col items-center gap-2.5 bg-slate-950/75 px-5 py-3.5 rounded-xl border border-white/10 backdrop-blur-sm">
-                    <div className="w-6 h-6 border-2 border-emerald-400 border-t-transparent rounded-full animate-spin" />
+                  <div className="relative z-10 flex flex-col items-center gap-2.5 bg-slate-950/80 px-5 py-3.5 rounded-xl border border-white/10 backdrop-blur-sm">
+                    <div className="w-6 h-6 border-2 border-orange-400 border-t-transparent rounded-full animate-spin" />
                     <span className="text-xs font-semibold text-white">Preparing campaign stream…</span>
                   </div>
                 </div>
@@ -354,14 +396,28 @@ export const VideoPlayerPage: React.FC<VideoPlayerProps> = ({ videoId, navigate 
 
               {restrictedYtUrl ? (
                 <>
-                  <iframe
-                    ref={iframeRef}
-                    src={restrictedYtUrl}
-                    title={video?.title || 'U-Ads Video Player'}
-                    className="w-full h-full border-0 pointer-events-none"
-                    onLoad={() => setVideoBuffering(false)}
-                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                  />
+                  {/* Overscan wrapper (-76px top & +152px height inside overflow-hidden) clips 100% of YouTube's top title/channel header & bottom YouTube logo/Share/Watch Later chrome while keeping 16:9 video centered with zero crop. Unmounts cleanly when completed so YouTube end-screen NEVER appears! */}
+                  {!isCompleted && !ytEndedEarly && (
+                    <iframe
+                      ref={iframeRef}
+                      src={restrictedYtUrl}
+                      title={video?.title || 'U-Ads Video Player'}
+                      className="absolute left-0 w-full border-0 pointer-events-none"
+                      style={{ top: '-76px', height: 'calc(100% + 152px)' }}
+                      onLoad={() => {
+                        setVideoBuffering(false);
+                        // Register for YouTube IFrame API state events (onStateChange)
+                        try {
+                          iframeRef.current?.contentWindow?.postMessage(
+                            JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }),
+                            '*'
+                          );
+                        } catch {}
+                        setTimeout(() => setYtIntroCovering(false), 900);
+                      }}
+                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                    />
+                  )}
                   <div className="absolute inset-0 z-10 bg-transparent cursor-not-allowed" />
                 </>
               ) : (
@@ -419,7 +475,7 @@ export const VideoPlayerPage: React.FC<VideoPlayerProps> = ({ videoId, navigate 
               )}
 
               {/* Center Play Overlay when browser blocks autoplay */}
-              {needsUserStart && (
+              {needsUserStart && !isCompleted && (
                 <div className="absolute inset-0 z-20 bg-slate-950/75 backdrop-blur-[2px] flex flex-col items-center justify-center gap-3 p-4 text-center">
                   <button
                     type="button"
@@ -432,6 +488,43 @@ export const VideoPlayerPage: React.FC<VideoPlayerProps> = ({ videoId, navigate 
                   <div className="text-sm font-bold text-white">Click to start verified playback</div>
                   <div className="text-xs text-slate-300">
                     Plays continuously to the end for automatic reward credit
+                  </div>
+                </div>
+              )}
+
+              {/* Branded U-ADS Completion Screen — completely replaces YouTube's end-screen, title, Share/Watch Later & YouTube logo! */}
+              {(isCompleted || ytEndedEarly) && (
+                <div className="absolute inset-0 z-30 bg-slate-950 flex flex-col items-center justify-center gap-3 p-5 text-center">
+                  {video?.thumbnailUrl && (
+                    <img
+                      src={video.thumbnailUrl}
+                      alt={video.title}
+                      className="absolute inset-0 w-full h-full object-cover opacity-20 blur-sm scale-105 pointer-events-none"
+                    />
+                  )}
+                  <div className="relative z-10 flex flex-col items-center gap-2.5 max-w-xs">
+                    <div className="w-12 h-12 rounded-2xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-400 flex items-center justify-center shadow-lg">
+                      <CheckCircle2 className="w-7 h-7" />
+                    </div>
+                    <div className="text-sm sm:text-base font-extrabold text-white leading-tight">
+                      {creditedThisSession
+                        ? `Reward Credited (+${rewardFormatted})`
+                        : claiming
+                        ? 'Verifying Watch Completion…'
+                        : alreadyClaimedBeforeWatch
+                        ? 'Ad Completed'
+                        : 'Ad Playback Completed'}
+                    </div>
+                    <div className="text-[11px] text-slate-300 line-clamp-2">
+                      {video?.title}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => navigate('videos')}
+                      className="mt-1 px-4 py-2 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-xs font-bold shadow-md transition-colors cursor-pointer"
+                    >
+                      Back to Ads
+                    </button>
                   </div>
                 </div>
               )}

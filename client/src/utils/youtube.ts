@@ -7,7 +7,12 @@ export function extractYouTubeId(url?: string | null): string | null {
 
 export function getYouTubeEmbedUrl(url?: string | null): string | null {
   const id = extractYouTubeId(url);
-  return id ? `https://www.youtube.com/embed/${id}?autoplay=1&enablejsapi=1&rel=0&controls=0&modestbranding=1&iv_load_policy=3&disablekb=1&playsinline=1` : null;
+  if (!id) return null;
+  const origin =
+    typeof window !== 'undefined' && window.location?.origin
+      ? `&origin=${encodeURIComponent(window.location.origin)}`
+      : '';
+  return `https://www.youtube-nocookie.com/embed/${id}?autoplay=1&enablejsapi=1&rel=0&controls=0&modestbranding=1&iv_load_policy=3&disablekb=1&fs=0&playsinline=1${origin}`;
 }
 
 export function getYouTubeThumbnail(url?: string | null): string | null {
