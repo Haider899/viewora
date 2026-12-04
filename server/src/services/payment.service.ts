@@ -631,7 +631,7 @@ export class PaymentService {
       code?: string;
       currency?: string;
       exchangeRate?: number;
-      accountTitle: string;
+      accountTitle?: string;
       accountNumber: string;
       instructions: string;
       minAmountCents?: number;
@@ -663,7 +663,7 @@ export class PaymentService {
         name: data.name.trim(),
         currency: validCur,
         exchangeRate: rate,
-        accountTitle: data.accountTitle.trim(),
+        accountTitle: (data.accountTitle || '').trim(),
         accountNumber: data.accountNumber.trim(),
         instructions: data.instructions.trim() || `Send exact equivalent amount in ${validCur} and upload your receipt and reference.`,
         minAmountCents: data.minAmountCents ?? 2000,

@@ -545,11 +545,14 @@ export const DepositPage: React.FC<DepositProps> = ({
                                       <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
                                         Scan QR Code
                                       </span>
-                                      <img
-                                        src={method.qrCodeUrl}
-                                        alt={`${method.name} QR Code`}
-                                        className="w-36 h-36 object-contain rounded-lg"
-                                      />
+                                      <div className="w-full max-w-[340px] aspect-square rounded-xl bg-white p-1 border border-slate-100">
+                                        <img
+                                          src={method.qrCodeUrl}
+                                          alt={`${method.name} QR Code`}
+                                          className="w-full h-full object-contain"
+                                          style={{ imageRendering: 'pixelated' }}
+                                        />
+                                      </div>
                                     </div>
                                   )}
                                 </div>

@@ -5105,14 +5105,16 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
               </div>
 
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">Account Title / Beneficiary Name</label>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Account Title / Beneficiary Name{' '}
+                  <span className="font-normal text-slate-400">(Optional — leave blank for USD / crypto wallets)</span>
+                </label>
                 <input
                   type="text"
-                  placeholder="e.g. U-Ads Treasury Custody LLC"
+                  placeholder="Optional — e.g. U-Ads Treasury Custody LLC"
                   value={editingGateway.accountTitle || ''}
                   onChange={(e) => setEditingGateway({ ...editingGateway, accountTitle: e.target.value })}
                   className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-xs text-slate-900 focus:outline-none focus:border-purple-500"
-                  required
                 />
               </div>
 
