@@ -2878,8 +2878,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                 No pending deposits in verification queue. All submissions audited.
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
+              <div className="overflow-x-auto touch-pan-x" style={{ WebkitOverflowScrolling: 'touch' }}>
+                <table className="w-full text-left text-xs min-w-[680px]">
                   <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider text-[10px] border-b border-slate-200">
                     <tr>
                       <th className="py-3 px-6">User / Sender</th>
@@ -3081,8 +3081,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                 No withdrawal requests match this filter.
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
+              <div className="overflow-x-auto touch-pan-x" style={{ WebkitOverflowScrolling: 'touch' }}>
+                <table className="w-full text-left text-xs min-w-[720px]">
                   <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider text-[10px] border-b border-slate-200">
                     <tr>
                       <th className="py-3 px-6">Beneficiary / Destination</th>
@@ -3321,19 +3321,19 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                           return (
                             <div
                               key={u.id}
-                              className="px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs bg-white hover:bg-slate-50/70 transition-colors"
+                              className="px-3 sm:px-4 py-3 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 text-xs bg-white hover:bg-slate-50/70 transition-colors min-w-0"
                             >
-                              {/* Identity + Online + Balance + Plan + Status ALL ON ONE LINE */}
-                              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 min-w-0 flex-1">
-                                <div className="flex items-center gap-1.5 min-w-[180px]">
+                              {/* Identity + Online + Balance + Plan + Status */}
+                              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5 min-w-0 max-w-full">
                                   <span
                                     className={`w-2.5 h-2.5 rounded-full shrink-0 ${
                                       u.isOnline ? 'bg-emerald-500 animate-pulse' : 'bg-slate-300'
                                     }`}
                                     title={u.isOnline ? 'Online Now' : 'Offline'}
                                   />
-                                  <span className="font-extrabold text-slate-900">{u.fullName}</span>
-                                  <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200">
+                                  <span className="font-extrabold text-slate-900 truncate">{u.fullName}</span>
+                                  <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200 shrink-0">
                                     {u.memberCode}
                                   </span>
                                 </div>
@@ -3379,8 +3379,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                                 </span>
                               </div>
 
-                              {/* Part 15: Calm, cohesive action buttons on each user row */}
-                              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                              {/* Action buttons wrap cleanly on mobile so ALL controls are 100% visible & tappable (never clipped!) */}
+                              <div className="w-full lg:w-auto flex flex-wrap items-center gap-1.5 min-w-0">
                                 <button
                                   type="button"
                                   onClick={() => openUserDossier(u.id)}
