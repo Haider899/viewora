@@ -1894,4 +1894,115 @@ describe('U-Ads API & RBAC Integration Tests', () => {
       await request(app).delete(`/api/v1/admin/users/${opsAdminId}`).set('Authorization', `Bearer ${adminToken}`);
     }
   });
+
+  it('37. Withdrawal limits enforced (Min/Max), blank accountNumber blocked, and optional payoutRef/proof on settlement', async () => {
+    const origLimits = await request(app)
+      .get('/api/v1/admin/withdrawal-limits')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(origLimits.status).toBe(200);
+
+    const ts = Date.now();
+    const uReg = await request(app).post('/api/v1/auth/register').send({
+      fullName: 'Withdraw Limit Tester',
+      email: `wlim_${ts}@test.local`,
+      password: 'Password123!',
+    });
+    const uId = uReg.body.data.user.id;
+    const uToken = uReg.body.data.token;
+
+    try {
+      // Credit $200 to Video Ad Rewards (withdrawable)
+      const creditRes = await request(app)
+        .post('/api/v1/admin/wallets/adjust')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          userId: uId,
+          walletCategory: 'USER_VIDEO_REWARDS',
+          direction: 'CREDIT',
+          amountCents: 20000,
+          reason: 'Test withdrawable earnings',
+        });
+      expect(creditRes.status).toBe(200);
+
+      // 1. Super Admin sets Min = $25, Max = $100
+      const setLim = await request(app)
+        .put('/api/v1/admin/withdrawal-limits')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ minWithdrawalUSD: 25, maxWithdrawalUSD: 100 });
+      expect(setLim.status).toBe(200);
+      expect(setLim.body.data.minWithdrawalUSD).toBe(25);
+      expect(setLim.body.data.maxWithdrawalUSD).toBe(100);
+
+      const pubLim = await request(app)
+        .get('/api/v1/withdrawals/limits')
+        .set('Authorization', `Bearer ${uToken}`);
+      expect(pubLim.status).toBe(200);
+      expect(pubLim.body.data.minWithdrawalUSD).toBe(25);
+      expect(pubLim.body.data.maxWithdrawalUSD).toBe(100);
+
+      // 2. Below minimum ($20) MUST be rejected
+      const tooLow = await request(app)
+        .post('/api/v1/withdrawals/request')
+        .set('Authorization', `Bearer ${uToken}`)
+        .send({
+          amountCents: 2000,
+          payoutMethod: 'CRYPTO_USDT',
+          accountTitle: 'Withdraw Limit Tester',
+          accountNumber: 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t',
+        });
+      expect(tooLow.status).toBe(400);
+
+      // 3. Above maximum ($150) MUST be rejected
+      const tooHigh = await request(app)
+        .post('/api/v1/withdrawals/request')
+        .set('Authorization', `Bearer ${uToken}`)
+        .send({
+          amountCents: 15000,
+          payoutMethod: 'CRYPTO_USDT',
+          accountTitle: 'Withdraw Limit Tester',
+          accountNumber: 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t',
+        });
+      expect(tooHigh.status).toBe(400);
+
+      // 4. Blank / whitespace accountNumber MUST be rejected
+      const noAcct = await request(app)
+        .post('/api/v1/withdrawals/request')
+        .set('Authorization', `Bearer ${uToken}`)
+        .send({
+          amountCents: 3000,
+          payoutMethod: 'CRYPTO_USDT',
+          accountTitle: 'Withdraw Limit Tester',
+          accountNumber: '    ',
+        });
+      expect(noAcct.status).toBe(400);
+
+      // 5. Valid $30 withdrawal succeeds and can be settled WITHOUT payoutRef or screenshot!
+      const validW = await request(app)
+        .post('/api/v1/withdrawals/request')
+        .set('Authorization', `Bearer ${uToken}`)
+        .send({
+          amountCents: 3000,
+          payoutMethod: 'CRYPTO_USDT',
+          accountTitle: 'Withdraw Limit Tester',
+          accountNumber: 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t',
+        });
+      expect(validW.status).toBe(201);
+
+      const settleNoRef = await request(app)
+        .post(`/api/v1/admin/withdrawals/${validW.body.data.id}/review`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ action: 'COMPLETE' });
+      expect(settleNoRef.status).toBe(200);
+      expect(settleNoRef.body.data.status).toBe('COMPLETED');
+    } finally {
+      await request(app)
+        .put('/api/v1/admin/withdrawal-limits')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          minWithdrawalUSD: origLimits.body.data?.minWithdrawalUSD ?? 10,
+          maxWithdrawalUSD: origLimits.body.data?.maxWithdrawalUSD ?? 0,
+        });
+      await request(app).delete(`/api/v1/admin/users/${uId}`).set('Authorization', `Bearer ${adminToken}`);
+    }
+  });
 });

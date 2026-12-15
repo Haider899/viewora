@@ -18,7 +18,9 @@ interface VideoCatalogProps {
 }
 
 export const VideoCatalogPage: React.FC<VideoCatalogProps> = ({ navigate }) => {
-  const { rewardCycleText, hideVideoCardRewards } = useTheme();
+  const { rewardCycleText, hideVideoCardRewards, hideUnlockedVideoRewards, hideLockedVideoRewards } = useTheme();
+  const hideUnlocked = hideVideoCardRewards || hideUnlockedVideoRewards;
+  const hideLocked = hideVideoCardRewards || hideLockedVideoRewards;
   const [videos, setVideos] = useState<Video[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
@@ -231,7 +233,7 @@ export const VideoCatalogPage: React.FC<VideoCatalogProps> = ({ navigate }) => {
                           Locked — Requires {video.minPackageTier} Plan
                         </div>
                         <div className="text-[11px] text-slate-300">
-                          {hideVideoCardRewards
+                          {hideLocked
                             ? `Click to upgrade to ${video.minPackageTier}`
                             : `Click to upgrade to ${video.minPackageTier} & earn ${formatUSD(video.rewardAmountCents)}/ad`}
                         </div>
@@ -308,7 +310,7 @@ export const VideoCatalogPage: React.FC<VideoCatalogProps> = ({ navigate }) => {
                     </div>
                   )}
 
-                  {video.rewardEligible && !hideVideoCardRewards && (
+                  {video.rewardEligible && !hideUnlocked && (
                     <div className="absolute bottom-2.5 right-3 text-[11px] font-extrabold text-white bg-orange-600 px-2.5 py-0.5 rounded-md tabular-nums shadow-xs">
                       +{formatUSD(video.rewardAmountCents)}
                     </div>

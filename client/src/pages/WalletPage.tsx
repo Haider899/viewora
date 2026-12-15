@@ -50,7 +50,9 @@ interface CommunityButtonItem {
 
 export const WalletPage: React.FC<WalletPageProps> = ({ navigate, referralRank = 'New Member' }) => {
   const { user, wallet, walletLoaded, refreshWallet } = useAuth();
-  const { rewardCycleText, hideVideoCardRewards } = useTheme();
+  const { rewardCycleText, hideVideoCardRewards, hideUnlockedVideoRewards, hideLockedVideoRewards } = useTheme();
+  const hideUnlocked = hideVideoCardRewards || hideUnlockedVideoRewards;
+  const hideLocked = hideVideoCardRewards || hideLockedVideoRewards;
   const { showToast } = useToast();
   const [copiedHomeRef, setCopiedHomeRef] = useState(false);
 
@@ -540,7 +542,7 @@ export const WalletPage: React.FC<WalletPageProps> = ({ navigate, referralRank =
                     <div className="p-3 space-y-2.5 bg-slate-900 text-slate-100 flex-1 flex flex-col justify-between">
                       <div>
                         <h3 className="text-xs font-bold text-white leading-snug line-clamp-2">{video.title}</h3>
-                        {!hideVideoCardRewards && (
+                        {!hideLocked && (
                           <p className="text-[11px] text-slate-300 mt-1 tabular-nums">
                             Reward: <strong className="text-white">{formatUSD(video.rewardAmountCents)}</strong> / ad
                           </p>
@@ -591,7 +593,7 @@ export const WalletPage: React.FC<WalletPageProps> = ({ navigate, referralRank =
                       </div>
                     )}
 
-                    {!hideVideoCardRewards && (
+                    {!hideUnlocked && (
                       <div className="absolute bottom-2 right-2 text-[11px] font-extrabold text-white bg-orange-600 px-2 py-0.5 rounded tabular-nums shadow-xs">
                         +{formatUSD(video.rewardAmountCents)}
                       </div>

@@ -24,6 +24,7 @@ import { AccountLevelService } from '../services/accountLevel.service.js';
 import { AdminService } from '../services/admin.service.js';
 import { PackageService } from '../services/package.service.js';
 import { PaymentService } from '../services/payment.service.js';
+import { WithdrawalService } from '../services/withdrawal.service.js';
 import { ReferralService } from '../services/referral.service.js';
 import { NotificationService } from '../services/notification.service.js';
 import { SupportService } from '../services/support.service.js';
@@ -220,6 +221,25 @@ router.put('/currency-rates', requireRole(UserRole.SUPER_ADMIN), async (req, res
   try {
     const rates = await PaymentService.updateCurrencyRates(req.user!.userId, req.body.rates || req.body);
     res.json({ success: true, data: rates, message: 'Fixed exchange rates saved and synced.' });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Withdrawal Limits Management (GET for Admin & Super Admin; PUT strictly SUPER_ADMIN ONLY)
+router.get('/withdrawal-limits', requireRole(UserRole.SUPER_ADMIN, UserRole.ADMIN), async (req, res, next) => {
+  try {
+    const limits = await WithdrawalService.getWithdrawalLimits();
+    res.json({ success: true, data: limits });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.put('/withdrawal-limits', requireRole(UserRole.SUPER_ADMIN), async (req, res, next) => {
+  try {
+    const limits = await WithdrawalService.updateWithdrawalLimits(req.user!.userId, req.body);
+    res.json({ success: true, data: limits, message: 'Withdrawal limits updated and enforced immediately.' });
   } catch (err) {
     next(err);
   }

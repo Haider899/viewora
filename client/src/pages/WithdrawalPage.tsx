@@ -26,7 +26,7 @@ interface WithdrawalProps {
   navigate?: (route: string) => void;
 }
 
-const MIN_WITHDRAWAL_USD = 10;
+const DEFAULT_MIN_WITHDRAWAL_USD = 10;
 
 const CURRENCY_TO_COUNTRY: Record<string, string> = {
   PKR: 'Pakistan',
@@ -122,15 +122,22 @@ export const WithdrawalPage: React.FC<WithdrawalProps> = () => {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<{ amount?: string; title?: string; number?: string; bank?: string }>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [minWithdrawalUSD, setMinWithdrawalUSD] = useState<number>(DEFAULT_MIN_WITHDRAWAL_USD);
+  const [maxWithdrawalUSD, setMaxWithdrawalUSD] = useState<number>(0);
 
   const fetchWithdrawalData = async (isManual = false, isSilent = false) => {
     if (isManual) setRefreshing(true);
     else if (!isSilent) setLoading(true);
     try {
-      const [res, methodsRes] = await Promise.all([
+      const [res, methodsRes, limitsRes] = await Promise.all([
         api.getMyWithdrawals(),
         api.getPaymentMethods(),
+        api.getWithdrawalLimits().catch(() => ({ success: false, data: null })),
       ]);
+      if (limitsRes.success && limitsRes.data) {
+        setMinWithdrawalUSD(Number(limitsRes.data.minWithdrawalUSD ?? DEFAULT_MIN_WITHDRAWAL_USD));
+        setMaxWithdrawalUSD(Number(limitsRes.data.maxWithdrawalUSD ?? 0));
+      }
       if (res.success && res.data) {
         setWithdrawals(res.data);
       }
@@ -252,8 +259,10 @@ export const WithdrawalPage: React.FC<WithdrawalProps> = () => {
 
     if (isNaN(parsedAmount) || parsedAmount <= 0) {
       errs.amount = 'Enter a valid USD amount.';
-    } else if (parsedAmount < MIN_WITHDRAWAL_USD) {
-      errs.amount = `Minimum withdrawal is $${MIN_WITHDRAWAL_USD.toFixed(2)} USD.`;
+    } else if (minWithdrawalUSD > 0 && parsedAmount < minWithdrawalUSD) {
+      errs.amount = `Minimum withdrawal is $${minWithdrawalUSD.toFixed(2)} USD.`;
+    } else if (maxWithdrawalUSD > 0 && parsedAmount > maxWithdrawalUSD) {
+      errs.amount = `Maximum withdrawal per request is $${maxWithdrawalUSD.toFixed(2)} USD.`;
     } else if (Math.round(parsedAmount * 100) > availableBalanceCents) {
       errs.amount = `Exceeds available My Earnings balance (${formatUSD(availableBalanceCents)}).`;
     }
@@ -264,9 +273,13 @@ export const WithdrawalPage: React.FC<WithdrawalProps> = () => {
     if (!accountTitle.trim()) {
       errs.title = 'Enter the recipient account holder name.';
     }
-    const addrError = validatePayoutAddressClient(payoutMethod, accountNumber);
-    if (addrError) {
-      errs.number = addrError;
+    if (!accountNumber.trim()) {
+      errs.number = 'Account number or wallet address is required.';
+    } else {
+      const addrError = validatePayoutAddressClient(payoutMethod, accountNumber);
+      if (addrError) {
+        errs.number = addrError;
+      }
     }
 
     if (Object.keys(errs).length > 0) {
@@ -314,7 +327,13 @@ export const WithdrawalPage: React.FC<WithdrawalProps> = () => {
           <div>
             <h3 className="text-base font-bold text-slate-900">Request a USD Payout</h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              Minimum withdrawal: <strong className="text-slate-800">${MIN_WITHDRAWAL_USD}.00 USD</strong> from your combined My Earnings balance.
+              Minimum withdrawal: <strong className="text-slate-800">${minWithdrawalUSD.toFixed(2)} USD</strong>
+              {maxWithdrawalUSD > 0 && (
+                <>
+                  {' '}· Maximum: <strong className="text-slate-800">${maxWithdrawalUSD.toFixed(2)} USD</strong>
+                </>
+              )}{' '}
+              from your combined My Earnings balance.
             </p>
           </div>
 
@@ -345,7 +364,7 @@ export const WithdrawalPage: React.FC<WithdrawalProps> = () => {
               </span>
             </div>
             <p className="text-[11px] text-slate-500">
-              All your earnings (Video Ads, Referrals, and Bonuses) are combined here for easy withdrawal anytime once you reach ${MIN_WITHDRAWAL_USD}.00 USD.
+              All your earnings (Video Ads, Referrals, and Bonuses) are combined here for easy withdrawal anytime once you reach ${minWithdrawalUSD.toFixed(2)} USD.
             </p>
           </div>
 
@@ -481,19 +500,24 @@ export const WithdrawalPage: React.FC<WithdrawalProps> = () => {
                                 type="button"
                                 disabled={availableBalanceCents <= 0}
                                 onClick={() => {
-                                  setAmountInput((availableBalanceCents / 100).toFixed(2));
+                                  const cappedCents =
+                                    maxWithdrawalUSD > 0
+                                      ? Math.min(availableBalanceCents, Math.round(maxWithdrawalUSD * 100))
+                                      : availableBalanceCents;
+                                  setAmountInput((cappedCents / 100).toFixed(2));
                                   setFieldErrors((f) => ({ ...f, amount: undefined }));
                                 }}
                                 className="text-xs font-bold text-emerald-700 hover:underline disabled:opacity-40 cursor-pointer tabular-nums"
                               >
-                                Use max ({formatUSD(availableBalanceCents)})
+                                Use max ({formatUSD(maxWithdrawalUSD > 0 ? Math.min(availableBalanceCents, Math.round(maxWithdrawalUSD * 100)) : availableBalanceCents)})
                               </button>
                             </div>
                             <input
                               type="number"
                               step="0.01"
-                              min={MIN_WITHDRAWAL_USD}
-                              placeholder={`Minimum ${MIN_WITHDRAWAL_USD}.00`}
+                              min={minWithdrawalUSD}
+                              max={maxWithdrawalUSD > 0 ? maxWithdrawalUSD : undefined}
+                              placeholder={`Minimum ${minWithdrawalUSD.toFixed(2)}${maxWithdrawalUSD > 0 ? ` · Max ${maxWithdrawalUSD.toFixed(2)}` : ''}`}
                               value={amountInput}
                               onChange={(e) => {
                                 setAmountInput(e.target.value);
@@ -582,6 +606,7 @@ export const WithdrawalPage: React.FC<WithdrawalProps> = () => {
                             </label>
                             <input
                               type="text"
+                              required
                               placeholder={
                                 payoutMethod === 'CRYPTO_USDT'
                                   ? 'Paste your TRC-20 wallet address'
@@ -632,10 +657,10 @@ export const WithdrawalPage: React.FC<WithdrawalProps> = () => {
 
                           <button
                             type="submit"
-                            disabled={submitting || availableBalanceCents < MIN_WITHDRAWAL_USD * 100}
+                            disabled={submitting || availableBalanceCents < Math.round(minWithdrawalUSD * 100)}
                             title={
-                              availableBalanceCents < MIN_WITHDRAWAL_USD * 100
-                                ? `At least $${MIN_WITHDRAWAL_USD}.00 is required to withdraw`
+                              availableBalanceCents < Math.round(minWithdrawalUSD * 100)
+                                ? `At least $${minWithdrawalUSD.toFixed(2)} is required to withdraw`
                                 : 'Submit withdrawal request'
                             }
                             className="btn-primary w-full !h-11"
@@ -682,7 +707,7 @@ export const WithdrawalPage: React.FC<WithdrawalProps> = () => {
             <div className="py-12 px-4 text-center space-y-2">
               <div className="text-sm font-bold text-slate-900">No withdrawal requests yet</div>
               <p className="text-xs text-slate-500 max-w-xs mx-auto">
-                Once your balance reaches ${MIN_WITHDRAWAL_USD}.00 USD, select any available payout channel above to request a withdrawal.
+                Once your balance reaches ${minWithdrawalUSD.toFixed(2)} USD, select any available payout channel above to request a withdrawal.
               </p>
             </div>
           ) : (

@@ -4,6 +4,88 @@ import { NotificationService } from './notification.service.js';
 import { AccountType, Currency, EntryType, LedgerTransactionType, WithdrawalStatus } from '../types/index.js';
 
 export class WithdrawalService {
+  /** Super Admin configurable minimum & maximum withdrawal limits (USD cents) */
+  static async getWithdrawalLimits() {
+    const [minSetting, maxSetting] = await Promise.all([
+      prisma.systemSetting.findUnique({ where: { key: 'MIN_WITHDRAWAL_USD_CENTS' } }),
+      prisma.systemSetting.findUnique({ where: { key: 'MAX_WITHDRAWAL_USD_CENTS' } }),
+    ]);
+    const parsedMin = minSetting ? parseInt(minSetting.value, 10) : NaN;
+    const parsedMax = maxSetting ? parseInt(maxSetting.value, 10) : NaN;
+    const minWithdrawalCents = Number.isFinite(parsedMin) && parsedMin >= 0 ? parsedMin : 1000;
+    const maxWithdrawalCents = Number.isFinite(parsedMax) && parsedMax > 0 ? parsedMax : 0; // 0 = no maximum cap
+    return {
+      minWithdrawalCents,
+      minWithdrawalUSD: Number((minWithdrawalCents / 100).toFixed(2)),
+      maxWithdrawalCents,
+      maxWithdrawalUSD: Number((maxWithdrawalCents / 100).toFixed(2)),
+    };
+  }
+
+  static async updateWithdrawalLimits(
+    adminId: string,
+    input: { minWithdrawalUSD?: number; maxWithdrawalUSD?: number }
+  ) {
+    const current = await this.getWithdrawalLimits();
+    const minCents =
+      input.minWithdrawalUSD !== undefined && Number.isFinite(Number(input.minWithdrawalUSD))
+        ? Math.max(0, Math.round(Number(input.minWithdrawalUSD) * 100))
+        : current.minWithdrawalCents;
+    const maxCents =
+      input.maxWithdrawalUSD !== undefined && Number.isFinite(Number(input.maxWithdrawalUSD))
+        ? Math.max(0, Math.round(Number(input.maxWithdrawalUSD) * 100))
+        : current.maxWithdrawalCents;
+
+    if (maxCents > 0 && maxCents < minCents) {
+      throw {
+        statusCode: 400,
+        code: 'INVALID_LIMITS',
+        message: 'Maximum withdrawal limit must be greater than or equal to the minimum withdrawal limit (or 0 for unlimited).',
+      };
+    }
+
+    await Promise.all([
+      prisma.systemSetting.upsert({
+        where: { key: 'MIN_WITHDRAWAL_USD_CENTS' },
+        update: { value: String(minCents), updatedAt: new Date() },
+        create: {
+          key: 'MIN_WITHDRAWAL_USD_CENTS',
+          value: String(minCents),
+          description: 'Minimum withdrawal threshold in USD cents (controlled by Super Admin)',
+        },
+      }),
+      prisma.systemSetting.upsert({
+        where: { key: 'MAX_WITHDRAWAL_USD_CENTS' },
+        update: { value: String(maxCents), updatedAt: new Date() },
+        create: {
+          key: 'MAX_WITHDRAWAL_USD_CENTS',
+          value: String(maxCents),
+          description: 'Maximum withdrawal limit per request in USD cents (0 = unlimited)',
+        },
+      }),
+    ]);
+
+    await prisma.auditLog.create({
+      data: {
+        userId: adminId,
+        action: 'UPDATE_WITHDRAWAL_LIMITS',
+        resourceType: 'SystemSetting',
+        resourceId: 'WITHDRAWAL_LIMITS',
+        details: JSON.stringify({
+          minWithdrawalUSD: minCents / 100,
+          maxWithdrawalUSD: maxCents / 100,
+        }),
+      },
+    }).catch(() => {});
+
+    return {
+      minWithdrawalCents: minCents,
+      minWithdrawalUSD: Number((minCents / 100).toFixed(2)),
+      maxWithdrawalCents: maxCents,
+      maxWithdrawalUSD: Number((maxCents / 100).toFixed(2)),
+    };
+  }
+
   /** Item #4: Strict payout destination format validation per withdrawal method */
   static validatePayoutDestination(data: {
     payoutMethod: string;
@@ -13,8 +95,8 @@ export class WithdrawalService {
   }) {
     const method = (data.payoutMethod || '').toUpperCase();
     const dest = (data.accountNumber || '').trim();
-    if (!dest) {
-      throw { statusCode: 400, code: 'INVALID_ADDRESS', message: 'Payout wallet address or account number is required.' };
+    if (!dest || dest.length < 4) {
+      throw { statusCode: 400, code: 'INVALID_ADDRESS', message: 'Payout wallet address or account number is required (minimum 4 characters).' };
     }
     if (method === 'CRYPTO_USDT') {
       // Valid TRON TRC-20 address: starts with T, exactly 34 Base58 characters
@@ -79,14 +161,21 @@ export class WithdrawalService {
     sourceWallet?: 'USER_AVAILABLE' | 'USER_VIDEO_REWARDS' | 'USER_REFERRAL' | 'USER_OTHER_REWARDS' | 'COMBINED_EARNINGS';
   }) {
     const cur = Currency.USD;
-    const minSetting = await prisma.systemSetting.findUnique({ where: { key: 'MIN_WITHDRAWAL_USD_CENTS' } });
-    const minCents = minSetting && !isNaN(parseInt(minSetting.value)) ? parseInt(minSetting.value) : 1000;
+    const { minWithdrawalCents: minCents, maxWithdrawalCents: maxCents } = await this.getWithdrawalLimits();
 
-    if (data.amountCents < minCents) {
+    if (minCents > 0 && data.amountCents < minCents) {
       throw {
         statusCode: 400,
         code: 'BELOW_MINIMUM',
         message: `Minimum withdrawal amount is $${(minCents / 100).toFixed(2)} USD.`,
+      };
+    }
+
+    if (maxCents > 0 && data.amountCents > maxCents) {
+      throw {
+        statusCode: 400,
+        code: 'ABOVE_MAXIMUM',
+        message: `Maximum withdrawal amount per request is $${(maxCents / 100).toFixed(2)} USD.`,
       };
     }
 
@@ -390,34 +479,30 @@ export class WithdrawalService {
     }
 
     if (action === 'COMPLETE' || action === 'PAID') {
-      if (!payload?.payoutRef || payload.payoutRef.trim().length < 4) {
-        throw {
-          statusCode: 400,
-          code: 'PAYOUT_REF_REQUIRED',
-          message: 'An external payout confirmation reference / TxHash is strictly required to mark payout as Paid / Completed.',
-        };
-      }
-
       if (withdrawal.status === WithdrawalStatus.COMPLETED || withdrawal.status === WithdrawalStatus.PAID) {
         throw { statusCode: 400, code: 'ALREADY_COMPLETED', message: 'Payout has already been settled.' };
       }
 
-      const payoutRef = payload.payoutRef.trim();
+      // Payout reference & screenshot are OPTIONAL; if a reference IS provided, enforce uniqueness!
+      const rawRef = payload?.payoutRef ? payload.payoutRef.trim() : '';
+      const payoutRef = rawRef.length > 0 ? rawRef : null;
 
-      // Item #8: Strictly block reusing the same external payout reference across two different withdrawals!
-      const duplicatePayout = await prisma.withdrawalRequest.findFirst({
-        where: {
-          payoutRef,
-          id: { not: withdrawalId },
-        },
-        select: { id: true, status: true },
-      });
-      if (duplicatePayout) {
-        throw {
-          statusCode: 400,
-          code: 'DUPLICATE_PAYOUT_REF',
-          message: 'This external payout reference has already been used on another withdrawal. Each payout reference must be unique.',
-        };
+      if (payoutRef) {
+        // Item #8: Strictly block reusing the same external payout reference across two different withdrawals!
+        const duplicatePayout = await prisma.withdrawalRequest.findFirst({
+          where: {
+            payoutRef,
+            id: { not: withdrawalId },
+          },
+          select: { id: true, status: true },
+        });
+        if (duplicatePayout) {
+          throw {
+            statusCode: 400,
+            code: 'DUPLICATE_PAYOUT_REF',
+            message: 'This external payout reference has already been used on another withdrawal. Each payout reference must be unique.',
+          };
+        }
       }
 
       const updated = await prisma.$transaction(async (tx) => {
@@ -430,7 +515,9 @@ export class WithdrawalService {
             reference: settleRef,
             transactionType: LedgerTransactionType.WITHDRAWAL_SETTLE,
             currency: cur,
-            description: `Settled USD withdrawal payout: $${(withdrawal.amountCents / 100).toFixed(2)} USD (Ref: ${payoutRef})`,
+            description: payoutRef
+              ? `Settled USD withdrawal payout: $${(withdrawal.amountCents / 100).toFixed(2)} USD (Ref: ${payoutRef})`
+              : `Settled USD withdrawal payout: $${(withdrawal.amountCents / 100).toFixed(2)} USD`,
             postedById: adminId,
             entries: [
               {
@@ -471,7 +558,7 @@ export class WithdrawalService {
               userId: withdrawal.userId,
               amountCents: withdrawal.amountCents,
               currency: 'USD',
-              payoutRef,
+              payoutRef: payoutRef || 'N/A',
               accountTitle: withdrawal.accountTitle,
               accountNumber: withdrawal.accountNumber,
               payoutMethod: withdrawal.payoutMethod,
@@ -486,7 +573,9 @@ export class WithdrawalService {
         userId: withdrawal.userId,
         eventKey: 'withdrawalLifecycle',
         title: 'Withdrawal Paid & Completed!',
-        message: `Your payout of $${(withdrawal.amountCents / 100).toFixed(2)} USD has been completed. External Proof Ref: ${payoutRef}`,
+        message: payoutRef
+          ? `Your payout of $${(withdrawal.amountCents / 100).toFixed(2)} USD has been completed. External Proof Ref: ${payoutRef}`
+          : `Your payout of $${(withdrawal.amountCents / 100).toFixed(2)} USD has been completed.`,
         type: 'SUCCESS',
       });
 

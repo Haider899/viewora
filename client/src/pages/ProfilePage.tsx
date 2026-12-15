@@ -19,6 +19,7 @@ import {
   CheckCircle2,
   Settings,
   Users,
+  KeyRound,
 } from 'lucide-react';
 
 interface ProfilePageProps {
@@ -40,6 +41,44 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   const [saving, setSaving] = useState(false);
   const [nameError, setNameError] = useState<string | null>(null);
   const [copiedField, setCopiedField] = useState<'id' | 'ref' | null>(null);
+
+  // Change My Password directly inside Profile (available to every member!)
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [savingPassword, setSavingPassword] = useState(false);
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPasswordError(null);
+    if (!currentPassword) {
+      setPasswordError('Enter your current password.');
+      return;
+    }
+    if (newPassword.length < 8) {
+      setPasswordError('New password must be at least 8 characters.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPasswordError('New password and confirmation do not match.');
+      return;
+    }
+    setSavingPassword(true);
+    try {
+      const res = await api.changePassword({ currentPassword, newPassword });
+      if (res.success) {
+        setCurrentPassword('');
+        setNewPassword('');
+        setConfirmPassword('');
+        showToast('Your password has been updated.', 'success');
+      } else {
+        setPasswordError(res.error?.message || 'Unable to change password.');
+      }
+    } finally {
+      setSavingPassword(false);
+    }
+  };
 
   useEffect(() => {
     setFullName(user?.fullName || '');
@@ -310,6 +349,75 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Change My Password Card right inside Profile */}
+      <form onSubmit={handleChangePassword} noValidate className="card-white p-6 space-y-4">
+        <div className="pb-3 border-b border-slate-100 flex items-center gap-2.5">
+          <div className="w-9 h-9 rounded-xl bg-orange-50 border border-orange-200 text-orange-600 flex items-center justify-center shrink-0">
+            <KeyRound className="w-4 h-4" />
+          </div>
+          <div>
+            <h3 className="text-base font-bold text-slate-900">Change My Password</h3>
+            <p className="text-xs text-slate-500">Update your account password anytime.</p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div>
+            <label className="block text-xs font-bold text-slate-700 mb-1.5">Current Password</label>
+            <input
+              type="password"
+              value={currentPassword}
+              onChange={(e) => {
+                setCurrentPassword(e.target.value);
+                setPasswordError(null);
+              }}
+              placeholder="Current password"
+              className="w-full h-10 px-3.5 rounded-[10px] bg-slate-50 border border-slate-200 text-sm text-slate-900 focus:border-emerald-500"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-bold text-slate-700 mb-1.5">New Password (min 8 chars)</label>
+            <input
+              type="password"
+              value={newPassword}
+              onChange={(e) => {
+                setNewPassword(e.target.value);
+                setPasswordError(null);
+              }}
+              placeholder="New strong password"
+              className="w-full h-10 px-3.5 rounded-[10px] bg-slate-50 border border-slate-200 text-sm text-slate-900 focus:border-emerald-500"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-bold text-slate-700 mb-1.5">Confirm New Password</label>
+            <input
+              type="password"
+              value={confirmPassword}
+              onChange={(e) => {
+                setConfirmPassword(e.target.value);
+                setPasswordError(null);
+              }}
+              placeholder="Re-enter new password"
+              className="w-full h-10 px-3.5 rounded-[10px] bg-slate-50 border border-slate-200 text-sm text-slate-900 focus:border-emerald-500"
+            />
+          </div>
+        </div>
+
+        {passwordError && (
+          <p className="text-xs text-rose-600 flex items-center gap-1.5">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{passwordError}</span>
+          </p>
+        )}
+
+        <div>
+          <button type="submit" disabled={savingPassword} className="btn-primary">
+            <Save className="w-4 h-4" />
+            <span>{savingPassword ? 'Updating Password…' : 'Update Password'}</span>
+          </button>
+        </div>
+      </form>
     </div>
   );
 };

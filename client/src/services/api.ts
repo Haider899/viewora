@@ -141,7 +141,30 @@ class ApiClient {
       halalSectionBody?: string;
       rewardCycleText?: string;
       hideVideoCardRewards?: boolean;
+      hideUnlockedVideoRewards?: boolean;
+      hideLockedVideoRewards?: boolean;
     }>('/theme-config');
+  }
+
+  async getWithdrawalLimits() {
+    return this.request<{
+      minWithdrawalCents: number;
+      minWithdrawalUSD: number;
+      maxWithdrawalCents: number;
+      maxWithdrawalUSD: number;
+    }>('/withdrawals/limits');
+  }
+
+  async updateAdminWithdrawalLimits(data: { minWithdrawalUSD: number; maxWithdrawalUSD: number }) {
+    return this.request<{
+      minWithdrawalCents: number;
+      minWithdrawalUSD: number;
+      maxWithdrawalCents: number;
+      maxWithdrawalUSD: number;
+    }>('/admin/withdrawal-limits', {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    });
   }
 
   async getCurrencyRates() {

@@ -1426,11 +1426,17 @@ export const AdminReferralsConfigTab: React.FC<ExtraTabProps> = ({ onSuccess, on
    ========================================================================= */
 export const AdminBonusesConfigTab: React.FC<ExtraTabProps> = ({ onSuccess, onError }) => {
   const { user } = useAuth();
+  const { refreshThemeConfig } = useTheme();
   const isSuperAdmin = user?.role === 'SUPER_ADMIN';
 
   const [packages, setPackages] = useState<any[]>([]);
   const [videos, setVideos] = useState<any[]>([]);
   const [matrix, setMatrix] = useState<Record<string, Record<string, number>>>({});
+  const [dailyBonusMap, setDailyBonusMap] = useState<Record<string, number>>({});
+  const [cardDisplayCms, setCardDisplayCms] = useState<any>({});
+  const [hideUnlockedCards, setHideUnlockedCards] = useState<boolean>(false);
+  const [hideLockedCards, setHideLockedCards] = useState<boolean>(false);
+  const [savingCardDisplay, setSavingCardDisplay] = useState<boolean>(false);
   const [settings, setSettings] = useState<any>({
     videoBonus: { enabled: true, defaultRewardCents: 50, globalPercent: 100 },
     referralBonus: { enabled: true, rewardPoolUSD: 50000, eligibility: 'First qualifying USD package purchase only' },
@@ -1443,11 +1449,22 @@ export const AdminBonusesConfigTab: React.FC<ExtraTabProps> = ({ onSuccess, onEr
   const loadAll = async () => {
     setLoading(true);
     try {
-      const [sRes, pRes, vRes] = await Promise.all([
+      const [sRes, pRes, vRes, cmsRes] = await Promise.all([
         api.getBonusSettings(),
         api.adminGetPackages(),
         api.adminGetVideos(),
+        api.getLandingContent().catch(() => ({ success: false, data: null })),
       ]);
+      if (cmsRes.success && cmsRes.data) {
+        setCardDisplayCms(cmsRes.data);
+        const legacyHide = Boolean(cmsRes.data.hideVideoCardRewards);
+        setHideUnlockedCards(
+          cmsRes.data.hideUnlockedVideoRewards !== undefined ? Boolean(cmsRes.data.hideUnlockedVideoRewards) : legacyHide
+        );
+        setHideLockedCards(
+          cmsRes.data.hideLockedVideoRewards !== undefined ? Boolean(cmsRes.data.hideLockedVideoRewards) : legacyHide
+        );
+      }
       if (sRes.success && sRes.data) {
         setSettings((prev: any) => ({
           ...prev,
@@ -1461,7 +1478,9 @@ export const AdminBonusesConfigTab: React.FC<ExtraTabProps> = ({ onSuccess, onEr
       setVideos(vidList);
 
       const initialMatrix: Record<string, Record<string, number>> = {};
+      const initialDaily: Record<string, number> = {};
       for (const pkg of pkgList) {
+        initialDaily[pkg.id] = Number(pkg.dailyBonusPercent || 0);
         let parsed: Record<string, number> = {};
         if (pkg.videoRewardPercentsMap && typeof pkg.videoRewardPercentsMap === 'object') {
           parsed = { ...pkg.videoRewardPercentsMap };
@@ -1473,8 +1492,34 @@ export const AdminBonusesConfigTab: React.FC<ExtraTabProps> = ({ onSuccess, onEr
         initialMatrix[pkg.id] = parsed;
       }
       setMatrix(initialMatrix);
+      setDailyBonusMap(initialDaily);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleToggleCardRewardVisibility = async (nextHideUnlocked: boolean, nextHideLocked: boolean) => {
+    if (!isSuperAdmin) return;
+    setSavingCardDisplay(true);
+    try {
+      const nextCms = {
+        ...cardDisplayCms,
+        hideUnlockedVideoRewards: nextHideUnlocked,
+        hideLockedVideoRewards: nextHideLocked,
+        hideVideoCardRewards: nextHideUnlocked && nextHideLocked,
+      };
+      const res = await api.adminUpdateLandingContent(nextCms);
+      if (res.success) {
+        setCardDisplayCms(nextCms);
+        setHideUnlockedCards(nextHideUnlocked);
+        setHideLockedCards(nextHideLocked);
+        await refreshThemeConfig();
+        onSuccess('Video card dollar display settings updated live!');
+      } else {
+        onError(res.error?.message || 'Failed to update video card display setting.');
+      }
+    } finally {
+      setSavingCardDisplay(false);
     }
   };
 
@@ -1490,8 +1535,19 @@ export const AdminBonusesConfigTab: React.FC<ExtraTabProps> = ({ onSuccess, onEr
     setSavingMatrix(true);
     try {
       const res = await api.adminUpdatePackageRewardMatrix(matrix);
+      // Also persist any inline Daily Bonus % changes edited right in the matrix table!
+      const dailyUpdates = packages
+        .filter((pkg) => Number(dailyBonusMap[pkg.id] ?? 0) !== Number(pkg.dailyBonusPercent ?? 0))
+        .map((pkg) =>
+          api.adminUpdatePackage(pkg.id, {
+            dailyBonusPercent: Math.max(0, Math.min(100, Number(dailyBonusMap[pkg.id] ?? 0))),
+          })
+        );
+      if (dailyUpdates.length > 0) {
+        await Promise.all(dailyUpdates);
+      }
       if (res.success) {
-        onSuccess('Per-plan, per-video reward percentage matrix saved!');
+        onSuccess('Per-plan video reward matrix & daily bonus percentages saved!');
         loadAll();
       } else {
         onError(res.error?.message || 'Failed to save reward matrix.');
@@ -1571,6 +1627,62 @@ export const AdminBonusesConfigTab: React.FC<ExtraTabProps> = ({ onSuccess, onEr
         </div>
       </div>
 
+      {/* Instant One-Click Video Card Dollar Display Controls (Super Admin) */}
+      {isSuperAdmin && (
+        <div className="p-4 sm:p-5 rounded-2xl bg-white border border-slate-200 space-y-3">
+          <div>
+            <h3 className="text-sm font-extrabold text-slate-900">
+              Show / Hide Dollar Amounts on Member Video Cards
+            </h3>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              Only controls whether dollar badges are visible on member video cards — members still earn the exact configured reward when they watch ads.
+            </p>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-3">
+              <div>
+                <div className="font-bold text-slate-900">Unlocked Video Cards (+$X)</div>
+                <div className="text-[11px] text-slate-500">
+                  Show or hide the orange dollar badge on unlocked ads.
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={savingCardDisplay}
+                onClick={() => handleToggleCardRewardVisibility(!hideUnlockedCards, hideLockedCards)}
+                className={`px-3.5 py-1.5 rounded-full text-[11px] font-extrabold border shrink-0 cursor-pointer transition-colors ${
+                  !hideUnlockedCards
+                    ? 'bg-emerald-600 text-white border-emerald-600'
+                    : 'bg-white text-slate-600 border-slate-300'
+                }`}
+              >
+                {!hideUnlockedCards ? 'SHOWN' : 'HIDDEN'}
+              </button>
+            </div>
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-3">
+              <div>
+                <div className="font-bold text-slate-900">Locked Video Cards (Reward: $X / ad)</div>
+                <div className="text-[11px] text-slate-500">
+                  Show or hide per-ad dollar amounts on locked upgrade cards.
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={savingCardDisplay}
+                onClick={() => handleToggleCardRewardVisibility(hideUnlockedCards, !hideLockedCards)}
+                className={`px-3.5 py-1.5 rounded-full text-[11px] font-extrabold border shrink-0 cursor-pointer transition-colors ${
+                  !hideLockedCards
+                    ? 'bg-emerald-600 text-white border-emerald-600'
+                    : 'bg-white text-slate-600 border-slate-300'
+                }`}
+              >
+                {!hideLockedCards ? 'SHOWN' : 'HIDDEN'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Item #6: ONE Simple Per-Plan, Per-Video % of Package Price Matrix (Super Admin Only!) */}
       <div className="p-5 rounded-2xl bg-white border border-slate-200 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1622,14 +1734,30 @@ export const AdminBonusesConfigTab: React.FC<ExtraTabProps> = ({ onSuccess, onEr
                           ${pkgPriceUSD.toLocaleString('en-US', { minimumFractionDigits: 2 })} · {pkg.videoLimit} ads/day
                         </div>
                       </td>
-                      <td className="py-3 px-3 whitespace-nowrap">
-                        {Number(pkg.dailyBonusPercent || 0) > 0 ? (
-                          <span className="text-[11px] font-bold px-2 py-0.5 rounded-full border status-success-pill tabular-nums">
-                            {Number(pkg.dailyBonusPercent).toFixed(2)}%/day
+                      <td className="py-2.5 px-3 whitespace-nowrap">
+                        <div className="flex flex-col items-start gap-0.5">
+                          <div className="flex items-center gap-1">
+                            <input
+                              type="number"
+                              min="0"
+                              max="100"
+                              step="0.05"
+                              disabled={!isSuperAdmin}
+                              value={dailyBonusMap[pkg.id] ?? 0}
+                              onChange={(e) => {
+                                const v = Math.max(0, Math.min(100, parseFloat(e.target.value) || 0));
+                                setDailyBonusMap((prev) => ({ ...prev, [pkg.id]: v }));
+                              }}
+                              className="w-16 px-1.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-center font-mono font-bold text-xs disabled:opacity-60"
+                            />
+                            <span className="text-[10px] font-bold text-slate-400">%/day</span>
+                          </div>
+                          <span className="text-[10px] font-mono font-bold text-emerald-700 tabular-nums">
+                            {Number(dailyBonusMap[pkg.id] ?? 0) > 0
+                              ? `$${((pkgPriceUSD * Number(dailyBonusMap[pkg.id] ?? 0)) / 100).toFixed(2)}/day`
+                              : 'off'}
                           </span>
-                        ) : (
-                          <span className="text-[11px] text-slate-400">0%</span>
-                        )}
+                        </div>
                       </td>
                       {videos.map((v) => {
                         const pctVal = rowMap[v.id] ?? '';

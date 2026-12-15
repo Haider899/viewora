@@ -57,6 +57,7 @@ import {
   FileBarChart,
   Gift,
   KeyRound,
+  Menu,
 } from 'lucide-react';
 import { extractYouTubeId, getYouTubeEmbedUrl, getYouTubeThumbnail } from '../utils/youtube.js';
 import {
@@ -121,11 +122,20 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
   >(isSupportAgentOnly ? 'support' : 'kpis');
 
   // Items #16 & #19: Strict role-based tab whitelist — closes every shortcut & fallback!
+  // Every staff role (SUPER_ADMIN, ADMIN, SUPPORT_AGENT) can access 'my_password' to change their own password.
   const allowedTabs: string[] = isSupportAgentOnly
-    ? ['support']
+    ? ['support', 'my_password']
     : isSuperAdmin
     ? ['kpis', 'deposits', 'withdrawals', 'users', 'wallets', 'gateways', 'packages', 'referrals', 'bonuses', 'videos', 'documents', 'support', 'popups', 'reports', 'settings', 'my_password']
     : ['kpis', 'deposits', 'withdrawals', 'users', 'support', 'my_password'];
+
+  // Mobile-friendly Admin navigation drawer state
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+
+  // Super Admin Withdrawal Limits Control (Min & Max USD — enforced on backend & member Withdrawal page!)
+  const [minWithdrawalLimitInput, setMinWithdrawalLimitInput] = useState<string>('10');
+  const [maxWithdrawalLimitInput, setMaxWithdrawalLimitInput] = useState<string>('0');
+  const [savingWithdrawalLimits, setSavingWithdrawalLimits] = useState(false);
 
   // Item #18: Fixed Exchange Rates Editor State (Super Admin)
   const [currencyRates, setCurrencyRates] = useState<Record<string, number>>({
@@ -483,7 +493,14 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
   const loadWithdrawals = async () => {
     setLoadingWithdrawals(true);
     try {
-      const res = await api.getAdminWithdrawals();
+      const [res, limRes] = await Promise.all([
+        api.getAdminWithdrawals(),
+        api.getWithdrawalLimits().catch(() => ({ success: false, data: null })),
+      ]);
+      if (limRes.success && limRes.data) {
+        setMinWithdrawalLimitInput(String(limRes.data.minWithdrawalUSD ?? 10));
+        setMaxWithdrawalLimitInput(String(limRes.data.maxWithdrawalUSD ?? 0));
+      }
       if (res.success && res.data) {
         setPendingWithdrawals(res.data);
         const pending = res.data.filter((w: any) => w.status === 'PENDING').length;
@@ -493,6 +510,48 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
       console.error(err);
     } finally {
       setLoadingWithdrawals(false);
+    }
+  };
+
+  const handleSaveWithdrawalLimits = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const minVal = parseFloat(minWithdrawalLimitInput);
+    const maxVal = parseFloat(maxWithdrawalLimitInput || '0');
+    if (!Number.isFinite(minVal) || minVal < 0) {
+      setActionError('Enter a valid minimum withdrawal amount in USD.');
+      return;
+    }
+    if (!Number.isFinite(maxVal) || maxVal < 0) {
+      setActionError('Enter a valid maximum withdrawal amount (0 = unlimited).');
+      return;
+    }
+    if (maxVal > 0 && maxVal < minVal) {
+      setActionError('Maximum withdrawal limit must be greater than or equal to the minimum limit (or 0 for unlimited).');
+      return;
+    }
+    setSavingWithdrawalLimits(true);
+    setActionSuccess(null);
+    setActionError(null);
+    try {
+      const res = await api.updateAdminWithdrawalLimits({
+        minWithdrawalUSD: minVal,
+        maxWithdrawalUSD: maxVal,
+      });
+      if (res.success && res.data) {
+        setMinWithdrawalLimitInput(String(res.data.minWithdrawalUSD));
+        setMaxWithdrawalLimitInput(String(res.data.maxWithdrawalUSD));
+        setActionSuccess(
+          `Withdrawal limits saved: Min $${res.data.minWithdrawalUSD.toFixed(2)} USD${
+            res.data.maxWithdrawalUSD > 0 ? ` · Max $${res.data.maxWithdrawalUSD.toFixed(2)} USD` : ' · Max Unlimited'
+          }. Enforced live immediately.`
+        );
+      } else {
+        setActionError(res.error?.message || 'Failed to update withdrawal limits.');
+      }
+    } catch {
+      setActionError('Error saving withdrawal limits.');
+    } finally {
+      setSavingWithdrawalLimits(false);
     }
   };
 
@@ -1746,17 +1805,18 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
   };
 
   const handleConfirmCompleteWithdrawal = async () => {
-    if (!completeModal || !payoutRefInput.trim()) return;
+    if (!completeModal) return;
     setActionSuccess(null);
     setActionError(null);
 
     try {
+      const trimmedRef = payoutRefInput.trim();
       const res = await api.reviewWithdrawal(completeModal, 'COMPLETE', {
-        payoutRef: payoutRefInput.trim(),
+        payoutRef: trimmedRef || undefined,
         payoutProofUrl: payoutProofUrl || undefined,
       });
       if (res.success) {
-        setActionSuccess('Withdrawal marked as completed with confirmed external payout reference & proof.');
+        setActionSuccess('Withdrawal marked as completed successfully.');
         loadWithdrawals();
         loadIpGroups(userSearch);
         refreshNotificationBadges();
@@ -2040,20 +2100,20 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
         { id: 'popups', label: 'Live Popups', icon: <Sparkles className="w-4 h-4" /> },
         { id: 'reports', label: 'Reports & Audit', icon: <FileBarChart className="w-4 h-4" /> },
         { id: 'settings', label: 'Settings & CMS', icon: <Settings className="w-4 h-4" /> },
+        { id: 'my_password', label: 'My Password', icon: <KeyRound className="w-4 h-4" /> },
       ],
     },
   ];
 
   // Retest Item #7: Strict 3-role sidebar visibility — ONLY show sections this role can actually use!
-  // - SUPER_ADMIN: full access (all sections)
-  // - ADMIN: Dashboard & KPIs, Deposits, Withdrawals, Users, Live Support
-  // - SUPPORT_AGENT: Live Support ONLY
+  // Every staff role includes My Password so Super Admin, Admin & Support Agent can all change their own password.
   const adminNavGroups: typeof allAdminNavGroups = isSupportAgentOnly
     ? [
         {
           label: 'Support Desk',
           items: [
             { id: 'support' as const, label: 'Live Support', icon: <MessageSquare className="w-4 h-4" />, badge: waitingSupportCount },
+            { id: 'my_password' as const, label: 'My Password', icon: <KeyRound className="w-4 h-4" /> },
           ],
         },
       ]
@@ -2089,7 +2149,100 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
   const activeAdminItem = adminNavGroups.flatMap((g) => g.items).find((i) => i.id === activeTab);
 
   return (
-    <div className="min-h-screen bg-slate-50 flex font-sans text-slate-900">
+    <div className="min-h-screen w-full max-w-[100vw] overflow-x-clip bg-slate-50 flex font-sans text-slate-900">
+      {/* MOBILE SLIDE-OVER NAVIGATION DRAWER (Fixes mobile menu scrolling & touch accessibility!) */}
+      {mobileDrawerOpen && (
+        <div
+          className="fixed inset-0 z-50 md:hidden flex"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div
+            className="fixed inset-0 bg-slate-950/50 backdrop-blur-[1px]"
+            onClick={() => setMobileDrawerOpen(false)}
+          />
+          <div className="relative z-10 w-[280px] max-w-[85vw] bg-white h-full shadow-2xl flex flex-col">
+            <div className="h-[60px] px-4 border-b border-slate-100 flex items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-8 h-8 rounded-xl bg-slate-900 flex items-center justify-center shrink-0">
+                  <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                </div>
+                <div className="min-w-0 leading-tight">
+                  <div className="text-sm font-extrabold text-slate-900 truncate">
+                    U-<span className="text-emerald-600">Ads</span> Admin
+                  </div>
+                  <div className="text-[10px] font-bold uppercase text-slate-400 truncate">
+                    {(user?.role || 'ADMIN').replace(/_/g, ' ')}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileDrawerOpen(false)}
+                className="p-2 rounded-xl text-slate-500 hover:bg-slate-100 cursor-pointer"
+                aria-label="Close menu"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <nav className="flex-1 overflow-y-auto py-4 px-3 space-y-5">
+              {adminNavGroups.map((group) => (
+                <div key={group.label} className="space-y-1">
+                  <div className="px-3 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    {group.label}
+                  </div>
+                  {group.items.map((item) => {
+                    const isActive = activeTab === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          setActiveTab(item.id);
+                          setMobileDrawerOpen(false);
+                        }}
+                        className={`w-full flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                          isActive
+                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                            : 'text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2.5 min-w-0">
+                          <span className={isActive ? 'text-emerald-600' : 'text-slate-400'}>
+                            {item.icon}
+                          </span>
+                          <span className="truncate">{item.label}</span>
+                        </span>
+                        {item.badge && item.badge > 0 ? (
+                          <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-rose-600 text-white text-[10px] font-extrabold flex items-center justify-center tabular-nums">
+                            {item.badge}
+                          </span>
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
+            </nav>
+
+            <div className="p-3 border-t border-slate-100 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileDrawerOpen(false);
+                  logout();
+                }}
+                className="w-full py-2.5 px-3 rounded-xl text-xs font-bold text-rose-600 bg-rose-50 hover:bg-rose-100 flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <LogOut className="w-4 h-4" />
+                <span>Sign Out</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* GROUPED LEFT SIDEBAR (Admin Appendix — replaces 16-item scrolling pill row) */}
       <aside className="hidden md:flex flex-col w-[72px] xl:w-[244px] shrink-0 bg-white border-r border-slate-200/90 sticky top-0 h-screen z-30">
         <div className="h-[60px] px-4 xl:px-5 border-b border-slate-100 flex items-center justify-center xl:justify-start gap-2.5 shrink-0">
@@ -2161,12 +2314,20 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
       </aside>
 
       {/* RIGHT WORKSPACE COLUMN */}
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 w-full">
         {/* Slim Admin Top Bar */}
-        <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200/90">
-          <div className="h-[60px] px-4 sm:px-6 flex items-center justify-between gap-3">
-            <div className="min-w-0">
-              <h1 className="text-base sm:text-lg font-extrabold text-slate-900 truncate">
+        <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200/90 w-full">
+          <div className="h-[60px] px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-3">
+            <div className="flex items-center gap-2 min-w-0">
+              <button
+                type="button"
+                onClick={() => setMobileDrawerOpen(true)}
+                aria-label="Open Admin Menu"
+                className="md:hidden h-9 w-9 rounded-[10px] bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 flex items-center justify-center shrink-0 cursor-pointer"
+              >
+                <Menu className="w-5 h-5" />
+              </button>
+              <h1 className="text-sm sm:text-lg font-extrabold text-slate-900 truncate">
                 {activeAdminItem?.label || 'Admin Console'}
               </h1>
             </div>
@@ -2221,17 +2382,20 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
             </div>
           </div>
 
-          {/* Mobile-only compact tab strip */}
-          <div className="md:hidden px-3 py-2 border-t border-slate-100 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+          {/* Mobile-only compact horizontal quick-tab strip (smooth touch-pan-x scrolling + Drawer button above!) */}
+          <div
+            className="md:hidden w-full px-3 py-2 border-t border-slate-100 flex items-center gap-1.5 overflow-x-auto touch-pan-x"
+            style={{ WebkitOverflowScrolling: 'touch' }}
+          >
             {adminNavGroups.flatMap((g) => g.items).map((item) => (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${
+                className={`px-3 py-2 rounded-lg text-xs font-bold whitespace-nowrap shrink-0 flex items-center gap-1.5 cursor-pointer ${
                   activeTab === item.id
                     ? 'bg-emerald-600 text-white'
-                    : 'bg-slate-100 text-slate-600'
+                    : 'bg-slate-100 text-slate-700'
                 }`}
               >
                 {item.label}
@@ -2246,7 +2410,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
         </header>
 
         {/* Main Admin View Content */}
-        <main className="flex-1 max-w-[1280px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6 animate-page-in">
+        <main className="flex-1 min-w-0 max-w-[1280px] w-full mx-auto px-3 sm:px-6 lg:px-8 py-5 sm:py-6 space-y-6 animate-page-in">
           {/* Actionable Pending Queues Strip on Dashboard Overview */}
           {activeTab === 'kpis' && (
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -2813,6 +2977,59 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
 
         {/* TAB 3: WITHDRAWAL SETTLEMENT QUEUE */}
         {activeTab === 'withdrawals' && (
+          <div className="space-y-5">
+            {/* Super Admin Direct Withdrawal Limit Control (Min & Max USD — enforced live immediately!) */}
+            {isSuperAdmin && (
+              <form
+                onSubmit={handleSaveWithdrawalLimits}
+                className="p-5 sm:p-6 rounded-3xl bg-white border border-slate-200/90 shadow-xs space-y-4"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
+                      <DollarSign className="w-4 h-4 text-emerald-600" />
+                      Withdrawal Limits Control (Super Admin Only)
+                    </h3>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      Changes take effect immediately on the member Withdrawal page and backend validation. Set Maximum to 0 for unlimited.
+                    </p>
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={savingWithdrawalLimits}
+                    className="btn-primary !h-9"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    <span>{savingWithdrawalLimits ? 'Saving…' : 'Save Withdrawal Limits'}</span>
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-1">
+                    <label className="block font-bold text-slate-700">Minimum Withdrawal ($ USD)</label>
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="0"
+                      value={minWithdrawalLimitInput}
+                      onChange={(e) => setMinWithdrawalLimitInput(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl bg-white border border-slate-300 font-mono font-bold text-slate-900 text-xs"
+                    />
+                  </div>
+                  <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-1">
+                    <label className="block font-bold text-slate-700">Maximum Withdrawal per Request ($ USD · 0 = Unlimited)</label>
+                    <input
+                      type="number"
+                      step="1"
+                      min="0"
+                      value={maxWithdrawalLimitInput}
+                      onChange={(e) => setMaxWithdrawalLimitInput(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl bg-white border border-slate-300 font-mono font-bold text-slate-900 text-xs"
+                    />
+                  </div>
+                </div>
+              </form>
+            )}
+
           <div className="rounded-3xl bg-white border border-slate-200/90 shadow-xs overflow-hidden space-y-4">
             <div className="p-6 pb-3 flex flex-wrap items-center justify-between gap-3 border-b border-slate-100">
               <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
@@ -2982,7 +3199,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                           {(w.status === 'COMPLETED' || w.status === 'PAID') && (
                             <div className="inline-flex items-center gap-2 ml-2">
                               <span className="text-[10px] font-mono text-emerald-700 font-semibold">
-                                Tx: {w.payoutRef}
+                                {w.payoutRef ? `Tx: ${w.payoutRef}` : 'Settled'}
                               </span>
                               {w.payoutProofUrl && (
                                 <button
@@ -3004,6 +3221,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
               </div>
             );
             })()}
+          </div>
           </div>
         )}
         {activeTab === 'users' && (
@@ -6425,21 +6643,21 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
         </div>
       )}
 
-      {/* COMPLETE WITHDRAWAL MODAL */}
+      {/* COMPLETE WITHDRAWAL MODAL (Reference/Note & Screenshot are BOTH Optional!) */}
       {completeModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs">
-          <div className="w-full max-w-md rounded-3xl bg-white border border-slate-200 p-8 space-y-5 shadow-2xl">
-            <h3 className="text-lg font-bold text-slate-900">Settle Payout with External Ref &amp; Proof</h3>
+          <div className="w-full max-w-md rounded-3xl bg-white border border-slate-200 p-6 sm:p-8 space-y-5 shadow-2xl">
+            <h3 className="text-lg font-bold text-slate-900">Complete &amp; Settle Withdrawal</h3>
             <p className="text-xs text-slate-500">
-              Enter the authentic bank transfer reference or blockchain TxHash and attach the payout confirmation screenshot before finalizing settlement.
+              Payout reference / note and confirmation screenshot are both optional. You can settle directly or attach details for your records.
             </p>
             <div className="space-y-1.5">
               <label className="text-xs font-bold text-slate-700">
-                External Payout Reference / TxHash <span className="text-rose-500">*</span>
+                External Payout Reference / Note <span className="font-normal text-slate-400">(Optional)</span>
               </label>
               <input
                 type="text"
-                placeholder="e.g. 129038472918 or 0x48f93... or Wire Ref"
+                placeholder="Optional — e.g. TxHash, bank ref, or note"
                 value={payoutRefInput}
                 onChange={(e) => setPayoutRefInput(e.target.value)}
                 className="w-full bg-slate-50 border border-slate-300 rounded-xl p-3 text-xs text-slate-900 font-mono focus:outline-none focus:border-purple-500"
@@ -6447,11 +6665,11 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
             </div>
             <div className="space-y-1.5">
               <label className="text-xs font-bold text-slate-700">
-                Payout Confirmation Receipt / Screenshot (Audit Proof)
+                Payout Confirmation Receipt / Screenshot <span className="font-normal text-slate-400">(Optional)</span>
               </label>
               <label className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-slate-50 border border-dashed border-slate-300 hover:border-emerald-500 cursor-pointer text-xs text-slate-600">
                 <span className="truncate font-semibold">
-                  {payoutProofName || 'Upload payout receipt image (PNG/JPG, max 5 MB)'}
+                  {payoutProofName || 'Upload payout receipt image (Optional, max 5 MB)'}
                 </span>
                 <Upload className="w-4 h-4 text-slate-400 shrink-0" />
                 <input
@@ -6491,8 +6709,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
               </button>
               <button
                 onClick={handleConfirmCompleteWithdrawal}
-                disabled={!payoutRefInput.trim()}
-                className="flex-1 py-2.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white cursor-pointer"
+                className="flex-1 py-2.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer"
               >
                 Settle &amp; Close
               </button>

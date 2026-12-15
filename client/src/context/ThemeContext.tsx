@@ -21,6 +21,8 @@ interface ThemeContextValue {
   halalSectionBody: string;
   rewardCycleText: string;
   hideVideoCardRewards: boolean;
+  hideUnlockedVideoRewards: boolean;
+  hideLockedVideoRewards: boolean;
   setMemberTheme: (next: WebsiteTheme) => Promise<void>;
   refreshThemeConfig: () => Promise<void>;
 }
@@ -48,6 +50,8 @@ const ThemeContext = createContext<ThemeContextValue>({
   halalSectionBody: DEFAULT_HALAL_BODY,
   rewardCycleText: 'Rewards run on an 8 PM to 8 PM cycle',
   hideVideoCardRewards: false,
+  hideUnlockedVideoRewards: false,
+  hideLockedVideoRewards: false,
   setMemberTheme: async () => {},
   refreshThemeConfig: async () => {},
 });
@@ -79,6 +83,8 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [halalSectionBody, setHalalSectionBody] = useState<string>(DEFAULT_HALAL_BODY);
   const [rewardCycleText, setRewardCycleText] = useState<string>('Rewards run on an 8 PM to 8 PM cycle');
   const [hideVideoCardRewards, setHideVideoCardRewards] = useState<boolean>(false);
+  const [hideUnlockedVideoRewards, setHideUnlockedVideoRewards] = useState<boolean>(false);
+  const [hideLockedVideoRewards, setHideLockedVideoRewards] = useState<boolean>(false);
   const [localChoice, setLocalChoice] = useState<WebsiteTheme | null>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
@@ -107,7 +113,14 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         if (res.data.halalSectionTitle) setHalalSectionTitle(res.data.halalSectionTitle);
         if (res.data.halalSectionBody) setHalalSectionBody(res.data.halalSectionBody);
         if (res.data.rewardCycleText) setRewardCycleText(res.data.rewardCycleText);
-        setHideVideoCardRewards(Boolean(res.data.hideVideoCardRewards));
+        const legacyHide = Boolean(res.data.hideVideoCardRewards);
+        setHideVideoCardRewards(legacyHide);
+        setHideUnlockedVideoRewards(
+          res.data.hideUnlockedVideoRewards !== undefined ? Boolean(res.data.hideUnlockedVideoRewards) : legacyHide
+        );
+        setHideLockedVideoRewards(
+          res.data.hideLockedVideoRewards !== undefined ? Boolean(res.data.hideLockedVideoRewards) : legacyHide
+        );
       }
     } catch {
       // silent fallback
@@ -175,6 +188,8 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         halalSectionBody,
         rewardCycleText,
         hideVideoCardRewards,
+        hideUnlockedVideoRewards,
+        hideLockedVideoRewards,
         setMemberTheme,
         refreshThemeConfig,
       }}

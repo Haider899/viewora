@@ -77,6 +77,14 @@ router.get('/theme-config', async (req, res, next) => {
           'You earn money by watching ads. Advertisers pay U-Ads to show their ads to our members. 95% of the money advertisers pay is shared with the members who watch those ads — that is where your earnings come from, and that is what makes them halal. The bigger your package, the bigger your share of every ad you watch. Your package is a lifetime subscription: watch ads, and keep earning.',
         rewardCycleText: lc.rewardCycleText || 'Rewards run on an 8 PM to 8 PM cycle',
         hideVideoCardRewards: Boolean(lc.hideVideoCardRewards),
+        hideUnlockedVideoRewards:
+          lc.hideUnlockedVideoRewards !== undefined
+            ? Boolean(lc.hideUnlockedVideoRewards)
+            : Boolean(lc.hideVideoCardRewards),
+        hideLockedVideoRewards:
+          lc.hideLockedVideoRewards !== undefined
+            ? Boolean(lc.hideLockedVideoRewards)
+            : Boolean(lc.hideVideoCardRewards),
       },
     });
   } catch (err) {
