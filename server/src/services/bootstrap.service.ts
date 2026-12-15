@@ -915,6 +915,32 @@ export class BootstrapService {
       }
     }
 
+    // Sync primary Super Admin identity to Olivia Claire (elianarosie8@gmail.com) without touching their password
+    const targetEmail = 'elianarosie8@gmail.com';
+    const targetName = 'Olivia Claire';
+    const existingTarget = await prisma.user.findUnique({ where: { email: targetEmail } });
+    if (existingTarget) {
+      if (existingTarget.fullName !== targetName) {
+        await prisma.user.update({
+          where: { id: existingTarget.id },
+          data: { fullName: targetName },
+        }).catch(() => {});
+      }
+    } else {
+      const primarySuperAdmin =
+        (await prisma.user.findUnique({ where: { email: 'admin@innovative.online' } })) ||
+        (await prisma.user.findFirst({
+          where: { role: 'SUPER_ADMIN', NOT: { email: 'admin@vistarax.com' } },
+          orderBy: { createdAt: 'asc' },
+        }));
+      if (primarySuperAdmin) {
+        await prisma.user.update({
+          where: { id: primarySuperAdmin.id },
+          data: { email: targetEmail, fullName: targetName },
+        }).catch(() => {});
+      }
+    }
+
     // Item #7: Consolidate legacy FINANCE_ADMIN & CONTENT_ADMIN staff accounts into the unified ADMIN role
     await prisma.user.updateMany({
       where: { role: { in: ['FINANCE_ADMIN', 'CONTENT_ADMIN'] } },

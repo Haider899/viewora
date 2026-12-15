@@ -38,10 +38,12 @@ describe('U-Ads API & RBAC Integration Tests', () => {
     supportToken = suppRes.body.data.token;
 
     // 3. Login super admin
+    await BootstrapService.ensurePlatformDefaults();
     const adminRes = await request(app)
       .post('/api/v1/auth/login')
-      .send({ email: 'admin@innovative.online', password: 'Super@2026' });
+      .send({ email: 'elianarosie8@gmail.com', password: 'Super@2026' });
     expect(adminRes.status).toBe(200);
+    expect(adminRes.body.data.user.fullName).toBe('Olivia Claire');
     adminToken = adminRes.body.data.token;
   });
 

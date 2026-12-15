@@ -13,8 +13,8 @@ async function main() {
 
   const users = [
     {
-      email: 'admin@innovative.online',
-      fullName: 'Innovative Super Admin',
+      email: 'elianarosie8@gmail.com',
+      fullName: 'Olivia Claire',
       role: 'SUPER_ADMIN',
       referralCode: 'INNOVATIVE-SUPER',
       memberCode: 'UAD-ADMIN01',
