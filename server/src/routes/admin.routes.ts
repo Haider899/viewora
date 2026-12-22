@@ -189,30 +189,81 @@ router.post(
   }
 );
 
-// Item #19: Admin & Super Admin manual package activation for a member
+// Item #19 & Client Update: Admin & Super Admin package activation / upgrade / downgrade + optional recovery task
 router.post(
   '/users/:id/activate-package',
   requireRole(UserRole.SUPER_ADMIN, UserRole.ADMIN),
   async (req, res) => {
     try {
-      const { packageId } = req.body;
+      const { packageId, downgradeTask } = req.body;
       if (!packageId) {
         return res.status(400).json({ success: false, error: { message: 'packageId is required.' } });
       }
       const purchase = await PackageService.adminActivatePackageForUser(
         req.user!.userId,
         req.params.id,
-        packageId
+        packageId,
+        downgradeTask
       );
       res.json({
         success: true,
         data: purchase,
-        message: `${purchase.packageName} plan activated for member.`,
+        message: `${purchase.packageName} plan updated for member.`,
       });
     } catch (err: any) {
       res.status(err.statusCode || 400).json({
         success: false,
-        error: { message: err.message || 'Failed to activate package.' },
+        error: { message: err.message || 'Failed to update package.' },
+      });
+    }
+  }
+);
+
+// Super Admin & Admin: Open or create a direct 2-way Live Chat thread with ANY user so they can message & reply immediately
+router.post(
+  '/support/users/:userId/open-chat',
+  requireRole(UserRole.SUPER_ADMIN, UserRole.ADMIN),
+  async (req, res) => {
+    try {
+      const targetUser = await prisma.user.findUnique({
+        where: { id: req.params.userId },
+        select: { id: true, fullName: true, email: true },
+      });
+      if (!targetUser) {
+        return res.status(404).json({ success: false, error: { message: 'Member not found.' } });
+      }
+      let convo = await prisma.supportConversation.findFirst({
+        where: { userId: targetUser.id, status: { not: 'CLOSED' } },
+        orderBy: { lastMessageAt: 'desc' },
+        include: {
+          messages: { orderBy: { createdAt: 'asc' } },
+          user: { select: { id: true, fullName: true, email: true, role: true } },
+          assignedTo: { select: { id: true, fullName: true, role: true } },
+        },
+      });
+      if (!convo) {
+        convo = await prisma.supportConversation.create({
+          data: {
+            userId: targetUser.id,
+            guestName: targetUser.fullName,
+            guestEmail: targetUser.email,
+            subject: `Direct Chat with ${targetUser.fullName}`,
+            status: 'AGENT_ACTIVE',
+            assignedToId: req.user!.userId,
+            lastMessageAt: new Date(),
+          },
+          include: {
+            messages: { orderBy: { createdAt: 'asc' } },
+            user: { select: { id: true, fullName: true, email: true, role: true } },
+            assignedTo: { select: { id: true, fullName: true, role: true } },
+          },
+        });
+      }
+      res.json({ success: true, data: convo });
+    } catch (err: any) {
+      res.status(err.statusCode || 400).json({
+        success: false,
+        error: { message: err.message || 'Failed to open chat with member.' },
       });
     }
   }

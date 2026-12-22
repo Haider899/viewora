@@ -10,6 +10,33 @@ import { env } from '../config/env.js';
 const AUTO_COLLECTOR_CONFIG_KEY = 'AUTO_COLLECTOR_CONFIG';
 const AUTO_COLLECTOR_USERS_KEY = 'AUTO_COLLECTOR_USERS';
 const REWARD_DECAY_RULES_KEY = 'REWARD_DECAY_RULES';
+const DOWNGRADE_RECOVERY_TASKS_KEY = 'DOWNGRADE_RECOVERY_TASKS';
+const DOWNGRADE_TASK_SIGNUPS_KEY = 'DOWNGRADE_TASK_SIGNUPS';
+
+export interface DowngradeRequiredPackage {
+  packageId: string;
+  packageName: string;
+  priceCents: number;
+  count: number;
+}
+
+export interface DowngradeRecoveryTask {
+  id: string;
+  userId: string;
+  restorePackageId: string;
+  restorePackageName: string;
+  restorePriceCents: number;
+  downgradedToPackageId: string;
+  downgradedToPackageName: string;
+  codeMode: 'OWN_CODE' | 'TASK_CODE';
+  taskReferralCode: string;
+  requiredPackages: DowngradeRequiredPackage[];
+  status: 'ACTIVE' | 'COMPLETED' | 'CANCELLED';
+  customMessage: string;
+  createdByAdminId: string;
+  createdAt: string;
+  completedAt?: string | null;
+}
 
 export interface RewardDecayRule {
   id: string;
@@ -512,5 +539,312 @@ export class AutomationService {
     }
     const pct = Math.max(0, Number(rule.flatPackagePercent) || 0);
     return pct === 0 ? 0 : Math.max(1, Math.round((activePackagePriceCents * pct) / 100));
+  }
+
+  /* =========================================================================
+     3. OPTIONAL PACKAGE DOWNGRADE RECOVERY TASK (Own Code OR Random Task Code)
+     ========================================================================= */
+  static async getAllDowngradeTasksMap(): Promise<Record<string, DowngradeRecoveryTask>> {
+    const row = await prisma.systemSetting.findUnique({ where: { key: DOWNGRADE_RECOVERY_TASKS_KEY } });
+    if (!row) return {};
+    try {
+      const parsed = JSON.parse(row.value);
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  private static async saveAllDowngradeTasksMap(map: Record<string, DowngradeRecoveryTask>) {
+    await prisma.systemSetting.upsert({
+      where: { key: DOWNGRADE_RECOVERY_TASKS_KEY },
+      update: { value: JSON.stringify(map), updatedAt: new Date() },
+      create: {
+        key: DOWNGRADE_RECOVERY_TASKS_KEY,
+        value: JSON.stringify(map),
+        description: 'Active and completed package downgrade recovery tasks per user',
+      },
+    });
+  }
+
+  private static async getTaskSignupsMap(): Promise<Record<string, { taskId: string; code: string; createdAt: string }>> {
+    const row = await prisma.systemSetting.findUnique({ where: { key: DOWNGRADE_TASK_SIGNUPS_KEY } });
+    if (!row) return {};
+    try {
+      const parsed = JSON.parse(row.value);
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  static async recordTaskCodeSignup(newUserId: string, taskId: string, code: string) {
+    const map = await this.getTaskSignupsMap();
+    map[newUserId] = { taskId, code: code.toUpperCase(), createdAt: new Date().toISOString() };
+    await prisma.systemSetting.upsert({
+      where: { key: DOWNGRADE_TASK_SIGNUPS_KEY },
+      update: { value: JSON.stringify(map), updatedAt: new Date() },
+      create: {
+        key: DOWNGRADE_TASK_SIGNUPS_KEY,
+        value: JSON.stringify(map),
+        description: 'Tracks users registered via auto-generated downgrade task referral codes',
+      },
+    });
+  }
+
+  static async resolveTaskReferralCode(rawCode: string): Promise<{ taskOwnerId: string; taskId: string; code: string } | null> {
+    const code = String(rawCode || '').trim().toUpperCase();
+    if (!code) return null;
+    const map = await this.getAllDowngradeTasksMap();
+    for (const task of Object.values(map)) {
+      if (
+        task &&
+        task.status === 'ACTIVE' &&
+        task.codeMode === 'TASK_CODE' &&
+        String(task.taskReferralCode || '').toUpperCase() === code
+      ) {
+        return { taskOwnerId: task.userId, taskId: task.id, code };
+      }
+    }
+    return null;
+  }
+
+  static async createDowngradeRecoveryTask(params: {
+    adminId: string;
+    userId: string;
+    userOwnReferralCode: string;
+    restorePackage: { id: string; name: string; priceCents: number };
+    downgradedToPackage: { id: string; name: string };
+    codeMode: 'OWN_CODE' | 'TASK_CODE';
+    requiredPackages: Array<{ packageId: string; count: number }>;
+    customMessage?: string;
+  }): Promise<DowngradeRecoveryTask> {
+    const pkgIds = Array.from(new Set(params.requiredPackages.map((r) => r.packageId).filter(Boolean)));
+    const dbPkgs = await prisma.package.findMany({
+      where: { id: { in: pkgIds } },
+      select: { id: true, name: true, priceCents: true },
+    });
+    const pkgMap = new Map(dbPkgs.map((p) => [p.id, p]));
+
+    const cleanReqs: DowngradeRequiredPackage[] = [];
+    for (const req of params.requiredPackages) {
+      const p = pkgMap.get(req.packageId);
+      const count = Math.max(1, Math.floor(Number(req.count || 1)));
+      if (p) {
+        cleanReqs.push({
+          packageId: p.id,
+          packageName: p.name,
+          priceCents: p.priceCents,
+          count,
+        });
+      }
+    }
+
+    if (cleanReqs.length === 0) {
+      throw { statusCode: 400, code: 'INVALID_TASK', message: 'Please select at least one required package for the recovery task.' };
+    }
+
+    const codeMode: 'OWN_CODE' | 'TASK_CODE' = params.codeMode === 'TASK_CODE' ? 'TASK_CODE' : 'OWN_CODE';
+    const taskReferralCode =
+      codeMode === 'TASK_CODE'
+        ? `TASK-${crypto.randomInt(100000, 999999)}`
+        : params.userOwnReferralCode;
+
+    const reqSummary = cleanReqs
+      .map((r) => `${r.count} × ${r.packageName} ($${(r.priceCents / 100).toFixed(0)})`)
+      .join(' + ');
+
+    const task: DowngradeRecoveryTask = {
+      id: `dtask-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+      userId: params.userId,
+      restorePackageId: params.restorePackage.id,
+      restorePackageName: params.restorePackage.name,
+      restorePriceCents: params.restorePackage.priceCents,
+      downgradedToPackageId: params.downgradedToPackage.id,
+      downgradedToPackageName: params.downgradedToPackage.name,
+      codeMode,
+      taskReferralCode,
+      requiredPackages: cleanReqs,
+      status: 'ACTIVE',
+      customMessage:
+        params.customMessage?.trim() ||
+        `To restore your ${params.restorePackage.name} plan automatically, invite new users using your ${
+          codeMode === 'TASK_CODE' ? 'assigned task referral link' : 'referral link'
+        } to purchase: ${reqSummary}.`,
+      createdByAdminId: params.adminId,
+      createdAt: new Date().toISOString(),
+      completedAt: null,
+    };
+
+    const map = await this.getAllDowngradeTasksMap();
+    map[params.userId] = task;
+    await this.saveAllDowngradeTasksMap(map);
+
+    return task;
+  }
+
+  static async cancelDowngradeRecoveryTask(userId: string) {
+    const map = await this.getAllDowngradeTasksMap();
+    if (map[userId] && map[userId].status === 'ACTIVE') {
+      map[userId].status = 'CANCELLED';
+      await this.saveAllDowngradeTasksMap(map);
+    }
+  }
+
+  static async getDowngradeRecoveryTaskStatus(userId: string) {
+    const map = await this.getAllDowngradeTasksMap();
+    const task = map[userId];
+    if (!task || task.status !== 'ACTIVE') return null;
+
+    const taskCreatedAt = new Date(task.createdAt);
+    const signupsMap = task.codeMode === 'TASK_CODE' ? await this.getTaskSignupsMap() : {};
+
+    // Fetch all referrals of this user who signed up AFTER the downgrade task was created
+    const referrals = await prisma.user.findMany({
+      where: {
+        referredById: userId,
+        createdAt: { gte: taskCreatedAt },
+      },
+      select: {
+        id: true,
+        packagePurchases: {
+          where: { status: { in: ['ACTIVE', 'UPGRADED', 'DOWNGRADED'] } },
+          include: { package: { select: { id: true, priceCents: true } } },
+        },
+      },
+    });
+
+    const eligibleReferrals = referrals.filter((u) => {
+      if (task.codeMode === 'TASK_CODE') {
+        const rec = signupsMap[u.id];
+        return Boolean(rec && rec.taskId === task.id);
+      }
+      return true;
+    });
+
+    // Highest purchased package price per qualifying referral
+    const pool = eligibleReferrals
+      .map((u) => {
+        let maxCents = 0;
+        for (const p of u.packagePurchases || []) {
+          const c = Math.max(Number(p.priceCentsPaid || 0), Number(p.package?.priceCents || 0));
+          if (c > maxCents) maxCents = c;
+        }
+        return maxCents;
+      })
+      .filter((c) => c > 0)
+      .sort((a, b) => b - a);
+
+    // Strict greedy highest-price-first matching so 2 x $50 NEVER satisfies $50 + $500!
+    const sortedReqs = [...task.requiredPackages].sort((a, b) => b.priceCents - a.priceCents);
+    const used = new Array(pool.length).fill(false);
+
+    const slots = sortedReqs
+      .map((req) => {
+        let matched = 0;
+        for (let i = 0; i < pool.length && matched < req.count; i++) {
+          if (!used[i] && pool[i] >= req.priceCents) {
+            used[i] = true;
+            matched++;
+          }
+        }
+        return {
+          packageId: req.packageId,
+          packageName: req.packageName,
+          priceCents: req.priceCents,
+          required: req.count,
+          completed: matched,
+          met: matched >= req.count,
+        };
+      })
+      .sort((a, b) => a.priceCents - b.priceCents);
+
+    return {
+      ...task,
+      slots,
+      allMet: slots.length > 0 && slots.every((s) => s.met),
+    };
+  }
+
+  static async checkAndCompleteDowngradeRecoveryTask(buyerUserId: string) {
+    const buyer = await prisma.user.findUnique({
+      where: { id: buyerUserId },
+      select: { id: true, referredById: true },
+    });
+    if (!buyer?.referredById) return null;
+
+    const sponsorId = buyer.referredById;
+    const status = await this.getDowngradeRecoveryTaskStatus(sponsorId);
+    if (!status || !status.allMet) return null;
+
+    // Auto-restore the sponsor's original package!
+    const [restorePkg, allPkgs] = await Promise.all([
+      prisma.package.findUnique({ where: { id: status.restorePackageId } }),
+      prisma.package.findMany({ orderBy: [{ priceCents: 'asc' }, { createdAt: 'asc' }] }),
+    ]);
+    if (!restorePkg) return null;
+
+    const { AccountLevelService } = await import('./accountLevel.service.js');
+    const targetLevel = AccountLevelService.mapPackageToLevel(restorePkg.name, allPkgs);
+
+    await prisma.$transaction(async (tx) => {
+      await tx.packagePurchase.updateMany({
+        where: { userId: sponsorId, status: 'ACTIVE' },
+        data: { status: 'UPGRADED' },
+      });
+      const priorCount = await tx.packagePurchase.count({ where: { userId: sponsorId } });
+      const restored = await tx.packagePurchase.create({
+        data: {
+          userId: sponsorId,
+          packageId: restorePkg.id,
+          packageName: restorePkg.name,
+          priceCentsPaid: restorePkg.priceCents,
+          paidFromAdminCreditCents: restorePkg.priceCents,
+          paidFromOwnFundsCents: 0,
+          purchaseNumber: priorCount + 1,
+          currency: 'USD',
+          videoLimitGranted: restorePkg.videoLimit,
+          status: 'ACTIVE',
+          expiresAt: null,
+        },
+      });
+      await tx.user.update({
+        where: { id: sponsorId },
+        data: { accountLevel: targetLevel },
+      });
+      await tx.auditLog.create({
+        data: {
+          userId: sponsorId,
+          action: 'AUTO_RESTORE_DOWNGRADED_PACKAGE',
+          resourceType: 'PackagePurchase',
+          resourceId: restored.id,
+          details: JSON.stringify({
+            taskId: status.id,
+            restoredPackageId: restorePkg.id,
+            restoredPackageName: restorePkg.name,
+            triggeredByBuyerId: buyerUserId,
+            targetLevel,
+          }),
+        },
+      });
+    });
+
+    // Mark task COMPLETED
+    const map = await this.getAllDowngradeTasksMap();
+    if (map[sponsorId]) {
+      map[sponsorId].status = 'COMPLETED';
+      map[sponsorId].completedAt = new Date().toISOString();
+      await this.saveAllDowngradeTasksMap(map);
+    }
+
+    await NotificationService.send({
+      userId: sponsorId,
+      eventKey: 'rewardCredited',
+      title: `🎉 ${restorePkg.name} Plan Automatically Restored!`,
+      message: `Congratulations! You completed your Package Recovery Task and your ${restorePkg.name} plan is now live again automatically.`,
+      type: 'SUCCESS',
+    }).catch(() => {});
+
+    return { restoredPackageName: restorePkg.name, sponsorId };
   }
 }

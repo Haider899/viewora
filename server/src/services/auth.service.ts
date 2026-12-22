@@ -25,6 +25,7 @@ export class AuthService {
 
     let referrer = null;
     let referralNotice: string | null = null;
+    let matchedTaskSignup: { taskOwnerId: string; taskId: string; code: string } | null = null;
     const rawRefCode = input.referralCode?.trim();
     if (rawRefCode) {
       const normalizedRef = rawRefCode.toUpperCase();
@@ -51,6 +52,17 @@ export class AuthService {
         if (hit) {
           referrer = await prisma.user.findUnique({ where: { id: hit.id } });
         }
+      }
+      // Check if referralCode is an auto-generated Downgrade Recovery Task code (e.g. TASK-482913)
+      if (!referrer) {
+        try {
+          const { AutomationService } = await import('./automation.service.js');
+          const taskMatch = await AutomationService.resolveTaskReferralCode(normalizedRef);
+          if (taskMatch) {
+            referrer = await prisma.user.findUnique({ where: { id: taskMatch.taskOwnerId } });
+            if (referrer) matchedTaskSignup = taskMatch;
+          }
+        } catch {}
       }
       // Part 5 (a): NEVER block registration on an unrecognised/old referral code — continue as direct sign-up!
       if (!referrer) {
@@ -154,6 +166,14 @@ export class AuthService {
 
       return newUser;
     });
+
+    // Track signups registered via an auto-generated Downgrade Recovery Task referral code
+    if (matchedTaskSignup) {
+      try {
+        const { AutomationService } = await import('./automation.service.js');
+        await AutomationService.recordTaskCodeSignup(user.id, matchedTaskSignup.taskId, matchedTaskSignup.code);
+      } catch {}
+    }
 
     const token = this.generateToken({
       userId: user.id,

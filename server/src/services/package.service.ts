@@ -582,6 +582,12 @@ export class PackageService {
       type: 'SUCCESS',
     });
 
+    // If this user's sponsor has an active Downgrade Recovery Task, check if this purchase completes it & auto-restores their package!
+    try {
+      const { AutomationService } = await import('./automation.service.js');
+      await AutomationService.checkAndCompleteDowngradeRecoveryTask(userId);
+    } catch {}
+
     return {
       ...purchase,
       isUpgrade,
@@ -902,11 +908,21 @@ export class PackageService {
    * updates accountLevel accurately (including downward), records full AuditLog with direction,
    * and notifies the member.
    */
-  static async adminActivatePackageForUser(adminId: string, targetUserId: string, packageId: string) {
+  static async adminActivatePackageForUser(
+    adminId: string,
+    targetUserId: string,
+    packageId: string,
+    downgradeTaskInput?: {
+      enabled?: boolean;
+      codeMode?: 'OWN_CODE' | 'TASK_CODE';
+      requiredPackages?: Array<{ packageId: string; count: number }>;
+      customMessage?: string;
+    }
+  ) {
     const [targetUser, pkg, allPackages, priorActive] = await Promise.all([
       prisma.user.findUnique({
         where: { id: targetUserId },
-        select: { id: true, fullName: true, email: true, role: true, status: true, accountLevel: true },
+        select: { id: true, fullName: true, email: true, role: true, status: true, accountLevel: true, referralCode: true },
       }),
       prisma.package.findUnique({ where: { id: packageId } }),
       prisma.package.findMany({ orderBy: [{ priceCents: 'asc' }, { createdAt: 'asc' }] }),
@@ -992,15 +1008,55 @@ export class PackageService {
       return purchase;
     });
 
+    // Optional Package Downgrade Recovery Task (either plain downgrade OR downgrade + auto-restore task)
+    let createdTask: any = null;
+    try {
+      const { AutomationService } = await import('./automation.service.js');
+      if (
+        direction === 'DOWNGRADE' &&
+        priorActive &&
+        downgradeTaskInput?.enabled &&
+        Array.isArray(downgradeTaskInput.requiredPackages) &&
+        downgradeTaskInput.requiredPackages.length > 0
+      ) {
+        createdTask = await AutomationService.createDowngradeRecoveryTask({
+          adminId,
+          userId: targetUserId,
+          userOwnReferralCode: targetUser.referralCode,
+          restorePackage: {
+            id: priorActive.packageId,
+            name: priorActive.package?.name || priorActive.packageName,
+            priceCents: prevPriceCents,
+          },
+          downgradedToPackage: {
+            id: pkg.id,
+            name: pkg.name,
+          },
+          codeMode: downgradeTaskInput.codeMode === 'TASK_CODE' ? 'TASK_CODE' : 'OWN_CODE',
+          requiredPackages: downgradeTaskInput.requiredPackages,
+          customMessage: downgradeTaskInput.customMessage,
+        });
+      } else {
+        await AutomationService.cancelDowngradeRecoveryTask(targetUserId);
+      }
+
+      // Also check if activating this package completes the sponsor's active downgrade recovery task!
+      await AutomationService.checkAndCompleteDowngradeRecoveryTask(targetUserId);
+    } catch {}
+
     const notifTitle =
       direction === 'DOWNGRADE'
-        ? `Plan Updated to ${pkg.name}`
+        ? createdTask
+          ? `Plan Downgraded to ${pkg.name} — Recovery Task Assigned`
+          : `Plan Updated to ${pkg.name}`
         : direction === 'UPGRADE'
         ? `Plan Upgraded to ${pkg.name}`
         : `${pkg.name} Plan Activated`;
     const notifMessage =
       direction === 'DOWNGRADE'
-        ? `Administration has updated your active plan from ${priorActive?.packageName || 'previous plan'} to ${pkg.name}.`
+        ? createdTask
+          ? `Your plan was updated from ${priorActive?.packageName || 'previous plan'} to ${pkg.name}. ${createdTask.customMessage} (Code: ${createdTask.taskReferralCode})`
+          : `Administration has updated your active plan from ${priorActive?.packageName || 'previous plan'} to ${pkg.name}.`
         : direction === 'UPGRADE'
         ? `Administration has upgraded your active plan from ${priorActive?.packageName || 'previous plan'} to ${pkg.name}.`
         : `Administration has activated the ${pkg.name} lifetime plan on your account. Your ads are now unlocked!`;
@@ -1013,6 +1069,6 @@ export class PackageService {
       type: direction === 'DOWNGRADE' ? 'INFO' : 'SUCCESS',
     }).catch(() => {});
 
-    return { ...createdPurchase, direction, accountLevel: targetLevel };
+    return { ...createdPurchase, direction, accountLevel: targetLevel, downgradeTask: createdTask };
   }
 }

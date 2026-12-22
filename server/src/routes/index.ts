@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import prisma from '../lib/prisma.js';
 import authRoutes from './auth.routes.js';
 import packageRoutes from './package.routes.js';
 import videoRoutes from './video.routes.js';
@@ -169,6 +170,67 @@ router.post('/messages/:id/read', authenticate, async (req, res, next) => {
   try {
     await AdminService.markDirectMessageRead(req.user!.userId, req.params.id);
     res.json({ success: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Member 2-way Reply to an Admin / Super Admin Direct Message -> creates/appends to Live Support conversation & notifies Admins!
+router.post('/messages/:id/reply', authenticate, async (req, res, next) => {
+  try {
+    const replyText = String(req.body?.message || '').trim();
+    if (!replyText) {
+      return res.status(400).json({ success: false, error: { message: 'Reply message cannot be empty.' } });
+    }
+    const dm = await prisma.adminDirectMessage.findFirst({
+      where: { id: req.params.id, recipientId: req.user!.userId },
+    });
+    if (!dm) {
+      return res.status(404).json({ success: false, error: { message: 'Direct message not found.' } });
+    }
+    await AdminService.markDirectMessageRead(req.user!.userId, dm.id);
+
+    const member = await prisma.user.findUnique({
+      where: { id: req.user!.userId },
+      select: { id: true, fullName: true, email: true },
+    });
+
+    let convo = await prisma.supportConversation.findFirst({
+      where: { userId: req.user!.userId, status: { not: 'CLOSED' } },
+      orderBy: { lastMessageAt: 'desc' },
+    });
+    if (!convo) {
+      convo = await prisma.supportConversation.create({
+        data: {
+          userId: req.user!.userId,
+          guestName: member?.fullName || 'Member',
+          guestEmail: member?.email || null,
+          subject: `Re: ${dm.subject}`,
+          status: 'WAITING_AGENT',
+          lastMessageAt: new Date(),
+        },
+      });
+    } else {
+      await prisma.supportConversation.update({
+        where: { id: convo.id },
+        data: {
+          status: convo.status === 'BOT_ACTIVE' ? 'WAITING_AGENT' : convo.status,
+          lastMessageAt: new Date(),
+        },
+      });
+    }
+
+    const msg = await prisma.supportMessage.create({
+      data: {
+        conversationId: convo.id,
+        senderType: 'USER',
+        senderId: req.user!.userId,
+        senderName: member?.fullName || 'Member',
+        message: `[Reply to "${dm.subject}"]: ${replyText}`,
+      },
+    });
+
+    res.status(201).json({ success: true, data: { conversationId: convo.id, message: msg }, message: 'Reply sent to Administration!' });
   } catch (err) {
     next(err);
   }

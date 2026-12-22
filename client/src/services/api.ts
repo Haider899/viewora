@@ -181,10 +181,19 @@ class ApiClient {
     });
   }
 
-  async adminActivateUserPackage(userId: string, packageId: string) {
+  async adminActivateUserPackage(
+    userId: string,
+    packageId: string,
+    downgradeTask?: {
+      enabled: boolean;
+      codeMode: 'OWN_CODE' | 'TASK_CODE';
+      requiredPackages: Array<{ packageId: string; count: number }>;
+      customMessage?: string;
+    }
+  ) {
     return this.request<any>(`/admin/users/${userId}/activate-package`, {
       method: 'POST',
-      body: JSON.stringify({ packageId }),
+      body: JSON.stringify({ packageId, downgradeTask }),
     });
   }
 
@@ -1043,6 +1052,23 @@ class ApiClient {
       method: 'DELETE',
       body: JSON.stringify({ type, id }),
     });
+  }
+
+  async adminOpenDirectChat(userId: string) {
+    return this.request<any>(`/admin/support/users/${userId}/open-chat`, {
+      method: 'POST',
+    });
+  }
+
+  async replyToDirectMessage(messageId: string, message: string) {
+    return this.request<any>(`/messages/${messageId}/reply`, {
+      method: 'POST',
+      body: JSON.stringify({ message }),
+    });
+  }
+
+  async getMyDowngradeTaskStatus() {
+    return this.request<any>('/videos/downgrade-task-status');
   }
 }
 

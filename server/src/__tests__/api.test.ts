@@ -2164,4 +2164,137 @@ describe('U-Ads API & RBAC Integration Tests', () => {
       await request(app).delete(`/api/v1/admin/users/${uId}`).set('Authorization', `Bearer ${adminToken}`);
     }
   });
+
+  it('39. Downgrade Recovery Task (Auto-Generated TASK Code -> Auto-Restore on Exact Packages), 2-Way DM/Chat Reply & Full Financial History Dossier', async () => {
+    const uniq = Date.now();
+    const reg = await request(app).post('/api/v1/auth/register').send({
+      fullName: 'Downgrade Task Tester',
+      email: `dtask_${uniq}@example.com`,
+      password: 'Password123!',
+    });
+    expect(reg.status).toBe(201);
+    const uId = reg.body.data.user.id;
+    const uToken = reg.body.data.token;
+
+    const cleanupIds: string[] = [uId];
+    try {
+      const pkgsRes = await request(app).get('/api/v1/admin/packages').set('Authorization', `Bearer ${adminToken}`);
+      const sortedPkgs = [...(pkgsRes.body.data || [])].sort((a: any, b: any) => a.priceCents - b.priceCents);
+      const lowPkg = sortedPkgs[0];
+      const highPkg = sortedPkgs[1];
+      expect(lowPkg && highPkg && highPkg.priceCents > lowPkg.priceCents).toBe(true);
+
+      // 1. Activate High Plan first
+      const actHigh = await request(app)
+        .post(`/api/v1/admin/users/${uId}/activate-package`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ packageId: highPkg.id });
+      expect(actHigh.status).toBe(200);
+
+      // 2. Downgrade to Low Plan WITH Optional Recovery Task using Auto-Generated TASK Code (requires 1 x lowPkg + 1 x highPkg)
+      const downRes = await request(app)
+        .post(`/api/v1/admin/users/${uId}/activate-package`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          packageId: lowPkg.id,
+          downgradeTask: {
+            enabled: true,
+            codeMode: 'TASK_CODE',
+            requiredPackages: [
+              { packageId: lowPkg.id, count: 1 },
+              { packageId: highPkg.id, count: 1 },
+            ],
+          },
+        });
+      expect(downRes.status).toBe(200);
+      expect(downRes.body.data.direction).toBe('DOWNGRADE');
+      const taskCode: string = downRes.body.data.downgradeTask?.taskReferralCode;
+      expect(taskCode).toMatch(/^TASK-\d{6}$/);
+
+      // Member sees active task status
+      const st1 = await request(app).get('/api/v1/videos/downgrade-task-status').set('Authorization', `Bearer ${uToken}`);
+      expect(st1.status).toBe(200);
+      expect(st1.body.data?.status).toBe('ACTIVE');
+      expect(st1.body.data?.taskReferralCode).toBe(taskCode);
+
+      // 3. Referral #1 signs up with TASK code & activates lowPkg -> NOT restored yet!
+      const r1 = await request(app).post('/api/v1/auth/register').send({
+        fullName: 'Task Ref Low',
+        email: `tref1_${uniq}@example.com`,
+        password: 'Password123!',
+        referralCode: taskCode,
+      });
+      expect(r1.status).toBe(201);
+      cleanupIds.push(r1.body.data.user.id);
+      await request(app)
+        .post(`/api/v1/admin/users/${r1.body.data.user.id}/activate-package`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ packageId: lowPkg.id });
+
+      const midActive = await prisma.packagePurchase.findFirst({ where: { userId: uId, status: 'ACTIVE' } });
+      expect(midActive?.packageId).toBe(lowPkg.id);
+
+      // 4. Referral #2 signs up with TASK code & activates highPkg -> AUTO-RESTORES original highPkg!
+      const r2 = await request(app).post('/api/v1/auth/register').send({
+        fullName: 'Task Ref High',
+        email: `tref2_${uniq}@example.com`,
+        password: 'Password123!',
+        referralCode: taskCode,
+      });
+      expect(r2.status).toBe(201);
+      cleanupIds.push(r2.body.data.user.id);
+      await request(app)
+        .post(`/api/v1/admin/users/${r2.body.data.user.id}/activate-package`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ packageId: highPkg.id });
+
+      const restoredActive = await prisma.packagePurchase.findFirst({
+        where: { userId: uId, status: 'ACTIVE' },
+        orderBy: { purchasedAt: 'desc' },
+      });
+      expect(restoredActive?.packageId).toBe(highPkg.id);
+
+      const stAfter = await request(app).get('/api/v1/videos/downgrade-task-status').set('Authorization', `Bearer ${uToken}`);
+      expect(stAfter.status).toBe(200);
+      expect(stAfter.body.data).toBeNull();
+
+      // 5. 2-Way Direct Message Reply & Super Admin Direct Live Chat Open + Reply
+      const sendDm = await request(app)
+        .post(`/api/v1/admin/users/${uId}/message`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ subject: 'Welcome Check', message: 'Hello from Super Admin!' });
+      expect(sendDm.status).toBe(201);
+
+      const memberReply = await request(app)
+        .post(`/api/v1/messages/${sendDm.body.data.id}/reply`)
+        .set('Authorization', `Bearer ${uToken}`)
+        .send({ message: 'Thank you Super Admin!' });
+      expect(memberReply.status).toBe(201);
+
+      const openChat = await request(app)
+        .post(`/api/v1/admin/support/users/${uId}/open-chat`)
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(openChat.status).toBe(200);
+      const convoId = openChat.body.data.id;
+
+      const adminReply = await request(app)
+        .post(`/api/v1/admin/support/conversations/${convoId}/reply`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ message: 'You are welcome!' });
+      expect(adminReply.status).toBe(200);
+
+      // 6. Full Financial History Dossier returns Deposits, Withdrawals, & Ledger
+      const dossierRes = await request(app)
+        .get(`/api/v1/admin/users/${uId}/financial-dossier`)
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(dossierRes.status).toBe(200);
+      expect(Array.isArray(dossierRes.body.data.deposits)).toBe(true);
+      expect(Array.isArray(dossierRes.body.data.withdrawals)).toBe(true);
+      expect(Array.isArray(dossierRes.body.data.recentLedgerEntries)).toBe(true);
+    } finally {
+      for (const id of cleanupIds.reverse()) {
+        await request(app).delete(`/api/v1/admin/users/${id}`).set('Authorization', `Bearer ${adminToken}`);
+      }
+    }
+  });
 });

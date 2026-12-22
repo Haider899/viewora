@@ -49,6 +49,14 @@ router.get('/reward-task-status', authenticate, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// Active Package Downgrade Recovery Task status for member (Own code OR Auto-generated Task code)
+router.get('/downgrade-task-status', authenticate, async (req, res, next) => {
+  try {
+    const data = await AutomationService.getDowngradeRecoveryTaskStatus(req.user!.userId);
+    res.json({ success: true, data });
+  } catch (err) { next(err); }
+});
+
 router.get('/:id', optionalAuth, VideoController.getVideo);
 router.post('/:id/session', authenticate, VideoController.startSession);
 router.post('/:id/heartbeat', authenticate, validateRequest(heartbeatSchema), VideoController.heartbeat);

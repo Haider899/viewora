@@ -112,6 +112,8 @@ export const UserDashboardPage: React.FC = () => {
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [directMessages, setDirectMessages] = useState<AdminDirectMessageItem[]>([]);
   const [viewingDirectMsg, setViewingDirectMsg] = useState<AdminDirectMessageItem | null>(null);
+  const [dmReplyText, setDmReplyText] = useState('');
+  const [sendingDmReply, setSendingDmReply] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
 
   // Top bar dropdowns (only one open at a time)
@@ -1188,10 +1190,53 @@ export const UserDashboardPage: React.FC = () => {
                 />
               </div>
             )}
+
+            {/* 2-Way Direct Reply to Admin / Super Admin */}
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!dmReplyText.trim() || sendingDmReply) return;
+                setSendingDmReply(true);
+                try {
+                  const res = await api.replyToDirectMessage(viewingDirectMsg.id, dmReplyText.trim());
+                  if (res.success) {
+                    showToast('Your reply has been sent to Administration!', 'success');
+                    setDmReplyText('');
+                    await closeDirectMsgModal(true);
+                  } else {
+                    showToast(res.error?.message || 'Failed to send reply.', 'error');
+                  }
+                } catch {
+                  showToast('Error sending reply.', 'error');
+                } finally {
+                  setSendingDmReply(false);
+                }
+              }}
+              className="space-y-2 pt-1 border-t border-slate-100"
+            >
+              <label className="block text-[11px] font-bold text-slate-700">Reply to Administration</label>
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={dmReplyText}
+                  onChange={(e) => setDmReplyText(e.target.value)}
+                  placeholder="Type your reply..."
+                  className="flex-1 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-900 focus:border-orange-500"
+                />
+                <button
+                  type="submit"
+                  disabled={sendingDmReply || !dmReplyText.trim()}
+                  className="px-3.5 py-2 rounded-xl bg-orange-600 hover:bg-orange-700 disabled:opacity-50 text-white text-xs font-bold cursor-pointer shrink-0"
+                >
+                  {sendingDmReply ? 'Sending…' : 'Reply'}
+                </button>
+              </div>
+            </form>
+
             <button
               type="button"
               onClick={() => closeDirectMsgModal(true)}
-              className="btn-primary w-full"
+              className="btn-secondary w-full"
             >
               Mark as Read &amp; Close
             </button>

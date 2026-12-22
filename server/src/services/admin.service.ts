@@ -1510,18 +1510,18 @@ export class AdminService {
           where: { userId },
           include: { paymentMethod: { select: { name: true, code: true } } },
           orderBy: { createdAt: 'desc' },
-          take: 40,
+          take: 200,
         }),
         prisma.withdrawalRequest.findMany({
           where: { userId },
           orderBy: { createdAt: 'desc' },
-          take: 40,
+          take: 200,
         }),
         prisma.rewardClaim.findMany({
           where: { userId },
           include: { video: { select: { title: true, durationSeconds: true, category: true } } },
           orderBy: { claimedAt: 'desc' },
-          take: 50,
+          take: 100,
         }),
         prisma.user.findMany({
           where: { referredById: userId },
@@ -1541,7 +1541,7 @@ export class AdminService {
           orderBy: { createdAt: 'desc' },
           take: 100,
         }),
-        LedgerService.getUserTransactions(userId, { pageSize: 50 }),
+        LedgerService.getUserTransactions(userId, { pageSize: 200 }),
         prisma.accountLevelHistory.findMany({
           where: { userId },
           orderBy: { createdAt: 'desc' },

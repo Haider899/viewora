@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import api from '../services/api.js';
 import { useToast } from './ToastProvider.js';
-import { Zap, AlertTriangle, CheckCircle2, Users, Loader2, Sparkles } from 'lucide-react';
+import { Zap, AlertTriangle, CheckCircle2, Users, Loader2, Sparkles, Copy, Check, ArrowUpCircle } from 'lucide-react';
 
 interface VideoAutomationBannersProps {
   onCollected?: () => void;
@@ -20,15 +20,19 @@ export const VideoAutomationBanners: React.FC<VideoAutomationBannersProps> = ({
   } | null>(null);
   const [toggling, setToggling] = useState(false);
   const [taskEval, setTaskEval] = useState<any>(null);
+  const [downgradeTask, setDowngradeTask] = useState<any>(null);
+  const [copiedTaskLink, setCopiedTaskLink] = useState(false);
 
   const loadStatus = useCallback(async () => {
     try {
-      const [colRes, taskRes] = await Promise.all([
+      const [colRes, taskRes, dtRes] = await Promise.all([
         api.getMyAutoCollectorStatus().catch(() => null),
         api.getMyRewardTaskStatus().catch(() => null),
+        api.getMyDowngradeTaskStatus().catch(() => null),
       ]);
       if (colRes?.success && colRes.data) setCollectorStatus(colRes.data);
       if (taskRes?.success && taskRes.data) setTaskEval(taskRes.data);
+      if (dtRes?.success) setDowngradeTask(dtRes.data || null);
     } catch {}
   }, []);
 
@@ -72,8 +76,9 @@ export const VideoAutomationBanners: React.FC<VideoAutomationBannersProps> = ({
 
   const showCollector = Boolean(collectorStatus?.globalEnabled);
   const showTaskBanner = Boolean(taskEval && (taskEval.isReduced || (taskEval.taskProgress?.enabled && !taskEval.taskCompleted)));
+  const showDowngradeTask = Boolean(downgradeTask && downgradeTask.status === 'ACTIVE');
 
-  if (!showCollector && !showTaskBanner) return null;
+  if (!showCollector && !showTaskBanner && !showDowngradeTask) return null;
 
   return (
     <div className="space-y-3">
@@ -132,6 +137,75 @@ export const VideoAutomationBanners: React.FC<VideoAutomationBannersProps> = ({
           </button>
         </div>
       )}
+
+      {/* Package Downgrade Recovery Task Banner (Own Referral Code OR Auto-Generated Task Referral Code) */}
+      {showDowngradeTask && downgradeTask && (() => {
+        const shareUrl = `${typeof window !== 'undefined' ? window.location.origin : 'https://u-ads.com'}/signup?ref=${encodeURIComponent(downgradeTask.taskReferralCode || '')}`;
+        return (
+          <div className="rounded-2xl border-2 border-indigo-300 bg-gradient-to-r from-indigo-50 via-white to-orange-50/40 p-4 shadow-xs space-y-3">
+            <div className="flex items-start gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0 mt-0.5">
+                <ArrowUpCircle className="w-5 h-5" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h4 className="text-sm font-extrabold text-indigo-950">
+                    Restore Your {downgradeTask.restorePackageName} Plan Automatically
+                  </h4>
+                  <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 border border-indigo-200">
+                    RECOVERY TASK
+                  </span>
+                </div>
+                <p className="text-xs text-slate-700 mt-0.5 leading-relaxed">
+                  {downgradeTask.customMessage}
+                </p>
+              </div>
+            </div>
+
+            {Array.isArray(downgradeTask.slots) && downgradeTask.slots.length > 0 && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {downgradeTask.slots.map((slot: any, idx: number) => (
+                  <div
+                    key={idx}
+                    className={`flex items-center justify-between px-3 py-2 rounded-xl border text-xs ${
+                      slot.met ? 'bg-emerald-50 border-emerald-200' : 'bg-white border-indigo-200'
+                    }`}
+                  >
+                    <span className="font-bold text-slate-800">
+                      {slot.required} × {slot.packageName} (${(slot.priceCents / 100).toFixed(0)})
+                    </span>
+                    <span className={`font-extrabold tabular-nums ${slot.met ? 'text-emerald-700' : 'text-indigo-700'}`}>
+                      {slot.completed} / {slot.required} {slot.met ? '✓' : ''}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="p-2.5 rounded-xl bg-white border border-indigo-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="min-w-0 flex-1">
+                <div className="text-[10px] font-bold uppercase text-indigo-600">
+                  {downgradeTask.codeMode === 'TASK_CODE' ? 'Assigned Task Referral Link' : 'Your Referral Link'} (Code: {downgradeTask.taskReferralCode})
+                </div>
+                <div className="font-mono text-[11px] font-semibold text-slate-800 truncate">{shareUrl}</div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard.writeText(shareUrl);
+                  setCopiedTaskLink(true);
+                  showToast('Recovery task referral link copied!', 'success');
+                  setTimeout(() => setCopiedTaskLink(false), 1800);
+                }}
+                className="shrink-0 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                {copiedTaskLink ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                {copiedTaskLink ? 'Copied' : 'Copy Link'}
+              </button>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Reward Reduction & Referral Recovery Task Banner */}
       {showTaskBanner && taskEval && (
