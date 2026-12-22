@@ -3,6 +3,7 @@ import api from '../services/api.js';
 import { useAuth } from '../context/AuthContext.js';
 import { useTheme } from '../context/ThemeContext.js';
 import { useToast } from '../components/ToastProvider.js';
+import { VideoAutomationBanners } from '../components/VideoAutomationBanners.js';
 import { LedgerEntryItem, Package, PackagePurchase, Video } from '../types/index.js';
 import {
   formatDateTime,
@@ -468,6 +469,17 @@ export const WalletPage: React.FC<WalletPageProps> = ({ navigate, referralRank =
           </div>
         );
       })()}
+
+      {/* Auto $$ Collector & Reward Reduction / Referral Task Banner (above videos) */}
+      <VideoAutomationBanners
+        onCollected={() => {
+          api.getVideos().then((r) => {
+            if (r.success && Array.isArray(r.data)) setVideos(r.data);
+          }).catch(() => {});
+          refreshWallet();
+        }}
+        navigate={navigate}
+      />
 
       {/* 4. TODAY'S ADS (ALL PUBLISHED ADS — LOCKED ONES DARK GREY, EDITABLE CYCLE TEXT, OPTIONAL HIDE REWARD AMOUNTS) */}
       <section className="space-y-3.5">

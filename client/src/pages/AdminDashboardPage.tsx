@@ -273,8 +273,50 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
   const [settingEdits, setSettingEdits] = useState<Record<string, string>>({});
   const [savingSettingKey, setSavingSettingKey] = useState<string | null>(null);
 
-  // Receipt Modal (User Proof Slip Viewer)
+  // Receipt Modal (User Proof Slip Viewer + Super Admin Delete Screenshot)
   const [receiptModal, setReceiptModal] = useState<string | null>(null);
+  const [receiptMeta, setReceiptMeta] = useState<{ type: 'deposit' | 'withdrawal' | 'support_message' | 'direct_message'; id: string } | null>(null);
+  const [deletingScreenshot, setDeletingScreenshot] = useState(false);
+  const [confirmDeleteScreenshot, setConfirmDeleteScreenshot] = useState(false);
+
+  const openReceiptViewer = (
+    url: string | null | undefined,
+    meta?: { type: 'deposit' | 'withdrawal' | 'support_message' | 'direct_message'; id: string }
+  ) => {
+    if (!url) return;
+    setReceiptModal(url);
+    setReceiptMeta(meta || null);
+    setConfirmDeleteScreenshot(false);
+    setReceiptZoomed(false);
+  };
+
+  const handleDeleteCurrentScreenshot = async () => {
+    if (!receiptMeta || deletingScreenshot) return;
+    setDeletingScreenshot(true);
+    setActionSuccess(null);
+    setActionError(null);
+    try {
+      const res = await api.adminDeleteScreenshot(receiptMeta.type, receiptMeta.id);
+      if (res.success) {
+        setActionSuccess('User screenshot permanently deleted.');
+        setReceiptModal(null);
+        setReceiptMeta(null);
+        setConfirmDeleteScreenshot(false);
+        if (receiptMeta.type === 'deposit') loadDeposits();
+        if (receiptMeta.type === 'withdrawal') loadWithdrawals();
+        if (receiptMeta.type === 'support_message') {
+          loadSupportConversations(true);
+        }
+        if (dossierUserId) openUserDossier(dossierUserId);
+      } else {
+        setActionError(res.error?.message || 'Failed to delete screenshot.');
+      }
+    } catch {
+      setActionError('Error deleting screenshot.');
+    } finally {
+      setDeletingScreenshot(false);
+    }
+  };
 
   // Action Modals & State
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
@@ -2938,7 +2980,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                           {dep.proofImageUrl ? (
                             <button
                               type="button"
-                              onClick={() => setReceiptModal(dep.proofImageUrl)}
+                              onClick={() => openReceiptViewer(dep.proofImageUrl, { type: 'deposit', id: dep.id })}
                               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-purple-50 text-purple-700 hover:bg-purple-100 border border-purple-200 transition-colors shadow-2xs"
                             >
                               <Eye className="w-3.5 h-3.5" />
@@ -3204,7 +3246,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                               {w.payoutProofUrl && (
                                 <button
                                   type="button"
-                                  onClick={() => setReceiptModal(w.payoutProofUrl)}
+                                  onClick={() => openReceiptViewer(w.payoutProofUrl, { type: 'withdrawal', id: w.id })}
                                   className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-bold bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200 cursor-pointer"
                                 >
                                   <Eye className="w-3 h-3" />
@@ -3432,7 +3474,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                                       title="Activate a lifetime package for this member"
                                     >
                                       <Layers className="w-3 h-3" />
-                                      Activate Plan
+                                      Change Plan
                                     </button>
                                   </>
                                 )}
@@ -4482,7 +4524,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                                     {msg.attachmentUrl.startsWith('data:image/') ||
                                     msg.attachmentUrl.match(/\.(jpeg|jpg|gif|png|webp)/i) ? (
                                       <div
-                                        onClick={() => setReceiptModal(msg.attachmentUrl || null)}
+                                        onClick={() => openReceiptViewer(msg.attachmentUrl, { type: 'support_message', id: msg.id })}
                                         className="cursor-pointer group relative rounded-xl overflow-hidden border border-black/15 max-h-48 bg-black/5"
                                       >
                                         <img
@@ -5586,15 +5628,48 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                   <ExternalLink className="w-3.5 h-3.5" /> Open in New Tab
                 </button>
               </div>
-              <button
-                onClick={() => {
-                  setReceiptModal(null);
-                  setReceiptZoomed(false);
-                }}
-                className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white cursor-pointer"
-              >
-                Close Viewer
-              </button>
+              <div className="flex items-center gap-2">
+                {user?.role === 'SUPER_ADMIN' && receiptMeta && (
+                  confirmDeleteScreenshot ? (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={deletingScreenshot}
+                        onClick={handleDeleteCurrentScreenshot}
+                        className="px-3 py-2 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white cursor-pointer"
+                      >
+                        {deletingScreenshot ? 'Deleting…' : 'Confirm Delete'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteScreenshot(false)}
+                        className="px-2.5 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteScreenshot(true)}
+                      className="px-3 py-2 rounded-xl text-xs font-bold bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" /> Delete Screenshot
+                    </button>
+                  )
+                )}
+                <button
+                  onClick={() => {
+                    setReceiptModal(null);
+                    setReceiptMeta(null);
+                    setConfirmDeleteScreenshot(false);
+                    setReceiptZoomed(false);
+                  }}
+                  className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white cursor-pointer"
+                >
+                  Close Viewer
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -5900,7 +5975,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                                 {d.proofImageUrl ? (
                                   <button
                                     type="button"
-                                    onClick={() => setReceiptModal(d.proofImageUrl)}
+                                    onClick={() => openReceiptViewer(d.proofImageUrl, { type: 'deposit', id: d.id })}
                                     className="px-2 py-0.5 rounded bg-purple-50 text-purple-700 border border-purple-200 text-[10px] font-bold hover:bg-purple-100 cursor-pointer"
                                   >
                                     View Slip
@@ -5980,7 +6055,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                                 {w.payoutProofUrl && (
                                   <button
                                     type="button"
-                                    onClick={() => setReceiptModal(w.payoutProofUrl)}
+                                    onClick={() => openReceiptViewer(w.payoutProofUrl, { type: 'withdrawal', id: w.id })}
                                     className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold hover:bg-emerald-100 cursor-pointer"
                                   >
                                     <Eye className="w-3 h-3" />
@@ -7646,7 +7721,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                   <Layers className="w-4 h-4" />
                 </div>
                 <div>
-                  <h3 className="text-sm font-bold text-slate-900">Activate Package for Member</h3>
+                  <h3 className="text-sm font-bold text-slate-900">Change / Upgrade / Downgrade Plan</h3>
                   <p className="text-[11px] text-slate-500">
                     For <strong>{activatePkgModal.fullName}</strong> ({activatePkgModal.email})
                   </p>
@@ -7661,7 +7736,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
               </button>
             </div>
             <div className="space-y-2 text-xs">
-              <label className="block font-bold text-slate-700">Select Lifetime Package</label>
+              <label className="block font-bold text-slate-700">Select Target Package (Upgrade or Downgrade)</label>
               <select
                 required
                 value={activatePkgId}
@@ -7678,7 +7753,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                 ))}
               </select>
               <p className="text-[11px] text-slate-500">
-                Activates the chosen plan directly for this member (admin-activated plans earn $0 referral commission).
+                Supports both <strong>Upgrades</strong> (e.g. $500 → $3,000) and <strong>Downgrades</strong> (e.g. $500 → $50). Account level updates immediately and full audit logs are recorded.
               </p>
             </div>
             <div className="flex gap-2.5 pt-1">
@@ -7694,7 +7769,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                 disabled={savingActivatePkg || !activatePkgId}
                 className="btn-primary flex-1"
               >
-                {savingActivatePkg ? 'Activating…' : 'Activate Package'}
+                {savingActivatePkg ? 'Updating Plan…' : 'Update Member Plan'}
               </button>
             </div>
           </form>

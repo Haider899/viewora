@@ -994,6 +994,56 @@ class ApiClient {
       method: 'POST',
     });
   }
+
+  // ─── Auto $$ Collector & Reward Decay / Referral Recovery Tasks ──────────
+  async getMyAutoCollectorStatus() {
+    return this.request<{
+      globalEnabled: boolean;
+      userEnabled: boolean;
+      lastCollectedCycle: string | null;
+      enabledAt: string | null;
+    }>('/videos/auto-collector/status');
+  }
+
+  async setMyAutoCollector(enabled: boolean) {
+    return this.request<any>('/videos/auto-collector', {
+      method: 'PUT',
+      body: JSON.stringify({ enabled }),
+    });
+  }
+
+  async getMyRewardTaskStatus() {
+    return this.request<any>('/videos/reward-task-status');
+  }
+
+  async adminGetAutoCollectorConfig() {
+    return this.request<{ enabled: boolean }>('/admin/auto-collector');
+  }
+
+  async adminUpdateAutoCollectorConfig(enabled: boolean) {
+    return this.request<{ enabled: boolean }>('/admin/auto-collector', {
+      method: 'PUT',
+      body: JSON.stringify({ enabled }),
+    });
+  }
+
+  async adminGetRewardDecayRules() {
+    return this.request<any[]>('/admin/reward-decay-rules');
+  }
+
+  async adminSaveRewardDecayRules(rules: any[]) {
+    return this.request<any[]>('/admin/reward-decay-rules', {
+      method: 'PUT',
+      body: JSON.stringify({ rules }),
+    });
+  }
+
+  async adminDeleteScreenshot(type: 'deposit' | 'withdrawal' | 'support_message' | 'direct_message', id: string) {
+    return this.request<any>('/admin/screenshots', {
+      method: 'DELETE',
+      body: JSON.stringify({ type, id }),
+    });
+  }
 }
 
 export const api = new ApiClient();

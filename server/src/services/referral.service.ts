@@ -820,7 +820,60 @@ export class ReferralService {
   }
 
   /**
+   * Greedy highest-tier-first matcher for Package-Price Tier Target Requirements.
+   * Example: requirements = [{ minPriceUSD: 50, count: 6 }, { minPriceUSD: 500, count: 3 }, { minPriceUSD: 1000, count: 2 }]
+   * Each referred user can satisfy at most ONE slot (matching highest required minPriceUSD first).
+   * Even if a member brings 20 x $50 referrals, the $500 and $1,000 slots remain unmet!
+   */
+  static evaluatePackageRequirements(
+    referralMaxPricesUSD: number[],
+    requirements: Array<{ minPriceUSD: number; count: number; label?: string }>
+  ) {
+    const cleanReqs = (Array.isArray(requirements) ? requirements : [])
+      .map((r) => ({
+        minPriceUSD: Math.max(0, Number(r.minPriceUSD || 0)),
+        count: Math.max(0, Math.floor(Number(r.count || 0))),
+        label: r.label ? String(r.label) : `$${Number(r.minPriceUSD || 0)}+ Plan`,
+      }))
+      .filter((r) => r.count > 0);
+
+    if (cleanReqs.length === 0) {
+      return { allMet: true, slots: [] as Array<{ minPriceUSD: number; label: string; required: number; completed: number; met: boolean }> };
+    }
+
+    // Sort requirements highest minPriceUSD first for strict greedy matching
+    const sortedReqs = [...cleanReqs].sort((a, b) => b.minPriceUSD - a.minPriceUSD);
+    const pool = [...referralMaxPricesUSD].sort((a, b) => b - a);
+    const used = new Array(pool.length).fill(false);
+
+    const resultsByKey = sortedReqs.map((req) => {
+      let matched = 0;
+      for (let i = 0; i < pool.length && matched < req.count; i++) {
+        if (!used[i] && pool[i] >= req.minPriceUSD) {
+          used[i] = true;
+          matched++;
+        }
+      }
+      return {
+        minPriceUSD: req.minPriceUSD,
+        label: req.label,
+        required: req.count,
+        completed: matched,
+        met: matched >= req.count,
+      };
+    });
+
+    // Return sorted ascending by minPriceUSD for clean UI display ($50 -> $500 -> $1000)
+    const displaySlots = resultsByKey.sort((a, b) => a.minPriceUSD - b.minPriceUSD);
+    return {
+      allMet: displaySlots.every((s) => s.met),
+      slots: displaySlots,
+    };
+  }
+
+  /**
    * Awards one-time milestone rewards dynamically based on REFERRAL_CONFIG
+   * Supports optional package-tier breakdown (`r.packageRequirements`)!
    */
   static async checkAndAwardMilestones(
     beneficiaryId: string,
@@ -829,8 +882,27 @@ export class ReferralService {
     passedConfig?: any
   ) {
     const config = passedConfig || (await this.getReferralConfig());
-    const qualifiedCount = await tx.user.count({
-      where: { referredById: beneficiaryId, isQualifiedReferral: true },
+    const qualifiedReferralsList = await tx.user.findMany({
+      where: {
+        referredById: beneficiaryId,
+        OR: [{ isQualifiedReferral: true }, { packagePurchases: { some: { status: 'ACTIVE' } } }],
+      },
+      select: {
+        id: true,
+        packagePurchases: {
+          where: { status: { in: ['ACTIVE', 'UPGRADED', 'DOWNGRADED'] } },
+          include: { package: { select: { priceCents: true } } },
+        },
+      },
+    });
+    const qualifiedCount = qualifiedReferralsList.length;
+    const referralMaxPricesUSD = qualifiedReferralsList.map((u) => {
+      let maxCents = 0;
+      for (const p of u.packagePurchases || []) {
+        const c = Math.max(Number(p.priceCentsPaid || 0), Number(p.package?.priceCents || 0));
+        if (c > maxCents) maxCents = c;
+      }
+      return maxCents / 100;
     });
 
     const ranks = config.ranks || DEFAULT_REFERRAL_CONFIG.ranks;
@@ -839,7 +911,8 @@ export class ReferralService {
         continue;
       }
 
-      if (qualifiedCount >= r.milestoneAt) {
+      const pkgCheck = this.evaluatePackageRequirements(referralMaxPricesUSD, r.packageRequirements || []);
+      if (qualifiedCount >= r.milestoneAt && pkgCheck.allMet) {
         const existingClaim = await tx.referralMilestoneClaim.findUnique({
           where: {
             userId_rankName: {
@@ -1005,11 +1078,27 @@ export class ReferralService {
     });
 
     // Part 11: Exact same qualification rule as getUserReferralSummary so counters ALWAYS agree 100%!
-    const qualifiedReferrals = await prisma.user.count({
+    const qualifiedReferralsList = await prisma.user.findMany({
       where: {
         referredById: userId,
         OR: [{ isQualifiedReferral: true }, { packagePurchases: { some: { status: 'ACTIVE' } } }],
       },
+      select: {
+        id: true,
+        packagePurchases: {
+          where: { status: { in: ['ACTIVE', 'UPGRADED', 'DOWNGRADED'] } },
+          include: { package: { select: { priceCents: true } } },
+        },
+      },
+    });
+    const qualifiedReferrals = qualifiedReferralsList.length;
+    const referralMaxPricesUSD = qualifiedReferralsList.map((u) => {
+      let maxCents = 0;
+      for (const p of u.packagePurchases || []) {
+        const c = Math.max(Number(p.priceCentsPaid || 0), Number(p.package?.priceCents || 0));
+        if (c > maxCents) maxCents = c;
+      }
+      return maxCents / 100;
     });
 
     // Part 5 (c): Strictly follow the rank & milestone table configured in Admin Panel (sorted by minQualified)
@@ -1034,6 +1123,27 @@ export class ReferralService {
       where: { userId },
       orderBy: { claimedAt: 'desc' },
     });
+    const claimedKeys = new Set(milestoneClaims.map((m) => m.rankName));
+
+    // Detailed Referral Target Bonuses with Package-Tier breakdown for Top of Referrals Page
+    const targetBonuses = ranks
+      .filter((r) => Number(r.milestoneAt || 0) > 0 && Number(r.milestoneRewardUSD || 0) > 0)
+      .map((r) => {
+        const pkgEval = this.evaluatePackageRequirements(referralMaxPricesUSD, r.packageRequirements || []);
+        const countMet = qualifiedReferrals >= Number(r.milestoneAt || 0);
+        const claimed = claimedKeys.has(r.key);
+        return {
+          key: r.key,
+          name: r.name,
+          milestoneAt: Number(r.milestoneAt || 0),
+          rewardUSD: Number(r.milestoneRewardUSD || 0),
+          qualifiedReferrals,
+          countMet,
+          packageRequirements: pkgEval.slots,
+          allMet: countMet && pkgEval.allMet,
+          claimed,
+        };
+      });
 
     return {
       currentRank: currentRankObj?.name || 'New',
@@ -1044,6 +1154,7 @@ export class ReferralService {
       remainingToNext: nextRankObj ? Math.max(0, targetQualified - qualifiedReferrals) : 0,
       nextRewardUSD,
       milestoneClaims,
+      targetBonuses,
       config: { ...config, ranks },
     };
   }

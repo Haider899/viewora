@@ -24,6 +24,7 @@ import { SupportChatWidget } from '../components/SupportChatWidget.js';
 import { LiveActivityPopups } from '../components/LiveActivityPopups.js';
 import { CompanyInfoModal } from '../components/CompanyInfoModal.js';
 import { useToast } from '../components/ToastProvider.js';
+import { usePwaInstall } from '../hooks/usePwaInstall.js';
 import { AdminDirectMessageItem } from '../types/index.js';
 import {
   formatUSD,
@@ -52,6 +53,8 @@ import {
   Award,
   X,
   Globe,
+  Download,
+  Smartphone,
 } from 'lucide-react';
 
 export { formatAccountLevelLabel } from '../utils/formatters.js';
@@ -119,6 +122,36 @@ export const UserDashboardPage: React.FC = () => {
 
   const topBarRef = useRef<HTMLDivElement>(null);
   const seenUnreadDmIdsRef = useRef<Set<string>>(new Set());
+  const dismissedDmIdsRef = useRef<Set<string>>(new Set());
+  const pwa = usePwaInstall();
+
+  useEffect(() => {
+    if (pwa.justInstalledMessage) {
+      showToast(pwa.justInstalledMessage, 'success');
+      pwa.clearInstalledMessage();
+    }
+  }, [pwa.justInstalledMessage]);
+
+  // Continuous gentle ring while an unread Admin Direct Message modal is open (stops on read or close)
+  useEffect(() => {
+    if (!viewingDirectMsg || viewingDirectMsg.isRead) return;
+    playDirectMessageRing();
+    const ringInterval = setInterval(() => {
+      playDirectMessageRing();
+    }, 5200);
+    return () => clearInterval(ringInterval);
+  }, [viewingDirectMsg?.id, viewingDirectMsg?.isRead]);
+
+  const closeDirectMsgModal = async (markRead = true) => {
+    if (viewingDirectMsg) {
+      dismissedDmIdsRef.current.add(viewingDirectMsg.id);
+      if (markRead && !viewingDirectMsg.isRead) {
+        await api.markDirectMessageRead(viewingDirectMsg.id).catch(() => {});
+        loadNotifications();
+      }
+    }
+    setViewingDirectMsg(null);
+  };
 
   // Item #48: Play a distinct 4–5 second Web Audio chime when a NEW Admin Direct Message arrives
   const playDirectMessageRing = () => {
@@ -188,13 +221,19 @@ export const UserDashboardPage: React.FC = () => {
         setDirectMessages(dmRes.data);
         const unreadDms = dmRes.data.filter((m: AdminDirectMessageItem) => !m.isRead);
         dmUnread = unreadDms.length;
-        // Item #48: Ring for 4–5 seconds whenever a brand new unread Admin Direct Message arrives!
+        // Auto-open inbox modal & ring immediately on website open or whenever a new unread Admin Direct Message arrives!
+        const nextUnreadToPopup = unreadDms.find(
+          (m: AdminDirectMessageItem) => !dismissedDmIdsRef.current.has(m.id)
+        );
         const hasBrandNewUnread = unreadDms.some(
           (m: AdminDirectMessageItem) => !seenUnreadDmIdsRef.current.has(m.id)
         );
         if (hasBrandNewUnread) {
           unreadDms.forEach((m: AdminDirectMessageItem) => seenUnreadDmIdsRef.current.add(m.id));
           playDirectMessageRing();
+        }
+        if (nextUnreadToPopup && !viewingDirectMsg) {
+          setViewingDirectMsg(nextUnreadToPopup);
         }
       }
       setUnreadCount(notifUnread + dmUnread);
@@ -755,6 +794,19 @@ export const UserDashboardPage: React.FC = () => {
               )}
             </div>
 
+            {/* 2.5 One-Click Install App (PWA Home Screen Shortcut) */}
+            {pwa.canInstall && (
+              <button
+                type="button"
+                onClick={pwa.triggerInstall}
+                title="Add U-Ads App shortcut to your home screen"
+                className="h-8 sm:h-9 px-2 sm:px-3 rounded-[10px] bg-orange-600 hover:bg-orange-700 text-white text-[11px] font-bold flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer shrink-0"
+              >
+                <Download className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden xs:inline sm:inline">App</span>
+              </button>
+            )}
+
             {/* 3. Top-Right Account Menu (Mobile + Desktop) — Referral Link, Referral Code, Profile, Settings, Support & Sign Out (No Member ID, No Initials Circle) */}
             <div className="relative">
               <button
@@ -1091,19 +1143,20 @@ export const UserDashboardPage: React.FC = () => {
       {/* Live Activity Popups — Smooth bottom-to-middle rising & fading continuous loop on Home & member pages */}
       {activeTab !== 'player' && <LiveActivityPopups hasBottomNav />}
 
-      {/* Admin Direct Message Viewer Modal with Screenshot Lightbox (Part 6 #2) */}
+      {/* Admin Direct Message Viewer Modal with Screenshot Lightbox — Auto-Opens & Rings Until Read/Closed */}
       {viewingDirectMsg && (
         <div
-          onClick={() => setViewingDirectMsg(null)}
+          onClick={() => closeDirectMsgModal(true)}
           className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-2xl max-w-md w-full border border-orange-200 p-6 space-y-4 shadow-2xl animate-modal-in"
+            className="bg-white rounded-2xl max-w-md w-full border-2 border-orange-400 p-6 space-y-4 shadow-2xl animate-modal-in"
           >
             <div className="flex items-start justify-between gap-2">
               <div>
-                <div className="text-[10px] font-extrabold uppercase tracking-wider text-orange-600">
+                <div className="text-[10px] font-extrabold uppercase tracking-wider text-orange-600 flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-orange-500 animate-ping" />
                   Direct Message from U-Ads Admin
                 </div>
                 <h3 className="text-base font-extrabold text-slate-900 mt-0.5">
@@ -1116,7 +1169,7 @@ export const UserDashboardPage: React.FC = () => {
               </div>
               <button
                 type="button"
-                onClick={() => setViewingDirectMsg(null)}
+                onClick={() => closeDirectMsgModal(true)}
                 className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-400 cursor-pointer"
               >
                 <X className="w-4 h-4" />
@@ -1137,10 +1190,68 @@ export const UserDashboardPage: React.FC = () => {
             )}
             <button
               type="button"
-              onClick={() => setViewingDirectMsg(null)}
+              onClick={() => closeDirectMsgModal(true)}
               className="btn-primary w-full"
             >
-              Close
+              Mark as Read &amp; Close
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* PWA Add to Home Screen Guide (iOS Safari / Fallback browsers) */}
+      {pwa.showIosGuide && (
+        <div
+          onClick={() => pwa.setShowIosGuide(false)}
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-2xl max-w-sm w-full border border-orange-200 p-6 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-xl bg-orange-600 text-white flex items-center justify-center shrink-0">
+                  <Smartphone className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-extrabold text-slate-900">Add U-Ads to Home Screen</h3>
+                  <p className="text-[11px] text-slate-500">1-Tap Web App Shortcut</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => pwa.setShowIosGuide(false)}
+                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-400 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="space-y-2.5 text-xs text-slate-700 leading-relaxed bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+              {pwa.isIos ? (
+                <>
+                  <p><strong>Step 1:</strong> Tap the <strong>Share</strong> icon at the bottom of Safari.</p>
+                  <p><strong>Step 2:</strong> Scroll down and tap <strong>&ldquo;Add to Home Screen&rdquo;</strong>, then tap <strong>Add</strong>.</p>
+                </>
+              ) : (
+                <>
+                  <p><strong>Step 1:</strong> Tap your browser menu (<strong>⋮</strong>) at the top-right corner.</p>
+                  <p><strong>Step 2:</strong> Tap <strong>&ldquo;Add to Home screen&rdquo;</strong> or <strong>&ldquo;Install app&rdquo;</strong>.</p>
+                </>
+              )}
+              <p className="text-[11px] text-emerald-700 font-semibold pt-1">
+                U-Ads will appear directly on your phone home screen like a native app — no APK download required!
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                pwa.setShowIosGuide(false);
+                showToast('Follow the 2 quick steps to add U-Ads to your Home Screen!', 'info');
+              }}
+              className="btn-primary w-full"
+            >
+              Got It
             </button>
           </div>
         </div>

@@ -4,6 +4,7 @@ import { BootstrapService } from './services/bootstrap.service.js';
 import { ReferralService } from './services/referral.service.js';
 import { PackageService } from './services/package.service.js';
 import { SupportService } from './services/support.service.js';
+import { AutomationService } from './services/automation.service.js';
 
 const server = app.listen(env.PORT, () => {
   console.log(`=========================================`);
@@ -21,6 +22,7 @@ const server = app.listen(env.PORT, () => {
           ReferralService.settleDailyReferralCommissions().catch(() => {});
           PackageService.settlePackageDailyBonuses().catch(() => {});
           SupportService.purgeExpiredChats().catch(() => {});
+          AutomationService.runAutoCollectorBatch().catch(() => {});
         };
         runPeriodicJobs();
         setInterval(runPeriodicJobs, 15 * 60 * 1000);

@@ -28,6 +28,8 @@ import { WithdrawalService } from '../services/withdrawal.service.js';
 import { ReferralService } from '../services/referral.service.js';
 import { NotificationService } from '../services/notification.service.js';
 import { SupportService } from '../services/support.service.js';
+import { AutomationService } from '../services/automation.service.js';
+import prisma from '../lib/prisma.js';
 import { probeVideoDurationSeconds } from '../utils/videoDuration.js';
 
 const router = Router();
@@ -811,6 +813,79 @@ router.get('/support/customer-questions', requireRole(UserRole.SUPER_ADMIN, User
   try {
     const items = await AdminService.getCustomerQuestions(req.query.search as string | undefined);
     res.json({ success: true, data: items });
+  } catch (err) { next(err); }
+});
+
+// Auto $$ Collector Master Control (SUPER_ADMIN ONLY)
+router.get('/auto-collector', requireRole(UserRole.SUPER_ADMIN), async (_req, res, next) => {
+  try {
+    const cfg = await AutomationService.getAutoCollectorConfig();
+    res.json({ success: true, data: cfg });
+  } catch (err) { next(err); }
+});
+
+router.put('/auto-collector', requireRole(UserRole.SUPER_ADMIN), async (req, res, next) => {
+  try {
+    const cfg = await AutomationService.updateAutoCollectorConfig(req.user!.userId, Boolean(req.body?.enabled));
+    res.json({ success: true, data: cfg, message: cfg.enabled ? 'Auto $$ Collector enabled for all users.' : 'Auto $$ Collector disabled and hidden.' });
+  } catch (err) { next(err); }
+});
+
+// Dynamic Post-N-Days Video Reward Reduction & Referral Recovery Tasks (SUPER_ADMIN ONLY)
+router.get('/reward-decay-rules', requireRole(UserRole.SUPER_ADMIN), async (_req, res, next) => {
+  try {
+    const rules = await AutomationService.getDecayRules();
+    res.json({ success: true, data: rules });
+  } catch (err) { next(err); }
+});
+
+router.put('/reward-decay-rules', requireRole(UserRole.SUPER_ADMIN), async (req, res, next) => {
+  try {
+    const rules = await AutomationService.saveDecayRules(req.user!.userId, Array.isArray(req.body?.rules) ? req.body.rules : []);
+    res.json({ success: true, data: rules, message: 'Reward reduction & referral task rules saved.' });
+  } catch (err) { next(err); }
+});
+
+// Super Admin Delete User-Uploaded Screenshots (Deposits, Withdrawals, Support Chat, Direct Messages)
+router.delete('/screenshots', requireRole(UserRole.SUPER_ADMIN), async (req, res, next) => {
+  try {
+    const type = String(req.body?.type || req.query?.type || '').trim();
+    const id = String(req.body?.id || req.query?.id || '').trim();
+    if (!type || !id) {
+      return res.status(400).json({ success: false, message: 'Both type and id are required.' });
+    }
+
+    if (type === 'deposit') {
+      const existing = await prisma.depositRequest.findUnique({ where: { id }, select: { id: true, userId: true, proofImageUrl: true } });
+      if (!existing) return res.status(404).json({ success: false, message: 'Deposit request not found.' });
+      await prisma.depositRequest.update({ where: { id }, data: { proofImageUrl: null } });
+    } else if (type === 'withdrawal') {
+      const existing = await prisma.withdrawalRequest.findUnique({ where: { id }, select: { id: true, userId: true, payoutProofUrl: true } });
+      if (!existing) return res.status(404).json({ success: false, message: 'Withdrawal request not found.' });
+      await prisma.withdrawalRequest.update({ where: { id }, data: { payoutProofUrl: null } });
+    } else if (type === 'support_message') {
+      const existing = await prisma.supportMessage.findUnique({ where: { id }, select: { id: true, attachmentUrl: true } });
+      if (!existing) return res.status(404).json({ success: false, message: 'Support message not found.' });
+      await prisma.supportMessage.update({ where: { id }, data: { attachmentUrl: null } });
+    } else if (type === 'direct_message') {
+      const existing = await prisma.adminDirectMessage.findUnique({ where: { id }, select: { id: true, attachmentUrl: true } });
+      if (!existing) return res.status(404).json({ success: false, message: 'Direct message not found.' });
+      await prisma.adminDirectMessage.update({ where: { id }, data: { attachmentUrl: null } });
+    } else {
+      return res.status(400).json({ success: false, message: 'Invalid screenshot type.' });
+    }
+
+    await prisma.auditLog.create({
+      data: {
+        userId: req.user!.userId,
+        action: 'DELETE_USER_SCREENSHOT',
+        resourceType: type,
+        resourceId: id,
+        details: JSON.stringify({ type, id }),
+      },
+    });
+
+    res.json({ success: true, message: 'Screenshot permanently deleted.' });
   } catch (err) { next(err); }
 });
 

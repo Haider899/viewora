@@ -178,6 +178,103 @@ export const ReferralsPage: React.FC<ReferralsProps> = () => {
         </div>
       )}
 
+      {/* Top of Referrals Page: Referral Target Bonuses with Package-Tier Breakdown */}
+      {Array.isArray((rankProgress as any)?.targetBonuses) && (rankProgress as any).targetBonuses.length > 0 && (
+        <div className="card-white p-5 space-y-4 border-orange-200/80">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
+                <Target className="w-4 h-4 text-orange-600" />
+                Referral Target Bonuses
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Complete the valid referral count and required package tiers below to unlock each extra bonus automatically.
+              </p>
+            </div>
+            <span className="text-xs font-bold px-3 py-1 rounded-full bg-orange-50 text-orange-700 border border-orange-200 tabular-nums">
+              Your Valid Referrals: {qualifiedCount}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+            {(rankProgress as any).targetBonuses.map((tb: any) => {
+              const hasPkgReqs = Array.isArray(tb.packageRequirements) && tb.packageRequirements.length > 0;
+              return (
+                <div
+                  key={tb.key}
+                  className={`rounded-xl border p-4 space-y-2.5 transition-all ${
+                    tb.claimed
+                      ? 'bg-emerald-50/70 border-emerald-200'
+                      : tb.allMet
+                      ? 'bg-orange-50/70 border-orange-300'
+                      : 'bg-slate-50/70 border-slate-200'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-extrabold text-slate-900">{tb.name} Target</div>
+                      <div className="text-[11px] font-semibold text-slate-500">
+                        {tb.milestoneAt} Valid Users Required
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <div className="text-base font-black text-emerald-700 tabular-nums">
+                        +${Number(tb.rewardUSD || 0).toFixed(2)}
+                      </div>
+                      <span
+                        className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                          tb.claimed
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-white text-slate-600 border border-slate-200'
+                        }`}
+                      >
+                        {tb.claimed ? 'Claimed ✓' : `${Math.min(qualifiedCount, tb.milestoneAt)} / ${tb.milestoneAt}`}
+                      </span>
+                    </div>
+                  </div>
+
+                  {hasPkgReqs ? (
+                    <div className="space-y-1.5 pt-2 border-t border-slate-200/80">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                        Required Package Breakdown
+                      </div>
+                      {tb.packageRequirements.map((slot: any, idx: number) => (
+                        <div
+                          key={idx}
+                          className="flex items-center justify-between text-xs bg-white rounded-lg px-2.5 py-1.5 border border-slate-200/80"
+                        >
+                          <span className="font-semibold text-slate-700">
+                            {slot.required} × ${slot.minPriceUSD}+ Plan Users
+                          </span>
+                          <span
+                            className={`font-extrabold tabular-nums ${
+                              slot.met ? 'text-emerald-600' : 'text-orange-600'
+                            }`}
+                          >
+                            {slot.completed} / {slot.required} {slot.met ? '✓' : ''}
+                          </span>
+                        </div>
+                      ))}
+                      <p className="text-[11px] text-slate-500 leading-relaxed pt-1">
+                        Bring{' '}
+                        {tb.packageRequirements
+                          .map((s: any) => `${s.required} user${s.required === 1 ? '' : 's'} with $${s.minPriceUSD}+ plan`)
+                          .join(', ')}{' '}
+                        to become eligible for this +${Number(tb.rewardUSD || 0).toFixed(2)} bonus.
+                      </p>
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-slate-500 pt-1 border-t border-slate-200/70">
+                      Invite {tb.milestoneAt} valid package-activated users to earn +${Number(tb.rewardUSD || 0).toFixed(2)} USD.
+                    </p>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* Item #38: Unified Single-Truth Rank Progress Card — follows active Orange / Green theme! */}
       <div
         className={`rounded-2xl text-white p-6 shadow-md border space-y-5 ${

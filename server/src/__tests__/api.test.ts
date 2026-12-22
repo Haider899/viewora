@@ -2007,4 +2007,161 @@ describe('U-Ads API & RBAC Integration Tests', () => {
       await request(app).delete(`/api/v1/admin/users/${uId}`).set('Authorization', `Bearer ${adminToken}`);
     }
   });
+
+  it('38. Auto $$ Collector, Post-N-Days Reward Decay + Referral Task, Super Admin Downgrade, Screenshot Delete & Package-Tier Referral Target', async () => {
+    const uniq = Date.now();
+    const reg = await request(app).post('/api/v1/auth/register').send({
+      fullName: 'Feature7 Tester',
+      email: `feat7_${uniq}@example.com`,
+      password: 'Password123!',
+    });
+    expect(reg.status).toBe(201);
+    const uId = reg.body.data.user.id;
+    const uToken = reg.body.data.token;
+    const uRefCode = reg.body.data.user.referralCode;
+
+    let refUserId: string | null = null;
+    const origCollector = await request(app).get('/api/v1/admin/auto-collector').set('Authorization', `Bearer ${adminToken}`);
+    const origRules = await request(app).get('/api/v1/admin/reward-decay-rules').set('Authorization', `Bearer ${adminToken}`);
+
+    try {
+      // Find Starter & Basic packages
+      const pkgsRes = await request(app).get('/api/v1/admin/packages').set('Authorization', `Bearer ${adminToken}`);
+      const pkgs: any[] = pkgsRes.body.data || [];
+      const sortedPkgs = [...pkgs].sort((a, b) => a.priceCents - b.priceCents);
+      const lowPkg = sortedPkgs[0];
+      const highPkg = sortedPkgs[1] || sortedPkgs[0];
+      expect(lowPkg).toBeTruthy();
+
+      // A. Super Admin activates High plan then DOWNGRADES to Low plan -> accountLevel updates downward!
+      const actHigh = await request(app)
+        .post(`/api/v1/admin/users/${uId}/activate-package`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ packageId: highPkg.id });
+      expect(actHigh.status).toBe(200);
+
+      const actLow = await request(app)
+        .post(`/api/v1/admin/users/${uId}/activate-package`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ packageId: lowPkg.id });
+      expect(actLow.status).toBe(200);
+      expect(actLow.body.data.direction).toBe(highPkg.priceCents > lowPkg.priceCents ? 'DOWNGRADE' : 'ACTIVATE');
+
+      const uAfterDowngrade = await prisma.user.findUnique({ where: { id: uId }, select: { accountLevel: true } });
+      expect(uAfterDowngrade?.accountLevel).toBe('LEVEL_1');
+
+      // B. Post-N-Days Reward Reduction + Referral Recovery Task
+      const saveRuleRes = await request(app)
+        .put('/api/v1/admin/reward-decay-rules')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          rules: [
+            {
+              id: `test-rule-${uniq}`,
+              name: 'Test 1% Decay + 1 Referral Task',
+              enabled: true,
+              targetScope: 'SELECTED_USERS',
+              selectedUserIds: [uId],
+              afterDays: 0,
+              mode: 'FLAT_PACKAGE_PERCENT',
+              flatPackagePercent: 1,
+              perVideoPercents: {},
+              taskEnabled: true,
+              taskRequiredReferrals: 1,
+              taskMinPackageUSD: lowPkg.priceCents / 100,
+              taskMessage: 'Bring 1 referral to restore full reward.',
+            },
+          ],
+        });
+      expect(saveRuleRes.status).toBe(200);
+
+      const taskBefore = await request(app).get('/api/v1/videos/reward-task-status').set('Authorization', `Bearer ${uToken}`);
+      expect(taskBefore.status).toBe(200);
+      expect(taskBefore.body.data?.isReduced).toBe(true);
+
+      // Register a referred user & activate package -> task completes & full reward restores!
+      const refReg = await request(app).post('/api/v1/auth/register').send({
+        fullName: 'Task Ref User',
+        email: `taskref_${uniq}@example.com`,
+        password: 'Password123!',
+        referralCode: uRefCode,
+      });
+      expect(refReg.status).toBe(201);
+      refUserId = refReg.body.data.user.id;
+      await request(app)
+        .post(`/api/v1/admin/users/${refUserId}/activate-package`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ packageId: lowPkg.id });
+
+      const taskAfter = await request(app).get('/api/v1/videos/reward-task-status').set('Authorization', `Bearer ${uToken}`);
+      expect(taskAfter.status).toBe(200);
+      expect(taskAfter.body.data?.taskCompleted).toBe(true);
+      expect(taskAfter.body.data?.isReduced).toBe(false);
+
+      // C. Auto $$ Collector: blocked when OFF, collects daily video rewards automatically when ON
+      await request(app).put('/api/v1/admin/auto-collector').set('Authorization', `Bearer ${adminToken}`).send({ enabled: false });
+      const blockedCol = await request(app).put('/api/v1/videos/auto-collector').set('Authorization', `Bearer ${uToken}`).send({ enabled: true });
+      expect(blockedCol.status).toBe(400);
+
+      await request(app).put('/api/v1/admin/auto-collector').set('Authorization', `Bearer ${adminToken}`).send({ enabled: true });
+      const enabledCol = await request(app).put('/api/v1/videos/auto-collector').set('Authorization', `Bearer ${uToken}`).send({ enabled: true });
+      expect(enabledCol.status).toBe(200);
+      expect(enabledCol.body.data.userEnabled).toBe(true);
+      expect(enabledCol.body.data.collectedNow.collectedCount).toBeGreaterThan(0);
+
+      // D. Super Admin Delete User-Uploaded Screenshot
+      const methodsRes = await request(app).get('/api/v1/deposits/methods').set('Authorization', `Bearer ${uToken}`);
+      const methodId = methodsRes.body.data?.[0]?.id;
+      if (methodId) {
+        const depRes = await request(app)
+          .post('/api/v1/deposits')
+          .set('Authorization', `Bearer ${uToken}`)
+          .send({
+            paymentMethodId: methodId,
+            amountCents: 2000,
+            transactionRef: `TX-SS-${uniq}`,
+            proofImageUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+          });
+        expect(depRes.status).toBe(201);
+        const depId = depRes.body.data.id;
+
+        const delSs = await request(app)
+          .delete('/api/v1/admin/screenshots')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({ type: 'deposit', id: depId });
+        expect(delSs.status).toBe(200);
+
+        const depAfter = await prisma.depositRequest.findUnique({ where: { id: depId }, select: { proofImageUrl: true } });
+        expect(depAfter?.proofImageUrl).toBeNull();
+      }
+
+      // E. Referral Target Bonus Package-Tier Breakdown (20 x $50 does NOT satisfy 2 x $500!)
+      const { ReferralService } = await import('../services/referral.service.js');
+      const twentyFifty = Array(20).fill(50);
+      const reqs = [
+        { minPriceUSD: 50, count: 6 },
+        { minPriceUSD: 500, count: 3 },
+        { minPriceUSD: 1000, count: 2 },
+      ];
+      const unmet = ReferralService.evaluatePackageRequirements(twentyFifty, reqs);
+      expect(unmet.allMet).toBe(false);
+
+      const exactMix = [...Array(6).fill(50), ...Array(3).fill(500), ...Array(2).fill(1000)];
+      const met = ReferralService.evaluatePackageRequirements(exactMix, reqs);
+      expect(met.allMet).toBe(true);
+    } finally {
+      await request(app)
+        .put('/api/v1/admin/auto-collector')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ enabled: Boolean(origCollector.body.data?.enabled) });
+      await request(app)
+        .put('/api/v1/admin/reward-decay-rules')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ rules: Array.isArray(origRules.body.data) ? origRules.body.data : [] });
+      if (refUserId) {
+        await request(app).delete(`/api/v1/admin/users/${refUserId}`).set('Authorization', `Bearer ${adminToken}`);
+      }
+      await request(app).delete(`/api/v1/admin/users/${uId}`).set('Authorization', `Bearer ${adminToken}`);
+    }
+  });
 });

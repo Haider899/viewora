@@ -303,6 +303,15 @@ export class VideoService {
     const dailyClaimsUsed = claimedThisCycleIds.size;
     const dailyLimitReached = !isStaff && hasActivePackage && dailyClaimsLimit > 0 && dailyClaimsUsed >= dailyClaimsLimit;
 
+    // Dynamic Post-N-Days Video Reward Reduction & Referral Recovery Task evaluation
+    let decayEval: any = null;
+    if (userId && hasActivePackage && !isStaff) {
+      try {
+        const { AutomationService } = await import('./automation.service.js');
+        decayEval = await AutomationService.evaluateUserRewardRule(userId);
+      } catch {}
+    }
+
     return videos.map((v) => {
       const isAssignedToUser = !!userId && v.assignedUserId === userId;
       const requiredLevelKey = v.minAccountLevel || TIER_TO_LEVEL[v.minPackageTier] || 'LEVEL_1';
@@ -327,7 +336,20 @@ export class VideoService {
         hasTierAccess && hasActivePackage ? effectiveUserLevel : tierPkgLevelKey,
         rewardCfg
       );
-      const effectiveRewardCents = rewardCalc.cents;
+      let effectiveRewardCents = rewardCalc.cents;
+      if (hasTierAccess && hasActivePackage && decayEval?.isReduced && decayEval?.rule) {
+        const activePriceCents = Number(userActivePurchase?.package?.priceCents || userActivePurchase?.priceCentsPaid || 0);
+        const r = decayEval.rule;
+        let appliedPct: number | null = null;
+        if (r.mode === 'PER_VIDEO_PERCENT' && r.perVideoPercents && Number(r.perVideoPercents[v.id]) > 0) {
+          appliedPct = Number(r.perVideoPercents[v.id]);
+        } else if (Number(r.flatPackagePercent) > 0) {
+          appliedPct = Number(r.flatPackagePercent);
+        }
+        if (appliedPct !== null && appliedPct > 0 && activePriceCents > 0) {
+          effectiveRewardCents = Math.max(1, Math.round((activePriceCents * appliedPct) / 100));
+        }
+      }
 
       const hasClaimedReward = claimedThisCycleIds.has(v.id);
 
@@ -457,7 +479,21 @@ export class VideoService {
       hasAccess && effectiveUserLevel !== 'NEW_USER' ? effectiveUserLevel : requiredLevelKey,
       rewardCfg
     );
-    const effectiveRewardCents = rewardCalc.cents;
+    let effectiveRewardCents = rewardCalc.cents;
+    if (userId && hasAccess && activePackageObj && !isStaffUser) {
+      try {
+        const { AutomationService } = await import('./automation.service.js');
+        const decayEval = await AutomationService.evaluateUserRewardRule(userId);
+        if (decayEval?.isReduced && decayEval?.rule) {
+          effectiveRewardCents = AutomationService.applyDecayRuleToVideoCents(
+            decayEval,
+            video.id,
+            Number(activePackageObj.priceCents || 0),
+            rewardCalc.cents
+          );
+        }
+      } catch {}
+    }
     const dailyLimitReached =
       !isStaffUser && dailyClaimsLimit > 0 && dailyClaimsUsed >= dailyClaimsLimit && !hasClaimedReward;
 

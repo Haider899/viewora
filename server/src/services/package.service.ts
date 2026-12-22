@@ -897,17 +897,24 @@ export class PackageService {
   }
 
   /**
-   * Item #19: Admin & Super Admin manual package activation for a user!
-   * Marks prior active package as UPGRADED, activates the chosen package (admin-funded -> $0 referral commission),
-   * updates account level, records AuditLog, and notifies the member.
+   * Item #19 & Client Update: Super Admin & Admin package activation / upgrade / downgrade!
+   * Supports BOTH upgrading (e.g. $500 -> $3,000) AND downgrading (e.g. $500 -> $50),
+   * updates accountLevel accurately (including downward), records full AuditLog with direction,
+   * and notifies the member.
    */
   static async adminActivatePackageForUser(adminId: string, targetUserId: string, packageId: string) {
-    const [targetUser, pkg] = await Promise.all([
+    const [targetUser, pkg, allPackages, priorActive] = await Promise.all([
       prisma.user.findUnique({
         where: { id: targetUserId },
-        select: { id: true, fullName: true, email: true, role: true, status: true },
+        select: { id: true, fullName: true, email: true, role: true, status: true, accountLevel: true },
       }),
       prisma.package.findUnique({ where: { id: packageId } }),
+      prisma.package.findMany({ orderBy: [{ priceCents: 'asc' }, { createdAt: 'asc' }] }),
+      prisma.packagePurchase.findFirst({
+        where: { userId: targetUserId, status: 'ACTIVE' },
+        orderBy: { purchasedAt: 'desc' },
+        include: { package: true },
+      }),
     ]);
 
     if (!targetUser) {
@@ -917,11 +924,24 @@ export class PackageService {
       throw { statusCode: 404, code: 'PACKAGE_NOT_FOUND', message: 'Selected package is inactive or not found.' };
     }
 
+    const prevPriceCents = priorActive?.package?.priceCents ?? priorActive?.priceCentsPaid ?? 0;
+    const direction: 'UPGRADE' | 'DOWNGRADE' | 'ACTIVATE' = !priorActive
+      ? 'ACTIVATE'
+      : pkg.priceCents < prevPriceCents
+      ? 'DOWNGRADE'
+      : pkg.priceCents > prevPriceCents
+      ? 'UPGRADE'
+      : 'ACTIVATE';
+
+    const targetLevel = AccountLevelService.mapPackageToLevel(pkg.name, allPackages);
+
     const createdPurchase = await prisma.$transaction(async (tx) => {
-      await tx.packagePurchase.updateMany({
-        where: { userId: targetUserId, status: 'ACTIVE' },
-        data: { status: 'UPGRADED' },
-      });
+      if (priorActive) {
+        await tx.packagePurchase.updateMany({
+          where: { userId: targetUserId, status: 'ACTIVE' },
+          data: { status: direction === 'DOWNGRADE' ? 'DOWNGRADED' : 'UPGRADED' },
+        });
+      }
 
       const priorCount = await tx.packagePurchase.count({ where: { userId: targetUserId } });
       const purchase = await tx.packagePurchase.create({
@@ -941,18 +961,30 @@ export class PackageService {
         include: { package: true },
       });
 
+      // Explicitly set accountLevel to match the newly assigned plan (supports both Upgrade & Downgrade!)
+      await tx.user.update({
+        where: { id: targetUserId },
+        data: { accountLevel: targetLevel },
+      });
+
       await tx.auditLog.create({
         data: {
           userId: adminId,
-          action: 'ADMIN_ACTIVATE_PACKAGE',
+          action: direction === 'DOWNGRADE' ? 'ADMIN_DOWNGRADE_PACKAGE' : direction === 'UPGRADE' ? 'ADMIN_UPGRADE_PACKAGE' : 'ADMIN_ACTIVATE_PACKAGE',
           resourceType: 'PackagePurchase',
           resourceId: purchase.id,
           details: JSON.stringify({
+            direction,
             targetUserId,
             targetUserName: targetUser.fullName,
-            packageId: pkg.id,
-            packageName: pkg.name,
-            priceCents: pkg.priceCents,
+            fromPackageId: priorActive?.packageId || null,
+            fromPackageName: priorActive?.packageName || null,
+            fromPriceCents: prevPriceCents,
+            fromAccountLevel: targetUser.accountLevel,
+            toPackageId: pkg.id,
+            toPackageName: pkg.name,
+            toPriceCents: pkg.priceCents,
+            toAccountLevel: targetLevel,
           }),
         },
       });
@@ -960,16 +992,27 @@ export class PackageService {
       return purchase;
     });
 
-    await AccountLevelService.calculateAndUpdateUserLevel(targetUserId).catch(() => {});
+    const notifTitle =
+      direction === 'DOWNGRADE'
+        ? `Plan Updated to ${pkg.name}`
+        : direction === 'UPGRADE'
+        ? `Plan Upgraded to ${pkg.name}`
+        : `${pkg.name} Plan Activated`;
+    const notifMessage =
+      direction === 'DOWNGRADE'
+        ? `Administration has updated your active plan from ${priorActive?.packageName || 'previous plan'} to ${pkg.name}.`
+        : direction === 'UPGRADE'
+        ? `Administration has upgraded your active plan from ${priorActive?.packageName || 'previous plan'} to ${pkg.name}.`
+        : `Administration has activated the ${pkg.name} lifetime plan on your account. Your ads are now unlocked!`;
 
     await NotificationService.send({
       userId: targetUserId,
       eventKey: 'rewardCredited',
-      title: `${pkg.name} Plan Activated`,
-      message: `Administration has activated the ${pkg.name} lifetime plan on your account. Your ads are now unlocked!`,
-      type: 'SUCCESS',
+      title: notifTitle,
+      message: notifMessage,
+      type: direction === 'DOWNGRADE' ? 'INFO' : 'SUCCESS',
     }).catch(() => {});
 
-    return createdPurchase;
+    return { ...createdPurchase, direction, accountLevel: targetLevel };
   }
 }

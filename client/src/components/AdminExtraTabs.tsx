@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import api from '../services/api.js';
 import { useAuth } from '../context/AuthContext.js';
 import { useTheme } from '../context/ThemeContext.js';
+import { AdminAutomationControls } from './AdminAutomationControls.js';
 import {
   Plus,
   Trash2,
@@ -1356,64 +1357,151 @@ export const AdminReferralsConfigTab: React.FC<ExtraTabProps> = ({ onSuccess, on
             <span className="col-span-2">Milestone @</span>
             <span className="col-span-3">Bonus ($ USD)</span>
           </div>
-          <div className="space-y-2">
-            {ranks.map((rk, idx) => (
-              <div key={rk.key || idx} className="grid grid-cols-12 gap-2 items-center">
-                <input
-                  value={rk.name}
-                  onChange={(e) => {
-                    const next = [...ranks];
-                    next[idx] = { ...next[idx], name: e.target.value };
-                    setConfig({ ...config, ranks: next });
-                  }}
-                  className="col-span-3 px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs font-bold"
-                />
-                <input
-                  type="number"
-                  min="0"
-                  value={rk.minQualified}
-                  onChange={(e) => {
-                    const next = [...ranks];
-                    next[idx] = { ...next[idx], minQualified: parseInt(e.target.value, 10) || 0 };
-                    setConfig({ ...config, ranks: next });
-                  }}
-                  className="col-span-2 px-2 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs font-mono"
-                />
-                <input
-                  type="number"
-                  min="0"
-                  value={rk.maxQualified}
-                  onChange={(e) => {
-                    const next = [...ranks];
-                    next[idx] = { ...next[idx], maxQualified: parseInt(e.target.value, 10) || 0 };
-                    setConfig({ ...config, ranks: next });
-                  }}
-                  className="col-span-2 px-2 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs font-mono"
-                />
-                <input
-                  type="number"
-                  min="0"
-                  value={rk.milestoneAt}
-                  onChange={(e) => {
-                    const next = [...ranks];
-                    next[idx] = { ...next[idx], milestoneAt: parseInt(e.target.value, 10) || 0 };
-                    setConfig({ ...config, ranks: next });
-                  }}
-                  className="col-span-2 px-2 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs font-mono"
-                />
-                <input
-                  type="number"
-                  min="0"
-                  value={rk.milestoneRewardUSD}
-                  onChange={(e) => {
-                    const next = [...ranks];
-                    next[idx] = { ...next[idx], milestoneRewardUSD: parseFloat(e.target.value) || 0 };
-                    setConfig({ ...config, ranks: next });
-                  }}
-                  className="col-span-3 px-2.5 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-mono font-bold text-emerald-800"
-                />
-              </div>
-            ))}
+          <div className="space-y-3">
+            {ranks.map((rk, idx) => {
+              const pkgReqs: Array<{ minPriceUSD: number; count: number }> = Array.isArray(rk.packageRequirements)
+                ? rk.packageRequirements
+                : [];
+              return (
+                <div key={rk.key || idx} className="p-3 rounded-xl bg-slate-50/70 border border-slate-200 space-y-2.5">
+                  <div className="grid grid-cols-12 gap-2 items-center">
+                    <input
+                      value={rk.name}
+                      onChange={(e) => {
+                        const next = [...ranks];
+                        next[idx] = { ...next[idx], name: e.target.value };
+                        setConfig({ ...config, ranks: next });
+                      }}
+                      className="col-span-3 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-bold"
+                    />
+                    <input
+                      type="number"
+                      min="0"
+                      value={rk.minQualified}
+                      onChange={(e) => {
+                        const next = [...ranks];
+                        next[idx] = { ...next[idx], minQualified: parseInt(e.target.value, 10) || 0 };
+                        setConfig({ ...config, ranks: next });
+                      }}
+                      className="col-span-2 px-2 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-mono"
+                    />
+                    <input
+                      type="number"
+                      min="0"
+                      value={rk.maxQualified}
+                      onChange={(e) => {
+                        const next = [...ranks];
+                        next[idx] = { ...next[idx], maxQualified: parseInt(e.target.value, 10) || 0 };
+                        setConfig({ ...config, ranks: next });
+                      }}
+                      className="col-span-2 px-2 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-mono"
+                    />
+                    <input
+                      type="number"
+                      min="0"
+                      value={rk.milestoneAt}
+                      onChange={(e) => {
+                        const next = [...ranks];
+                        next[idx] = { ...next[idx], milestoneAt: parseInt(e.target.value, 10) || 0 };
+                        setConfig({ ...config, ranks: next });
+                      }}
+                      className="col-span-2 px-2 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-mono"
+                    />
+                    <input
+                      type="number"
+                      min="0"
+                      value={rk.milestoneRewardUSD}
+                      onChange={(e) => {
+                        const next = [...ranks];
+                        next[idx] = { ...next[idx], milestoneRewardUSD: parseFloat(e.target.value) || 0 };
+                        setConfig({ ...config, ranks: next });
+                      }}
+                      className="col-span-3 px-2.5 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-mono font-bold text-emerald-800"
+                    />
+                  </div>
+
+                  {/* Package-Tier Target Breakdown Editor (e.g., 6 x $50+, 3 x $500+, 2 x $1000+) */}
+                  {Number(rk.milestoneAt || 0) > 0 && (
+                    <div className="pt-2 border-t border-slate-200/80 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                          Package-Price Tier Requirements (Optional — e.g. 6 × $50, 3 × $500, 2 × $1000)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = [...ranks];
+                            const curr = Array.isArray(next[idx].packageRequirements)
+                              ? [...next[idx].packageRequirements]
+                              : [];
+                            curr.push({ minPriceUSD: 50, count: 1 });
+                            next[idx] = { ...next[idx], packageRequirements: curr };
+                            setConfig({ ...config, ranks: next });
+                          }}
+                          className="text-[10px] font-extrabold text-orange-600 hover:text-orange-700 inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Plus className="w-3 h-3" /> Add Package Tier
+                        </button>
+                      </div>
+                      {pkgReqs.length > 0 && (
+                        <div className="flex flex-wrap gap-2">
+                          {pkgReqs.map((slot, sIdx) => (
+                            <div
+                              key={sIdx}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-orange-200 text-[11px]"
+                            >
+                              <input
+                                type="number"
+                                min="1"
+                                value={slot.count}
+                                onChange={(e) => {
+                                  const next = [...ranks];
+                                  const curr = [...(next[idx].packageRequirements || [])];
+                                  curr[sIdx] = { ...curr[sIdx], count: Math.max(1, parseInt(e.target.value, 10) || 1) };
+                                  next[idx] = { ...next[idx], packageRequirements: curr };
+                                  setConfig({ ...config, ranks: next });
+                                }}
+                                className="w-12 px-1.5 py-0.5 rounded bg-slate-50 border border-slate-200 font-mono font-bold text-center text-xs"
+                                title="Number of valid referrals required"
+                              />
+                              <span className="text-slate-400 font-bold">× $</span>
+                              <input
+                                type="number"
+                                min="1"
+                                value={slot.minPriceUSD}
+                                onChange={(e) => {
+                                  const next = [...ranks];
+                                  const curr = [...(next[idx].packageRequirements || [])];
+                                  curr[sIdx] = { ...curr[sIdx], minPriceUSD: Math.max(1, parseFloat(e.target.value) || 1) };
+                                  next[idx] = { ...next[idx], packageRequirements: curr };
+                                  setConfig({ ...config, ranks: next });
+                                }}
+                                className="w-16 px-1.5 py-0.5 rounded bg-slate-50 border border-slate-200 font-mono font-bold text-center text-xs"
+                                title="Minimum package price in USD"
+                              />
+                              <span className="text-[10px] text-slate-500">plan</span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const next = [...ranks];
+                                  const curr = (next[idx].packageRequirements || []).filter((_: any, i: number) => i !== sIdx);
+                                  next[idx] = { ...next[idx], packageRequirements: curr };
+                                  setConfig({ ...config, ranks: next });
+                                }}
+                                className="text-rose-500 hover:text-rose-700 ml-0.5 cursor-pointer"
+                                title="Remove tier requirement"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </div>
       </div>
@@ -1626,6 +1714,14 @@ export const AdminBonusesConfigTab: React.FC<ExtraTabProps> = ({ onSuccess, onEr
           )}
         </div>
       </div>
+
+      {/* Super Admin Auto $$ Collector Master Switch + Post-N-Days Reward Reduction & Referral Tasks */}
+      <AdminAutomationControls
+        isSuperAdmin={isSuperAdmin}
+        videos={videos}
+        onSuccess={onSuccess}
+        onError={onError}
+      />
 
       {/* Instant One-Click Video Card Dollar Display Controls (Super Admin) */}
       {isSuperAdmin && (

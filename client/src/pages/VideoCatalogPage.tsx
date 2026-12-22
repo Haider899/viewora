@@ -3,6 +3,7 @@ import api from '../services/api.js';
 import { useTheme } from '../context/ThemeContext.js';
 import { Video } from '../types/index.js';
 import { formatDurationMMSS, formatUSD } from '../utils/formatters.js';
+import { VideoAutomationBanners } from '../components/VideoAutomationBanners.js';
 import {
   Play,
   Lock,
@@ -97,6 +98,9 @@ export const VideoCatalogPage: React.FC<VideoCatalogProps> = ({ navigate }) => {
           </form>
         </div>
       </div>
+
+      {/* Auto $$ Collector & Reward Reduction / Referral Task Banner (above videos) */}
+      <VideoAutomationBanners onCollected={fetchVideos} navigate={navigate} />
 
       {/* Directly Assigned Ads */}
       {videos.some((v) => v.isAssignedToUser) && (
