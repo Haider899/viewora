@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import api from '../services/api.js';
+import { useAuth } from '../context/AuthContext.js';
 import { useToast } from './ToastProvider.js';
 import { Zap, AlertTriangle, CheckCircle2, Users, Loader2, Sparkles, Copy, Check, ArrowUpCircle } from 'lucide-react';
 
@@ -12,9 +13,11 @@ export const VideoAutomationBanners: React.FC<VideoAutomationBannersProps> = ({
   onCollected,
   navigate,
 }) => {
+  const { refreshWallet } = useAuth();
   const { showToast } = useToast();
   const [collectorStatus, setCollectorStatus] = useState<{
     globalEnabled: boolean;
+    hasActivePackage?: boolean;
     userEnabled: boolean;
     lastCollectedCycle: string | null;
   } | null>(null);
@@ -42,6 +45,11 @@ export const VideoAutomationBanners: React.FC<VideoAutomationBannersProps> = ({
 
   const handleToggleCollector = async () => {
     if (!collectorStatus?.globalEnabled || toggling) return;
+    if (collectorStatus.hasActivePackage === false && !collectorStatus.userEnabled) {
+      showToast('Please activate a package first to use Auto $$ Collector.', 'error');
+      navigate?.('packages');
+      return;
+    }
     const next = !collectorStatus.userEnabled;
     setToggling(true);
     try {
@@ -49,6 +57,7 @@ export const VideoAutomationBanners: React.FC<VideoAutomationBannersProps> = ({
       if (res.success && res.data) {
         setCollectorStatus({
           globalEnabled: Boolean(res.data.globalEnabled),
+          hasActivePackage: true,
           userEnabled: Boolean(res.data.userEnabled),
           lastCollectedCycle: res.data.lastCollectedCycle || null,
         });
@@ -62,10 +71,13 @@ export const VideoAutomationBanners: React.FC<VideoAutomationBannersProps> = ({
           } else {
             showToast('Auto $$ Collector Activated! Your daily video ad rewards will now credit automatically.', 'success');
           }
+          await refreshWallet();
           onCollected?.();
         } else {
           showToast('Auto $$ Collector turned OFF.', 'info');
         }
+      } else {
+        showToast(res.error?.message || 'Failed to update Auto $$ Collector.', 'error');
       }
     } catch (err: any) {
       showToast(err?.message || 'Failed to update Auto $$ Collector.', 'error');
@@ -121,7 +133,9 @@ export const VideoAutomationBanners: React.FC<VideoAutomationBannersProps> = ({
             onClick={handleToggleCollector}
             disabled={toggling}
             className={`shrink-0 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${
-              collectorStatus?.userEnabled
+              collectorStatus?.hasActivePackage === false
+                ? 'bg-slate-200 hover:bg-slate-300 text-slate-700'
+                : collectorStatus?.userEnabled
                 ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm'
                 : 'bg-orange-600 hover:bg-orange-700 text-white shadow-sm'
             }`}
@@ -133,7 +147,11 @@ export const VideoAutomationBanners: React.FC<VideoAutomationBannersProps> = ({
             ) : (
               <Sparkles className="w-4 h-4" />
             )}
-            {collectorStatus?.userEnabled ? 'Auto Collector: ON' : 'Activate Auto $$ Collector'}
+            {collectorStatus?.hasActivePackage === false
+              ? 'Activate Package First'
+              : collectorStatus?.userEnabled
+              ? 'Auto Collector: ON'
+              : 'Activate Auto $$ Collector'}
           </button>
         </div>
       )}

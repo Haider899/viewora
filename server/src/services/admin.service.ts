@@ -1433,14 +1433,41 @@ export class AdminService {
     if (actionFilter && actionFilter !== 'ALL') {
       where.action = { contains: actionFilter };
     }
-    if (search) {
-      where.OR = [
-        { action: { contains: search } },
-        { resourceType: { contains: search } },
-        { details: { contains: search } },
-        { user: { fullName: { contains: search } } },
-        { user: { email: { contains: search } } },
+    const q = (search || '').trim();
+    if (q) {
+      // Fix #6: Match target users by name, email, or memberCode so searching ANY user's name/email finds ALL their audit history!
+      const matchedUsers = await prisma.user.findMany({
+        where: {
+          OR: [
+            { fullName: { contains: q } },
+            { email: { contains: q } },
+            { memberCode: { contains: q } },
+          ],
+        },
+        select: { id: true, fullName: true, email: true },
+        take: 25,
+      });
+
+      const orClauses: any[] = [
+        { action: { contains: q } },
+        { resourceType: { contains: q } },
+        { details: { contains: q } },
+        { user: { fullName: { contains: q } } },
+        { user: { email: { contains: q } } },
       ];
+
+      if (matchedUsers.length > 0) {
+        const matchedIds = matchedUsers.map((u) => u.id);
+        orClauses.push({ userId: { in: matchedIds } });
+        orClauses.push({ resourceId: { in: matchedIds } });
+        for (const u of matchedUsers) {
+          orClauses.push({ details: { contains: u.id } });
+          if (u.fullName) orClauses.push({ details: { contains: u.fullName } });
+          if (u.email) orClauses.push({ details: { contains: u.email } });
+        }
+      }
+
+      where.OR = orClauses;
     }
 
     const [logs, total] = await Promise.all([
@@ -2206,5 +2233,182 @@ export class AdminService {
       orderBy: { createdAt: 'desc' },
       take: limit,
     });
+  }
+
+  // Item #5: Bulk Delete Screenshots (ALL users OR specific user — Deposit & Withdrawal proofs ONLY, zero impact on records/balances!)
+  static async bulkDeleteScreenshots(
+    adminId: string,
+    opts: { scope: 'ALL' | 'USER'; userId?: string; target?: 'BOTH' | 'DEPOSIT' | 'WITHDRAWAL' }
+  ) {
+    const target = opts.target || 'BOTH';
+    const userFilter = opts.scope === 'USER' && opts.userId ? { userId: opts.userId } : {};
+
+    let depositsCleared = 0;
+    let withdrawalsCleared = 0;
+
+    if (target === 'BOTH' || target === 'DEPOSIT') {
+      const res = await prisma.depositRequest.updateMany({
+        where: { ...userFilter, proofImageUrl: { not: null } },
+        data: { proofImageUrl: null },
+      });
+      depositsCleared = res.count;
+    }
+
+    if (target === 'BOTH' || target === 'WITHDRAWAL') {
+      const res = await prisma.withdrawalRequest.updateMany({
+        where: { ...userFilter, payoutProofUrl: { not: null } },
+        data: { payoutProofUrl: null },
+      });
+      withdrawalsCleared = res.count;
+    }
+
+    await prisma.auditLog.create({
+      data: {
+        userId: adminId,
+        action: 'BULK_DELETE_SCREENSHOTS',
+        resourceType: 'Screenshots',
+        resourceId: opts.userId || 'ALL_USERS',
+        details: JSON.stringify({
+          scope: opts.scope,
+          targetUserId: opts.userId || null,
+          target,
+          depositsCleared,
+          withdrawalsCleared,
+        }),
+      },
+    });
+
+    return { depositsCleared, withdrawalsCleared };
+  }
+
+  // Super Admin Delete All Deposit History (or for specific user) — NEVER touches User accounts, Wallets, Ledger, or Packages!
+  static async deleteDepositHistory(adminId: string, userId?: string) {
+    const where = userId ? { userId } : {};
+    const deleted = await prisma.depositRequest.deleteMany({ where });
+
+    await prisma.auditLog.create({
+      data: {
+        userId: adminId,
+        action: 'DELETE_DEPOSIT_HISTORY',
+        resourceType: 'DepositRequest',
+        resourceId: userId || 'ALL_DEPOSITS',
+        details: JSON.stringify({
+          targetUserId: userId || null,
+          deletedCount: deleted.count,
+        }),
+      },
+    });
+
+    return { deletedCount: deleted.count };
+  }
+
+  // Item #9: Promotional Popups (Up to 3 image popups with optional Deposit/Packages CTA button, shown once per login/signup session)
+  static async getPromoPopups(onlyActive = false) {
+    const row = await prisma.systemSetting.findUnique({ where: { key: 'PROMO_POPUPS' } });
+    let items: any[] = [];
+    if (row) {
+      try {
+        const parsed = JSON.parse(row.value);
+        if (Array.isArray(parsed)) items = parsed;
+      } catch {}
+    }
+    if (onlyActive) {
+      return items.filter((p) => p && p.enabled !== false && p.imageUrl && String(p.imageUrl).trim().length > 0).slice(0, 3);
+    }
+    return items.slice(0, 3);
+  }
+
+  static async savePromoPopups(adminId: string, rawItems: any[]) {
+    const clean = (Array.isArray(rawItems) ? rawItems : [])
+      .slice(0, 3)
+      .map((p, idx) => ({
+        id: String(p.id || `promo-${Date.now()}-${idx}`),
+        title: String(p.title || '').trim(),
+        imageUrl: String(p.imageUrl || '').trim(),
+        buttonText: String(p.buttonText || '').trim(),
+        targetPage: ['DEPOSIT', 'PACKAGES', 'NONE'].includes(String(p.targetPage || '').toUpperCase())
+          ? String(p.targetPage).toUpperCase()
+          : 'NONE',
+        enabled: p.enabled !== false,
+      }));
+
+    await prisma.systemSetting.upsert({
+      where: { key: 'PROMO_POPUPS' },
+      update: { value: JSON.stringify(clean), updatedAt: new Date() },
+      create: {
+        key: 'PROMO_POPUPS',
+        value: JSON.stringify(clean),
+        description: 'Up to 3 Promotional Popups shown on member login/signup',
+      },
+    });
+
+    await prisma.auditLog.create({
+      data: {
+        userId: adminId,
+        action: 'UPDATE_PROMO_POPUPS',
+        resourceType: 'SystemSetting',
+        resourceId: 'PROMO_POPUPS',
+        details: JSON.stringify({ count: clean.length }),
+      },
+    });
+
+    return clean;
+  }
+
+  // Separate W.D Payment Channels (Independent from Deposit Channels — logo, country, currency, exchangeRate, active toggle)
+  static async getWithdrawChannels(onlyActive = false) {
+    const row = await prisma.systemSetting.findUnique({ where: { key: 'WITHDRAW_PAYMENT_CHANNELS' } });
+    let channels: any[] = [];
+    if (row) {
+      try {
+        const parsed = JSON.parse(row.value);
+        if (Array.isArray(parsed)) channels = parsed;
+      } catch {}
+    }
+    if (onlyActive) {
+      return channels.filter((c) => c && c.isActive !== false);
+    }
+    return channels;
+  }
+
+  static async saveWithdrawChannels(adminId: string, rawChannels: any[]) {
+    const clean = (Array.isArray(rawChannels) ? rawChannels : []).map((c, idx) => ({
+      id: String(c.id || `wdch-${Date.now()}-${idx}`),
+      name: String(c.name || '').trim() || `Withdraw Channel ${idx + 1}`,
+      country: String(c.country || 'International (USD)').trim(),
+      currency: String(c.currency || 'USD').trim().toUpperCase(),
+      exchangeRate: Math.max(0.0001, Number(c.exchangeRate) || 1),
+      payoutMethod: ['CRYPTO_USDT', 'BINANCE', 'LOCAL_BANK', 'USD_BANK_WIRE'].includes(String(c.payoutMethod || '').toUpperCase())
+        ? String(c.payoutMethod).toUpperCase()
+        : String(c.currency || 'USD').toUpperCase() === 'USD'
+        ? 'CRYPTO_USDT'
+        : 'LOCAL_BANK',
+      accountLabel: String(c.accountLabel || 'Account Number / IBAN / Wallet Address').trim(),
+      iconUrl: String(c.iconUrl || '').trim(),
+      instructions: String(c.instructions || '').trim(),
+      isActive: c.isActive !== false,
+    }));
+
+    await prisma.systemSetting.upsert({
+      where: { key: 'WITHDRAW_PAYMENT_CHANNELS' },
+      update: { value: JSON.stringify(clean), updatedAt: new Date() },
+      create: {
+        key: 'WITHDRAW_PAYMENT_CHANNELS',
+        value: JSON.stringify(clean),
+        description: 'Dedicated Withdrawal Payment Channels configured by Super Admin',
+      },
+    });
+
+    await prisma.auditLog.create({
+      data: {
+        userId: adminId,
+        action: 'UPDATE_WITHDRAW_CHANNELS',
+        resourceType: 'SystemSetting',
+        resourceId: 'WITHDRAW_PAYMENT_CHANNELS',
+        details: JSON.stringify({ count: clean.length }),
+      },
+    });
+
+    return clean;
   }
 }

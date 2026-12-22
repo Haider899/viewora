@@ -324,8 +324,17 @@ export class VideoService {
         isAssignedToUser ||
         (!isExplicitlyLocked && hasActivePackage && effectiveUserLevelRank >= requiredLevelRank);
 
-      // Item #11: For locked videos, look up that exact tier package so VIP video cards & VIP package cards ALWAYS show the exact same figure!
-      const tierPkg = pkgByLowerName.get(requiredPackageTier.trim().toLowerCase()) || null;
+      // Item #11 & Fix #7: Flexibly match locked video tier to its package (e.g. "VIP" -> "VIP Member" or matching accountLevel)
+      // so EVERY locked card (including #8) ALWAYS displays the exact Super Admin Matrix amount!
+      const reqLower = requiredPackageTier.trim().toLowerCase();
+      const tierPkg =
+        pkgByLowerName.get(reqLower) ||
+        allPackages.find((p) => {
+          const pLower = p.name.trim().toLowerCase();
+          return pLower.startsWith(reqLower) || reqLower.startsWith(pLower);
+        }) ||
+        allPackages.find((p) => AccountLevelService.mapPackageToLevel(p.name, allPackages) === requiredLevelKey) ||
+        null;
       const tierPkgLevelKey = tierPkg
         ? AccountLevelService.mapPackageToLevel(tierPkg.name, allPackages)
         : requiredLevelKey;

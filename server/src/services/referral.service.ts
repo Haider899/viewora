@@ -911,7 +911,13 @@ export class ReferralService {
         continue;
       }
 
-      const pkgCheck = this.evaluatePackageRequirements(referralMaxPricesUSD, r.packageRequirements || []);
+      const pkgReqs = Array.isArray(r.packageRequirements) ? r.packageRequirements : [];
+      // Item #4: When package-tier requirements are configured, let the member claim manually via the Claim Bonus button!
+      if (pkgReqs.length > 0) {
+        continue;
+      }
+
+      const pkgCheck = this.evaluatePackageRequirements(referralMaxPricesUSD, pkgReqs);
       if (qualifiedCount >= r.milestoneAt && pkgCheck.allMet) {
         const existingClaim = await tx.referralMilestoneClaim.findUnique({
           where: {
@@ -1156,6 +1162,90 @@ export class ReferralService {
       milestoneClaims,
       targetBonuses,
       config: { ...config, ranks },
+    };
+  }
+
+  /**
+   * Item #4: Manual Claim button for Referral Target / Milestone Bonus!
+   * Strictly verifies total valid referrals AND package-tier requirements before crediting USER_REFERRAL.
+   */
+  static async claimMilestoneBonus(userId: string, rankKey: string) {
+    const progress = await this.getReferralRankAndProgress(userId);
+    const target = (progress.targetBonuses || []).find(
+      (t: any) => String(t.key).toUpperCase() === String(rankKey || '').trim().toUpperCase()
+    );
+    if (!target) {
+      throw { statusCode: 404, code: 'TARGET_NOT_FOUND', message: 'Referral target bonus not found.' };
+    }
+    if (target.claimed) {
+      throw { statusCode: 400, code: 'ALREADY_CLAIMED', message: 'You have already claimed this target bonus.' };
+    }
+    if (!target.allMet) {
+      throw {
+        statusCode: 400,
+        code: 'TARGET_NOT_MET',
+        message: 'Target requirements are not completed yet. Complete all required package referrals first.',
+      };
+    }
+
+    const rewardCents = Math.round(Number(target.rewardUSD || 0) * 100);
+    if (rewardCents <= 0) {
+      throw { statusCode: 400, code: 'INVALID_REWARD', message: 'No bonus reward is configured for this target.' };
+    }
+
+    const claim = await prisma.$transaction(async (tx) => {
+      const existing = await tx.referralMilestoneClaim.findUnique({
+        where: { userId_rankName: { userId, rankName: target.key } },
+      });
+      if (existing) {
+        throw { statusCode: 400, code: 'ALREADY_CLAIMED', message: 'You have already claimed this target bonus.' };
+      }
+
+      const beneficiaryAccount = await LedgerService.getOrCreateAccount(tx, AccountType.USER_REFERRAL, Currency.USD, userId);
+      const sysExpenseAccount = await LedgerService.getOrCreateAccount(tx, AccountType.SYSTEM_EXPENSE_REFERRALS, Currency.USD, null);
+      const ref = `MILESTONE-CLAIM-${target.key}-${userId.slice(0, 8)}-${Date.now()}`;
+
+      const ledgerTx = await LedgerService.postTransaction(
+        {
+          reference: ref,
+          transactionType: LedgerTransactionType.MILESTONE_REWARD,
+          currency: Currency.USD,
+          description: `${target.name} Referral Target Bonus Claimed (+$${target.rewardUSD.toFixed(2)} USD)`,
+          entries: [
+            { accountId: sysExpenseAccount.id, entryType: EntryType.DEBIT, amountCents: rewardCents },
+            { accountId: beneficiaryAccount.id, entryType: EntryType.CREDIT, amountCents: rewardCents },
+          ],
+        },
+        tx
+      );
+
+      const created = await tx.referralMilestoneClaim.create({
+        data: {
+          userId,
+          rankName: target.key,
+          qualifiedCount: target.milestoneAt,
+          rewardAmountCents: rewardCents,
+          currency: 'USD',
+          ledgerTxId: ledgerTx.id,
+        },
+      });
+
+      await tx.notification.create({
+        data: {
+          userId,
+          title: `🎉 ${target.name} Target Bonus Claimed!`,
+          message: `+$${target.rewardUSD.toFixed(2)} USD has been credited to your Referral Earnings wallet.`,
+          type: 'SUCCESS',
+        },
+      });
+
+      return created;
+    });
+
+    return {
+      claim,
+      rewardUSD: target.rewardUSD,
+      rankName: target.name,
     };
   }
 

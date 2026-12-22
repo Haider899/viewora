@@ -4,6 +4,7 @@ import { useAuth } from '../context/AuthContext.js';
 import { useTheme } from '../context/ThemeContext.js';
 import { useToast } from '../components/ToastProvider.js';
 import { VideoAutomationBanners } from '../components/VideoAutomationBanners.js';
+import { usePwaInstall } from '../hooks/usePwaInstall.js';
 import { LedgerEntryItem, Package, PackagePurchase, Video } from '../types/index.js';
 import {
   formatDateTime,
@@ -34,6 +35,8 @@ import {
   Copy,
   Check,
   Link2,
+  Download,
+  Smartphone,
 } from 'lucide-react';
 
 interface WalletPageProps {
@@ -55,7 +58,15 @@ export const WalletPage: React.FC<WalletPageProps> = ({ navigate, referralRank =
   const hideUnlocked = hideVideoCardRewards || hideUnlockedVideoRewards;
   const hideLocked = hideVideoCardRewards || hideLockedVideoRewards;
   const { showToast } = useToast();
+  const pwa = usePwaInstall();
   const [copiedHomeRef, setCopiedHomeRef] = useState(false);
+
+  useEffect(() => {
+    if (pwa.justInstalledMessage) {
+      showToast(pwa.justInstalledMessage, 'success');
+      pwa.clearInstalledMessage();
+    }
+  }, [pwa.justInstalledMessage]);
 
   const [videos, setVideos] = useState<Video[]>([]);
   const [packages, setPackages] = useState<Package[]>([]);
@@ -67,6 +78,12 @@ export const WalletPage: React.FC<WalletPageProps> = ({ navigate, referralRank =
 
   useEffect(() => {
     let mounted = true;
+    // Item #10(b): Clear stale state immediately when switching accounts so a new user NEVER sees old user's figures!
+    setVideos([]);
+    setActivePurchase(null);
+    setEntries([]);
+    setRefSummary(null);
+    setLoading(true);
     const loadAll = async () => {
       try {
         const [vidRes, pkgRes, actRes, txRes, refRes, commRes] = await Promise.all([
@@ -99,7 +116,7 @@ export const WalletPage: React.FC<WalletPageProps> = ({ navigate, referralRank =
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [user?.id]);
 
   // Part 1 Rule 3 + Round 7 Part 2: Keep Withdrawable Earnings separate from Credit Balance
   const creditBalanceCents = wallet?.USD?.creditBalanceCents ?? wallet?.USD?.availableCents ?? 0;
@@ -313,6 +330,33 @@ export const WalletPage: React.FC<WalletPageProps> = ({ navigate, referralRank =
           </button>
         </div>
       </section>
+
+      {/* Item #2: Prominent "Download u-ads.com" One-Click App Shortcut Button right above Packages Section */}
+      {pwa.canInstall && (
+        <div className="rounded-2xl border border-orange-200 bg-gradient-to-r from-orange-50 via-white to-amber-50/70 px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-2xs">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-orange-500 to-orange-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+              <Smartphone className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-xs sm:text-sm font-extrabold text-slate-900">
+                Download u-ads.com App Shortcut
+              </div>
+              <p className="text-[11px] text-slate-600">
+                Add u-ads.com directly to your home screen for 1-tap app access — no APK required.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={pwa.triggerInstall}
+            className="shrink-0 px-4 py-2 rounded-xl bg-gradient-to-r from-orange-500 to-orange-600 hover:from-orange-600 hover:to-amber-600 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-sm cursor-pointer"
+          >
+            <Download className="w-4 h-4" />
+            <span>Download u-ads.com</span>
+          </button>
+        </div>
+      )}
 
       {/* 3. "INVEST HERE" COMPACT PACKAGES SECTION */}
       <section className="card-white p-4 sm:p-5 space-y-3.5">

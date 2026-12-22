@@ -22,6 +22,7 @@ import { SettingsPage } from './SettingsPage.js';
 import { SupportPage } from './SupportPage.js';
 import { SupportChatWidget } from '../components/SupportChatWidget.js';
 import { LiveActivityPopups } from '../components/LiveActivityPopups.js';
+import { PromoPopupsBanner } from '../components/PromoPopupsBanner.js';
 import { CompanyInfoModal } from '../components/CompanyInfoModal.js';
 import { useToast } from '../components/ToastProvider.js';
 import { usePwaInstall } from '../hooks/usePwaInstall.js';
@@ -125,7 +126,41 @@ export const UserDashboardPage: React.FC = () => {
   const topBarRef = useRef<HTMLDivElement>(null);
   const seenUnreadDmIdsRef = useRef<Set<string>>(new Set());
   const dismissedDmIdsRef = useRef<Set<string>>(new Set());
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const pendingRingOnGestureRef = useRef<boolean>(false);
   const pwa = usePwaInstall();
+
+  // Unlock shared Web Audio context on first user gesture so Admin DM ringing NEVER gets blocked silently!
+  useEffect(() => {
+    const unlockAudio = () => {
+      try {
+        const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+        if (!AudioCtx) return;
+        if (!audioCtxRef.current || audioCtxRef.current.state === 'closed') {
+          audioCtxRef.current = new AudioCtx();
+        }
+        if (audioCtxRef.current.state === 'suspended') {
+          audioCtxRef.current.resume().then(() => {
+            if (pendingRingOnGestureRef.current) {
+              pendingRingOnGestureRef.current = false;
+              playDirectMessageRing();
+            }
+          }).catch(() => {});
+        } else if (pendingRingOnGestureRef.current) {
+          pendingRingOnGestureRef.current = false;
+          playDirectMessageRing();
+        }
+      } catch {}
+    };
+    window.addEventListener('pointerdown', unlockAudio, { passive: true });
+    window.addEventListener('touchstart', unlockAudio, { passive: true });
+    window.addEventListener('keydown', unlockAudio, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlockAudio);
+      window.removeEventListener('touchstart', unlockAudio);
+      window.removeEventListener('keydown', unlockAudio);
+    };
+  }, []);
 
   useEffect(() => {
     if (pwa.justInstalledMessage) {
@@ -155,30 +190,43 @@ export const UserDashboardPage: React.FC = () => {
     setViewingDirectMsg(null);
   };
 
-  // Item #48: Play a distinct 4–5 second Web Audio chime when a NEW Admin Direct Message arrives
+  // Item #1 & #48: Loud, unmistakable multi-burst ringtone when Admin/Super Admin Direct Message arrives
   const playDirectMessageRing = () => {
     try {
       const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
       if (!AudioCtx) return;
-      const ctx = new AudioCtx();
-      const notes = [880, 1174.66, 880, 1174.66, 1318.5, 1174.66, 880, 1318.5];
+      if (!audioCtxRef.current || audioCtxRef.current.state === 'closed') {
+        audioCtxRef.current = new AudioCtx();
+      }
+      const ctx = audioCtxRef.current;
+      if (ctx.state === 'suspended') {
+        pendingRingOnGestureRef.current = true;
+        ctx.resume().then(() => {
+          if (ctx.state === 'running') {
+            pendingRingOnGestureRef.current = false;
+            playDirectMessageRing();
+          }
+        }).catch(() => {});
+        return;
+      }
+      pendingRingOnGestureRef.current = false;
+      const notes = [880, 1174.66, 1318.5, 880, 1174.66, 1318.5, 1046.5, 1318.5];
       notes.forEach((freq, i) => {
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
-        osc.type = 'sine';
+        osc.type = 'triangle';
         osc.frequency.value = freq;
-        const start = ctx.currentTime + i * 0.55;
+        const start = ctx.currentTime + i * 0.28;
         gain.gain.setValueAtTime(0.001, start);
-        gain.gain.exponentialRampToValueAtTime(0.16, start + 0.05);
-        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.45);
+        gain.gain.exponentialRampToValueAtTime(0.28, start + 0.03);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.24);
         osc.connect(gain);
         gain.connect(ctx.destination);
         osc.start(start);
-        osc.stop(start + 0.48);
+        osc.stop(start + 0.26);
       });
-      setTimeout(() => ctx.close().catch(() => {}), 5200);
     } catch {
-      // Browser autoplay policy fallback — persistent visual banner always displays!
+      // Fallback: visual modal & banner always show
     }
   };
 
@@ -796,16 +844,17 @@ export const UserDashboardPage: React.FC = () => {
               )}
             </div>
 
-            {/* 2.5 One-Click Install App (PWA Home Screen Shortcut) */}
+            {/* 2.5 One-Click "Download u-ads.com" (PWA Home Screen Shortcut) */}
             {pwa.canInstall && (
               <button
                 type="button"
                 onClick={pwa.triggerInstall}
-                title="Add U-Ads App shortcut to your home screen"
-                className="h-8 sm:h-9 px-2 sm:px-3 rounded-[10px] bg-orange-600 hover:bg-orange-700 text-white text-[11px] font-bold flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer shrink-0"
+                title="Download u-ads.com shortcut to your home screen"
+                className="h-8 sm:h-9 px-2.5 sm:px-3 rounded-[10px] bg-orange-600 hover:bg-orange-700 text-white text-[11px] font-bold flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer shrink-0"
               >
                 <Download className="w-3.5 h-3.5 shrink-0" />
-                <span className="hidden xs:inline sm:inline">App</span>
+                <span className="hidden md:inline">Download u-ads.com</span>
+                <span className="md:hidden">App</span>
               </button>
             )}
 
@@ -930,7 +979,14 @@ export const UserDashboardPage: React.FC = () => {
                   <div className="p-2 border-t border-slate-100">
                     <button
                       type="button"
-                      onClick={() => {
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setOpenMenu('none');
+                        setSignOutConfirmOpen(true);
+                      }}
+                      onClick={(e) => {
+                        e.stopPropagation();
                         setOpenMenu('none');
                         setSignOutConfirmOpen(true);
                       }}
@@ -1141,6 +1197,9 @@ export const UserDashboardPage: React.FC = () => {
           );
         })}
       </nav>
+
+      {/* Item #9: Promotional Popups (Up to 3, shown once per login/signup session on top side) */}
+      <PromoPopupsBanner navigate={navigateInternal} />
 
       {/* Live Activity Popups — Smooth bottom-to-middle rising & fading continuous loop on Home & member pages */}
       {activeTab !== 'player' && <LiveActivityPopups hasBottomNav />}

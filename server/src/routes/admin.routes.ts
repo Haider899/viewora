@@ -940,4 +940,64 @@ router.delete('/screenshots', requireRole(UserRole.SUPER_ADMIN), async (req, res
   } catch (err) { next(err); }
 });
 
+// Item #5: Bulk Delete Screenshots (All Users OR Specific User — Deposit & Withdrawal proofs only)
+router.post('/screenshots/bulk-delete', requireRole(UserRole.SUPER_ADMIN), async (req, res, next) => {
+  try {
+    const scope = req.body?.scope === 'USER' ? 'USER' : 'ALL';
+    const userId = req.body?.userId ? String(req.body.userId) : undefined;
+    const target = ['DEPOSIT', 'WITHDRAWAL', 'BOTH'].includes(String(req.body?.target || '').toUpperCase())
+      ? (String(req.body.target).toUpperCase() as 'DEPOSIT' | 'WITHDRAWAL' | 'BOTH')
+      : 'BOTH';
+    const result = await AdminService.bulkDeleteScreenshots(req.user!.userId, { scope, userId, target });
+    res.json({
+      success: true,
+      data: result,
+      message: `Cleared ${result.depositsCleared} deposit screenshot(s) and ${result.withdrawalsCleared} withdrawal screenshot(s). Accounts & records untouched.`,
+    });
+  } catch (err) { next(err); }
+});
+
+// Super Admin: Delete All Deposit History (without affecting any user account, balance, or package)
+router.delete('/deposits/history', requireRole(UserRole.SUPER_ADMIN), async (req, res, next) => {
+  try {
+    const userId = req.body?.userId || req.query?.userId ? String(req.body?.userId || req.query?.userId) : undefined;
+    const result = await AdminService.deleteDepositHistory(req.user!.userId, userId);
+    res.json({
+      success: true,
+      data: result,
+      message: `Deleted ${result.deletedCount} deposit history record(s). User accounts, balances & packages are completely untouched.`,
+    });
+  } catch (err) { next(err); }
+});
+
+// Item #9: Promotional Popups (Up to 3) — Super Admin CRUD
+router.get('/promo-popups', requireRole(UserRole.SUPER_ADMIN), async (_req, res, next) => {
+  try {
+    const items = await AdminService.getPromoPopups(false);
+    res.json({ success: true, data: items });
+  } catch (err) { next(err); }
+});
+
+router.put('/promo-popups', requireRole(UserRole.SUPER_ADMIN), async (req, res, next) => {
+  try {
+    const items = await AdminService.savePromoPopups(req.user!.userId, req.body?.items || req.body || []);
+    res.json({ success: true, data: items, message: 'Promotional popups saved!' });
+  } catch (err) { next(err); }
+});
+
+// Dedicated W.D Payment Channels (Separate from Deposit Channels) — Super Admin CRUD
+router.get('/withdraw-channels', requireRole(UserRole.SUPER_ADMIN), async (_req, res, next) => {
+  try {
+    const channels = await AdminService.getWithdrawChannels(false);
+    res.json({ success: true, data: channels });
+  } catch (err) { next(err); }
+});
+
+router.put('/withdraw-channels', requireRole(UserRole.SUPER_ADMIN), async (req, res, next) => {
+  try {
+    const channels = await AdminService.saveWithdrawChannels(req.user!.userId, req.body?.channels || req.body || []);
+    res.json({ success: true, data: channels, message: 'Withdrawal payment channels saved!' });
+  } catch (err) { next(err); }
+});
+
 export default router;

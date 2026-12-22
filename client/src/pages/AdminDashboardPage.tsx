@@ -3,6 +3,11 @@ import api from '../services/api.js';
 import { useAuth } from '../context/AuthContext.js';
 import { useToast } from '../components/ToastProvider.js';
 import {
+  AdminWithdrawChannelsSection,
+  AdminPromoPopupsSection,
+  AdminStorageCleanupBar,
+} from '../components/AdminSuperTools.js';
+import {
   AdminKpiData,
   DepositRequest,
   WithdrawalRequest,
@@ -1485,18 +1490,23 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
 
   const handleSendAdminReply = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedConvoId || (!adminReplyText.trim() && !adminReplyAttachment)) return;
+    const targetConvoId = selectedConvoId || selectedConvo?.id;
+    if (!targetConvoId || (!adminReplyText.trim() && !adminReplyAttachment)) return;
     setSendingAdminReply(true);
     setActionSuccess(null);
     setActionError(null);
     try {
-      const res = await api.adminReplySupport(selectedConvoId, {
+      const res = await api.adminReplySupport(targetConvoId, {
         message: adminReplyText.trim() || (adminReplyAttachmentName ? `Attached file: ${adminReplyAttachmentName}` : 'Attachment'),
         attachmentUrl: adminReplyAttachment || undefined,
         attachmentName: adminReplyAttachmentName || undefined,
       });
       if (res.success && res.data) {
-        setSelectedConvo(res.data.conversation);
+        const updatedConvo = res.data.conversation || res.data;
+        if (updatedConvo?.id) {
+          setSelectedConvoId(updatedConvo.id);
+          setSelectedConvo(updatedConvo);
+        }
         setAdminReplyText('');
         setAdminReplyAttachment(null);
         setAdminReplyAttachmentName(null);
@@ -1723,6 +1733,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
       const res = await api.adminOpenDirectChat(userId);
       if (res.success && res.data) {
         setActiveTab('support');
+        setSelectedConvoId(res.data.id);
         setSelectedConvo(res.data);
         loadSupportConversations(true);
       } else {
@@ -2942,6 +2953,17 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
 
         {/* TAB 2: DEPOSIT REVIEW QUEUE */}
         {activeTab === 'deposits' && (
+          <div className="space-y-4">
+            {isSuperAdmin && (
+              <AdminStorageCleanupBar
+                onSuccess={(msg) => setActionSuccess(msg)}
+                onError={(msg) => setActionError(msg)}
+                onDone={() => {
+                  loadDeposits();
+                  loadWithdrawals();
+                }}
+              />
+            )}
           <div className="rounded-3xl bg-white border border-slate-200/90 shadow-xs overflow-hidden space-y-4">
             <div className="p-6 pb-2 flex items-center justify-between border-b border-slate-100">
               <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
@@ -3057,6 +3079,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                 </table>
               </div>
             )}
+          </div>
           </div>
         )}
 
@@ -3668,6 +3691,12 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
         {/* TAB 5: PAYMENT CHANNELS & WALLET ADDRESSES (S2 + Items #15, #17, #18 — Super Admin Only) */}
         {isSuperAdmin && activeTab === 'gateways' && (
           <div className="space-y-6">
+            {/* Dedicated W.D Payment Channels (Independent from Deposit Channels) */}
+            <AdminWithdrawChannelsSection
+              onSuccess={(msg) => setActionSuccess(msg)}
+              onError={(msg) => setActionError(msg)}
+            />
+
             {/* Item #18: Fixed Platform Exchange Rates Card (Syncs all Deposit & Withdrawal Channels) */}
             <div className="p-6 rounded-3xl bg-white border border-slate-200/90 shadow-xs space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -3962,12 +3991,18 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
           </div>
         )}
 
-        {/* TAB: LIVE ACTIVITY POPUPS MANAGER (PART 2 #6 — Super Admin Only) */}
+        {/* TAB: LIVE ACTIVITY POPUPS & PROMOTIONAL POPUPS MANAGER (Super Admin Only) */}
         {isSuperAdmin && activeTab === 'popups' && (
-          <AdminLivePopupsTab
-            onSuccess={(msg) => setActionSuccess(msg)}
-            onError={(msg) => setActionError(msg)}
-          />
+          <div className="space-y-6">
+            <AdminPromoPopupsSection
+              onSuccess={(msg) => setActionSuccess(msg)}
+              onError={(msg) => setActionError(msg)}
+            />
+            <AdminLivePopupsTab
+              onSuccess={(msg) => setActionSuccess(msg)}
+              onError={(msg) => setActionError(msg)}
+            />
+          </div>
         )}
 
         {/* TAB 6: SYSTEM SETTINGS (Super Admin Only) */}
@@ -5858,6 +5893,32 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                       Remove Restriction
                     </button>
                   )}
+                {user?.role === 'SUPER_ADMIN' && dossierData?.user && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const uid = dossierData.user.id;
+                      const res = await api.adminBulkDeleteScreenshots({
+                        scope: 'USER',
+                        userId: uid,
+                        target: 'BOTH',
+                      });
+                      if (res.success) {
+                        setActionSuccess(res.message || `Cleared all deposit & withdrawal screenshots for ${dossierData.user.fullName}.`);
+                        openUserDossier(uid);
+                        loadDeposits();
+                        loadWithdrawals();
+                      } else {
+                        setActionError(res.error?.message || 'Failed to clear screenshots.');
+                      }
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-rose-600/90 hover:bg-rose-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                    title="Delete all Deposit & Withdrawal screenshots for this user (records & balances stay intact)"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Clear User Screenshots
+                  </button>
+                )}
                 <button
                   onClick={() => setDossierUserId(null)}
                   className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"

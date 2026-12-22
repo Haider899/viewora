@@ -2297,4 +2297,150 @@ describe('U-Ads API & RBAC Integration Tests', () => {
       }
     }
   });
+
+  it('40. Final Batch: Needs Agent includes ESCALATED_TO_ADMIN on top, Audit Search by target email, Non-Pkg Auto Collector block, Promo Popups, W.D Channels, Bulk Screenshot & Deposit History Delete', async () => {
+    const uniq = Date.now();
+    const uEmail = `final40_${uniq}@example.com`;
+    const reg = await request(app).post('/api/v1/auth/register').send({
+      fullName: 'Final Batch Tester',
+      email: uEmail,
+      password: 'Password123!',
+    });
+    expect(reg.status).toBe(201);
+    const uId = reg.body.data.user.id;
+    const uToken = reg.body.data.token;
+
+    const origCollector = await request(app).get('/api/v1/admin/auto-collector').set('Authorization', `Bearer ${adminToken}`);
+    const origPromos = await request(app).get('/api/v1/admin/promo-popups').set('Authorization', `Bearer ${adminToken}`);
+    const origWd = await request(app).get('/api/v1/admin/withdraw-channels').set('Authorization', `Bearer ${adminToken}`);
+
+    try {
+      // 1. Non-package user CANNOT enable Auto $$ Collector even when global switch is ON (#10d)
+      await request(app).put('/api/v1/admin/auto-collector').set('Authorization', `Bearer ${adminToken}`).send({ enabled: true });
+      const blockNoPkg = await request(app)
+        .put('/api/v1/videos/auto-collector')
+        .set('Authorization', `Bearer ${uToken}`)
+        .send({ enabled: true });
+      expect(blockNoPkg.status).toBe(400);
+
+      // 2. Audit Logs Search by target user's EMAIL finds admin actions performed on them (#6)
+      await request(app)
+        .post('/api/v1/admin/wallets/adjust')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          userId: uId,
+          walletCategory: 'USER_AVAILABLE',
+          direction: 'CREDIT',
+          amountCents: 1500,
+          reason: 'Audit search email test',
+        });
+      const auditSearchRes = await request(app)
+        .get(`/api/v1/admin/audit-logs?search=${encodeURIComponent(uEmail)}`)
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(auditSearchRes.status).toBe(200);
+      expect((auditSearchRes.body.data?.logs || []).length).toBeGreaterThan(0);
+
+      // 3. ESCALATED_TO_ADMIN chats appear in "Needs Agent" (WAITING_FOR_AGENT) AND sorted at top (#3b)
+      const convo = await prisma.supportConversation.create({
+        data: {
+          userId: uId,
+          guestName: 'Final Batch Tester',
+          guestEmail: uEmail,
+          subject: 'Need human agent now',
+          status: 'ESCALATED_TO_ADMIN',
+          lastMessageAt: new Date(),
+        },
+      });
+      const needsAgentRes = await request(app)
+        .get('/api/v1/admin/support/conversations?status=WAITING_FOR_AGENT')
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(needsAgentRes.status).toBe(200);
+      expect((needsAgentRes.body.data || []).some((c: any) => c.id === convo.id)).toBe(true);
+
+      const allConvosRes = await request(app)
+        .get('/api/v1/admin/support/conversations?status=ALL')
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(allConvosRes.status).toBe(200);
+      expect(allConvosRes.body.data[0]?.status).toBe('ESCALATED_TO_ADMIN');
+
+      // 4. Promotional Popups CRUD (max 3) (#9)
+      const savePromos = await request(app)
+        .put('/api/v1/admin/promo-popups')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          items: [
+            { title: 'Promo 1', imageUrl: 'https://example.com/p1.png', buttonText: 'Deposit Now', targetPage: 'DEPOSIT', enabled: true },
+            { title: 'Promo 2', imageUrl: 'https://example.com/p2.png', buttonText: 'Packages', targetPage: 'PACKAGES', enabled: true },
+          ],
+        });
+      expect(savePromos.status).toBe(200);
+      const memberPromos = await request(app).get('/api/v1/promo-popups').set('Authorization', `Bearer ${uToken}`);
+      expect(memberPromos.status).toBe(200);
+      expect(memberPromos.body.data.length).toBe(2);
+
+      // 5. Dedicated W.D Payment Channels CRUD (independent from Deposit channels)
+      const saveWd = await request(app)
+        .put('/api/v1/admin/withdraw-channels')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          channels: [
+            { name: 'JazzCash WD', country: 'Pakistan', currency: 'PKR', exchangeRate: 278, payoutMethod: 'LOCAL_BANK', isActive: true },
+            { name: 'USDT WD', country: 'Crypto', currency: 'USD', exchangeRate: 1, payoutMethod: 'CRYPTO_USDT', isActive: true },
+          ],
+        });
+      expect(saveWd.status).toBe(200);
+      const memberWd = await request(app).get('/api/v1/withdraw-channels').set('Authorization', `Bearer ${uToken}`);
+      expect(memberWd.status).toBe(200);
+      expect(memberWd.body.data.length).toBe(2);
+
+      // 6. Bulk Screenshot Delete for specific user + Delete Deposit History (leaves balance untouched!) (#5)
+      const methodsRes = await request(app).get('/api/v1/deposits/methods').set('Authorization', `Bearer ${uToken}`);
+      const mId = methodsRes.body.data?.[0]?.id;
+      if (mId) {
+        const dep = await request(app)
+          .post('/api/v1/deposits')
+          .set('Authorization', `Bearer ${uToken}`)
+          .send({
+            paymentMethodId: mId,
+            amountCents: 2000,
+            transactionRef: `TX-BULK-${uniq}`,
+            proofImageUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+          });
+        expect(dep.status).toBe(201);
+
+        const bulkSs = await request(app)
+          .post('/api/v1/admin/screenshots/bulk-delete')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({ scope: 'USER', userId: uId, target: 'BOTH' });
+        expect(bulkSs.status).toBe(200);
+        expect(bulkSs.body.data.depositsCleared).toBeGreaterThanOrEqual(1);
+
+        const delHist = await request(app)
+          .delete('/api/v1/admin/deposits/history')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({ userId: uId });
+        expect(delHist.status).toBe(200);
+        expect(delHist.body.data.deletedCount).toBeGreaterThanOrEqual(1);
+
+        // User's wallet credit ($15.00) MUST still be intact!
+        const walletAfter = await request(app).get('/api/v1/wallet/summary').set('Authorization', `Bearer ${uToken}`);
+        expect(walletAfter.status).toBe(200);
+        expect(walletAfter.body.data?.USD?.availableCents).toBe(1500);
+      }
+    } finally {
+      await request(app)
+        .put('/api/v1/admin/auto-collector')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ enabled: Boolean(origCollector.body.data?.enabled) });
+      await request(app)
+        .put('/api/v1/admin/promo-popups')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ items: Array.isArray(origPromos.body.data) ? origPromos.body.data : [] });
+      await request(app)
+        .put('/api/v1/admin/withdraw-channels')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ channels: Array.isArray(origWd.body.data) ? origWd.body.data : [] });
+      await request(app).delete(`/api/v1/admin/users/${uId}`).set('Authorization', `Bearer ${adminToken}`);
+    }
+  });
 });

@@ -236,6 +236,26 @@ router.post('/messages/:id/reply', authenticate, async (req, res, next) => {
   }
 });
 
+// Public/Member Promotional Popups (Up to 3, shown on login/signup)
+router.get('/promo-popups', authenticate, async (_req, res, next) => {
+  try {
+    const items = await AdminService.getPromoPopups(true);
+    res.json({ success: true, data: items });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Member Active W.D Payment Channels (Separate from Deposit Channels)
+router.get('/withdraw-channels', authenticate, async (_req, res, next) => {
+  try {
+    const channels = await AdminService.getWithdrawChannels(true);
+    res.json({ success: true, data: channels });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // Health check endpoint
 router.get('/health', (req, res) => {
   res.json({

@@ -1070,6 +1070,60 @@ class ApiClient {
   async getMyDowngradeTaskStatus() {
     return this.request<any>('/videos/downgrade-task-status');
   }
+
+  async claimReferralMilestone(rankKey: string) {
+    return this.request<any>(`/referrals/milestones/${encodeURIComponent(rankKey)}/claim`, {
+      method: 'POST',
+    });
+  }
+
+  async getPromoPopups() {
+    return this.request<any[]>('/promo-popups');
+  }
+
+  async adminGetPromoPopups() {
+    return this.request<any[]>('/admin/promo-popups');
+  }
+
+  async adminSavePromoPopups(items: any[]) {
+    return this.request<any[]>('/admin/promo-popups', {
+      method: 'PUT',
+      body: JSON.stringify({ items }),
+    });
+  }
+
+  async getWithdrawChannels() {
+    return this.request<any[]>('/withdraw-channels');
+  }
+
+  async adminGetWithdrawChannels() {
+    return this.request<any[]>('/admin/withdraw-channels');
+  }
+
+  async adminSaveWithdrawChannels(channels: any[]) {
+    return this.request<any[]>('/admin/withdraw-channels', {
+      method: 'PUT',
+      body: JSON.stringify({ channels }),
+    });
+  }
+
+  async adminBulkDeleteScreenshots(payload: {
+    scope: 'ALL' | 'USER';
+    userId?: string;
+    target?: 'BOTH' | 'DEPOSIT' | 'WITHDRAWAL';
+  }) {
+    return this.request<any>('/admin/screenshots/bulk-delete', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async adminDeleteDepositHistory(userId?: string) {
+    return this.request<any>('/admin/deposits/history', {
+      method: 'DELETE',
+      body: JSON.stringify(userId ? { userId } : {}),
+    });
+  }
 }
 
 export const api = new ApiClient();

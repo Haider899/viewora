@@ -33,7 +33,7 @@ const DEFAULT_POSITIONS = [
 ];
 
 export const ReferralsPage: React.FC<ReferralsProps> = () => {
-  const { user } = useAuth();
+  const { user, refreshWallet } = useAuth();
   const { theme, referralBannerImageUrl } = useTheme();
   const { showToast } = useToast();
   const isOrangeTheme = theme === 'orange';
@@ -42,24 +42,44 @@ export const ReferralsPage: React.FC<ReferralsProps> = () => {
   const [rankProgress, setRankProgress] = useState<ReferralRankProgress | null>(null);
   const [loading, setLoading] = useState(true);
   const [copiedType, setCopiedType] = useState<'code' | 'link' | null>(null);
+  const [claimingKey, setClaimingKey] = useState<string | null>(null);
+
+  const fetchReferralData = async () => {
+    try {
+      const [summaryRes, rankRes] = await Promise.all([
+        api.getReferralSummary(),
+        api.getReferralRankProgress(),
+      ]);
+      if (summaryRes.success && summaryRes.data) setData(summaryRes.data);
+      if (rankRes.success && rankRes.data) setRankProgress(rankRes.data);
+    } catch (err) {
+      console.error('Failed to load referral summary:', err);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
-    const fetchReferralData = async () => {
-      try {
-        const [summaryRes, rankRes] = await Promise.all([
-          api.getReferralSummary(),
-          api.getReferralRankProgress(),
-        ]);
-        if (summaryRes.success && summaryRes.data) setData(summaryRes.data);
-        if (rankRes.success && rankRes.data) setRankProgress(rankRes.data);
-      } catch (err) {
-        console.error('Failed to load referral summary:', err);
-      } finally {
-        setLoading(false);
-      }
-    };
     fetchReferralData();
-  }, []);
+  }, [user?.id]);
+
+  const handleClaimTargetBonus = async (rankKey: string) => {
+    if (claimingKey) return;
+    setClaimingKey(rankKey);
+    try {
+      const res = await api.claimReferralMilestone(rankKey);
+      if (res.success) {
+        showToast(res.message || 'Target bonus claimed and credited to your Referral Earnings!', 'success');
+        await Promise.all([fetchReferralData(), refreshWallet()]);
+      } else {
+        showToast(res.error?.message || 'Unable to claim target bonus yet.', 'error');
+      }
+    } catch (err: any) {
+      showToast(err?.message || 'Error claiming target bonus.', 'error');
+    } finally {
+      setClaimingKey(null);
+    }
+  };
 
   const copyToClipboard = (text: string, type: 'code' | 'link') => {
     if (!text) return;
@@ -199,10 +219,20 @@ export const ReferralsPage: React.FC<ReferralsProps> = () => {
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
             {(rankProgress as any).targetBonuses.map((tb: any) => {
               const hasPkgReqs = Array.isArray(tb.packageRequirements) && tb.packageRequirements.length > 0;
+              const reqTotalCount = hasPkgReqs
+                ? Math.max(
+                    Number(tb.milestoneAt || 0),
+                    tb.packageRequirements.reduce((s: number, slot: any) => s + Number(slot.required || 0), 0)
+                  )
+                : Number(tb.milestoneAt || 0);
+              const doneTotalCount = hasPkgReqs
+                ? tb.packageRequirements.reduce((s: number, slot: any) => s + Number(slot.completed || 0), 0)
+                : Math.min(qualifiedCount, reqTotalCount);
+              const remainingSlots = Math.max(0, reqTotalCount - doneTotalCount);
               return (
                 <div
                   key={tb.key}
-                  className={`rounded-xl border p-4 space-y-2.5 transition-all ${
+                  className={`rounded-xl border p-4 space-y-2.5 transition-all flex flex-col justify-between ${
                     tb.claimed
                       ? 'bg-emerald-50/70 border-emerald-200'
                       : tb.allMet
@@ -210,63 +240,92 @@ export const ReferralsPage: React.FC<ReferralsProps> = () => {
                       : 'bg-slate-50/70 border-slate-200'
                   }`}
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="text-xs font-extrabold text-slate-900">{tb.name} Target</div>
-                      <div className="text-[11px] font-semibold text-slate-500">
-                        {tb.milestoneAt} Valid Users Required
+                  <div className="space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="text-xs font-extrabold text-slate-900">{tb.name} Target</div>
+                        <div className="text-[11px] font-semibold text-slate-500">
+                          {reqTotalCount} Valid User{reqTotalCount === 1 ? '' : 's'} Required
+                        </div>
+                      </div>
+                      <div className="text-right">
+                        <div className="text-base font-black text-emerald-700 tabular-nums">
+                          +${Number(tb.rewardUSD || 0).toFixed(2)}
+                        </div>
+                        <span
+                          className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                            tb.claimed
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : tb.allMet
+                              ? 'bg-orange-600 text-white'
+                              : 'bg-white text-slate-600 border border-slate-200'
+                          }`}
+                        >
+                          {tb.claimed
+                            ? 'Claimed ✓'
+                            : tb.allMet
+                            ? 'Ready to Claim!'
+                            : `${doneTotalCount} / ${reqTotalCount}`}
+                        </span>
                       </div>
                     </div>
-                    <div className="text-right">
-                      <div className="text-base font-black text-emerald-700 tabular-nums">
-                        +${Number(tb.rewardUSD || 0).toFixed(2)}
+
+                    {hasPkgReqs ? (
+                      <div className="space-y-1.5 pt-2 border-t border-slate-200/80">
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                          Required Package Breakdown
+                        </div>
+                        {tb.packageRequirements.map((slot: any, idx: number) => (
+                          <div
+                            key={idx}
+                            className="flex items-center justify-between text-xs bg-white rounded-lg px-2.5 py-1.5 border border-slate-200/80"
+                          >
+                            <span className="font-semibold text-slate-700">
+                              {slot.required} × ${slot.minPriceUSD}+ Plan User{slot.required === 1 ? '' : 's'}
+                            </span>
+                            <span
+                              className={`font-extrabold tabular-nums ${
+                                slot.met ? 'text-emerald-600' : 'text-orange-600'
+                              }`}
+                            >
+                              {slot.completed} / {slot.required} {slot.met ? '✓' : ''}
+                            </span>
+                          </div>
+                        ))}
+                        <p className="text-[11px] text-slate-600 leading-relaxed pt-1">
+                          Add{' '}
+                          <strong>
+                            {tb.packageRequirements
+                              .map((s: any) => `${s.required} user${s.required === 1 ? '' : 's'} with $${s.minPriceUSD}+ plan`)
+                              .join(' + ')}
+                          </strong>{' '}
+                          to unlock &amp; claim this <strong>+${Number(tb.rewardUSD || 0).toFixed(2)} USD</strong> bonus.
+                          {!tb.claimed && !tb.allMet && remainingSlots > 0 && (
+                            <span className="block text-orange-700 font-semibold mt-0.5">
+                              Progress: {doneTotalCount}/{reqTotalCount} completed ({remainingSlots} more required).
+                            </span>
+                          )}
+                        </p>
                       </div>
-                      <span
-                        className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                          tb.claimed
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : 'bg-white text-slate-600 border border-slate-200'
-                        }`}
-                      >
-                        {tb.claimed ? 'Claimed ✓' : `${Math.min(qualifiedCount, tb.milestoneAt)} / ${tb.milestoneAt}`}
-                      </span>
-                    </div>
+                    ) : (
+                      <p className="text-[11px] text-slate-500 pt-1 border-t border-slate-200/70">
+                        Invite {reqTotalCount} valid package-activated user{reqTotalCount === 1 ? '' : 's'} to earn +${Number(tb.rewardUSD || 0).toFixed(2)} USD.
+                      </p>
+                    )}
                   </div>
 
-                  {hasPkgReqs ? (
-                    <div className="space-y-1.5 pt-2 border-t border-slate-200/80">
-                      <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                        Required Package Breakdown
-                      </div>
-                      {tb.packageRequirements.map((slot: any, idx: number) => (
-                        <div
-                          key={idx}
-                          className="flex items-center justify-between text-xs bg-white rounded-lg px-2.5 py-1.5 border border-slate-200/80"
-                        >
-                          <span className="font-semibold text-slate-700">
-                            {slot.required} × ${slot.minPriceUSD}+ Plan Users
-                          </span>
-                          <span
-                            className={`font-extrabold tabular-nums ${
-                              slot.met ? 'text-emerald-600' : 'text-orange-600'
-                            }`}
-                          >
-                            {slot.completed} / {slot.required} {slot.met ? '✓' : ''}
-                          </span>
-                        </div>
-                      ))}
-                      <p className="text-[11px] text-slate-500 leading-relaxed pt-1">
-                        Bring{' '}
-                        {tb.packageRequirements
-                          .map((s: any) => `${s.required} user${s.required === 1 ? '' : 's'} with $${s.minPriceUSD}+ plan`)
-                          .join(', ')}{' '}
-                        to become eligible for this +${Number(tb.rewardUSD || 0).toFixed(2)} bonus.
-                      </p>
-                    </div>
-                  ) : (
-                    <p className="text-[11px] text-slate-500 pt-1 border-t border-slate-200/70">
-                      Invite {tb.milestoneAt} valid package-activated users to earn +${Number(tb.rewardUSD || 0).toFixed(2)} USD.
-                    </p>
+                  {/* Manual Claim Bonus Button when all requirements are met */}
+                  {tb.allMet && !tb.claimed && (
+                    <button
+                      type="button"
+                      disabled={claimingKey === tb.key}
+                      onClick={() => handleClaimTargetBonus(tb.key)}
+                      className="w-full mt-2 py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-extrabold shadow-xs cursor-pointer transition-colors"
+                    >
+                      {claimingKey === tb.key
+                        ? 'Claiming Bonus…'
+                        : `Claim +$${Number(tb.rewardUSD || 0).toFixed(2)} USD Bonus`}
+                    </button>
                   )}
                 </div>
               );

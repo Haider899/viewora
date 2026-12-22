@@ -136,14 +136,17 @@ export class AutomationService {
   }
 
   static async getUserAutoCollectorStatus(userId: string) {
-    const [cfg, usersMap] = await Promise.all([
+    const [cfg, usersMap, activePurchase] = await Promise.all([
       this.getAutoCollectorConfig(),
       this.getAutoCollectorUsersMap(),
+      prisma.packagePurchase.findFirst({ where: { userId, status: 'ACTIVE' }, select: { id: true } }),
     ]);
+    const hasActivePackage = Boolean(activePurchase);
     const entry = usersMap[userId];
     return {
       globalEnabled: cfg.enabled,
-      userEnabled: cfg.enabled ? Boolean(entry?.enabled) : false,
+      hasActivePackage,
+      userEnabled: cfg.enabled && hasActivePackage ? Boolean(entry?.enabled) : false,
       lastCollectedCycle: entry?.lastCollectedCycle || null,
     };
   }
@@ -156,6 +159,21 @@ export class AutomationService {
         code: 'AUTO_COLLECTOR_DISABLED',
         message: 'Auto $$ Collector is currently disabled by administration.',
       };
+    }
+
+    // Item #10(d): Auto Collector is strictly for members who have an ACTIVE package!
+    if (enabled) {
+      const activePurchase = await prisma.packagePurchase.findFirst({
+        where: { userId, status: 'ACTIVE' },
+        select: { id: true },
+      });
+      if (!activePurchase) {
+        throw {
+          statusCode: 400,
+          code: 'NO_ACTIVE_PACKAGE',
+          message: 'Please activate a package first. Auto $$ Collector is only available for members with an active package.',
+        };
+      }
     }
 
     const usersMap = await this.getAutoCollectorUsersMap();

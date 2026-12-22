@@ -6,7 +6,9 @@ interface BeforeInstallPromptEvent extends Event {
 }
 
 export function usePwaInstall() {
-  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(() => {
+    return (typeof window !== 'undefined' && (window as any).__uadsDeferredPrompt) || null;
+  });
   const [isInstalled, setIsInstalled] = useState(false);
   const [justInstalledMessage, setJustInstalledMessage] = useState<string | null>(null);
   const [showIosGuide, setShowIosGuide] = useState(false);
@@ -24,15 +26,21 @@ export function usePwaInstall() {
     };
     checkStandalone();
 
+    if ((window as any).__uadsDeferredPrompt) {
+      setDeferredPrompt((window as any).__uadsDeferredPrompt);
+    }
+
     const handleBeforeInstall = (e: Event) => {
       e.preventDefault();
+      (window as any).__uadsDeferredPrompt = e;
       setDeferredPrompt(e as BeforeInstallPromptEvent);
     };
 
     const handleAppInstalled = () => {
       setIsInstalled(true);
+      (window as any).__uadsDeferredPrompt = null;
       setDeferredPrompt(null);
-      setJustInstalledMessage('U-Ads App Installed Successfully! You can now open U-Ads directly from your home screen.');
+      setJustInstalledMessage('App installed successfully! You can now open u-ads.com directly from your home screen.');
     };
 
     window.addEventListener('beforeinstallprompt', handleBeforeInstall);
@@ -44,14 +52,16 @@ export function usePwaInstall() {
   }, []);
 
   const triggerInstall = useCallback(async () => {
-    if (deferredPrompt) {
+    const promptEvt = deferredPrompt || (window as any).__uadsDeferredPrompt;
+    if (promptEvt) {
       try {
-        await deferredPrompt.prompt();
-        const choice = await deferredPrompt.userChoice;
+        await promptEvt.prompt();
+        const choice = await promptEvt.userChoice;
         if (choice.outcome === 'accepted') {
+          (window as any).__uadsDeferredPrompt = null;
           setDeferredPrompt(null);
           setIsInstalled(true);
-          setJustInstalledMessage('U-Ads App Installed Successfully! You can now open U-Ads directly from your home screen.');
+          setJustInstalledMessage('App installed successfully! You can now open u-ads.com directly from your home screen.');
         }
       } catch {
         // Ignore user cancel

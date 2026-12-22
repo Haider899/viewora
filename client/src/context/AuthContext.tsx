@@ -90,7 +90,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => clearInterval(timer);
   }, [user?.id]);
 
+  const clearSessionState = () => {
+    try {
+      localStorage.removeItem('uads_member_theme');
+      sessionStorage.removeItem('uads_popups_hidden_session');
+      // Clear any previous user's promo popup session flags so new login/signup shows promo popups cleanly
+      Object.keys(sessionStorage).forEach((k) => {
+        if (k.startsWith('uads_promo_shown_')) sessionStorage.removeItem(k);
+      });
+    } catch {}
+    setWallet(null);
+    setWalletLoaded(false);
+  };
+
   const login = async (credentials: { email: string; password: string }): Promise<User> => {
+    clearSessionState();
     const res = await api.login(credentials);
     if (res.success && res.data) {
       api.setToken(res.data.token);
@@ -108,6 +122,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     phone?: string;
     referralCode?: string;
   }): Promise<{ success: boolean; referralNotice?: string | null }> => {
+    clearSessionState();
     const res = await api.register(data);
     if (res.success && res.data) {
       api.setToken(res.data.token);
@@ -120,14 +135,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const logout = () => {
     api.setToken(null);
-    // Item #44: Clear member's local theme choice on logout so logged-out pages show Super Admin default theme!
-    try {
-      localStorage.removeItem('uads_member_theme');
-    sessionStorage.removeItem('uads_popups_hidden_session');
-    } catch {}
+    clearSessionState();
     setUser(null);
-    setWallet(null);
-    setWalletLoaded(false);
   };
 
   return (

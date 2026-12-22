@@ -242,13 +242,16 @@ export const LiveActivityPopups: React.FC<LiveActivityPopupsProps> = ({ hasBotto
     >
       <div
         key={activePopup.key}
+        onClick={() => {
+          if (!closeMenuOpen) setCloseMenuOpen(true);
+        }}
         style={
           closeMenuOpen
             ? { animation: 'none', opacity: 1, transform: 'none' }
             : { animationDuration: `${durationSec}s` }
         }
         className={`${
-          closeMenuOpen ? '' : 'animate-live-popup'
+          closeMenuOpen ? '' : 'animate-live-popup cursor-pointer'
         } pointer-events-auto bg-white/95 backdrop-blur-md border border-orange-200/90 shadow-xl shadow-orange-950/10 rounded-2xl px-3.5 py-2.5 space-y-2`}
       >
         <div className="flex items-center gap-2.5">
@@ -271,7 +274,10 @@ export const LiveActivityPopups: React.FC<LiveActivityPopupsProps> = ({ hasBotto
           </div>
           <button
             type="button"
-            onClick={() => setCloseMenuOpen((v) => !v)}
+            onClick={(e) => {
+              e.stopPropagation();
+              setCloseMenuOpen((v) => !v);
+            }}
             title="Close popup options"
             className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer shrink-0 self-start"
             aria-label="Close live withdrawal notification"
@@ -281,7 +287,10 @@ export const LiveActivityPopups: React.FC<LiveActivityPopupsProps> = ({ hasBotto
         </div>
 
         {closeMenuOpen && (
-          <div className="pt-2 border-t border-slate-100 flex flex-col gap-1.5 text-[11px]">
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="pt-2 border-t border-slate-100 flex flex-col gap-1.5 text-[11px]"
+          >
             <div className="text-[10px] font-bold text-slate-500">Hide these popups?</div>
             <div className="flex items-center gap-1.5">
               <button

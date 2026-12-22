@@ -832,7 +832,11 @@ Feel free to share your transaction reference or attach a receipt screenshot.`,
     const where: any = {};
 
     if (filter?.status && filter.status !== 'ALL') {
-      where.status = filter.status;
+      if (filter.status === 'WAITING_FOR_AGENT') {
+        where.status = { in: ['WAITING_FOR_AGENT', 'ESCALATED_TO_ADMIN'] };
+      } else {
+        where.status = filter.status;
+      }
     }
 
     if (filter?.search) {
@@ -864,6 +868,22 @@ Feel free to share your transaction reference or attach a receipt screenshot.`,
           select: { messages: true },
         },
       },
+    });
+
+    // Item #3(b): Always pin human-requested / escalated chats (ESCALATED_TO_ADMIN & WAITING_FOR_AGENT) to the very top!
+    const statusPriority: Record<string, number> = {
+      ESCALATED_TO_ADMIN: 0,
+      WAITING_FOR_AGENT: 1,
+      AGENT_ACTIVE: 2,
+      BOT: 3,
+      RESOLVED: 4,
+      CLOSED: 5,
+    };
+    conversations.sort((a, b) => {
+      const pa = statusPriority[a.status] ?? 9;
+      const pb = statusPriority[b.status] ?? 9;
+      if (pa !== pb) return pa - pb;
+      return new Date(b.lastMessageAt).getTime() - new Date(a.lastMessageAt).getTime();
     });
 
     return conversations;

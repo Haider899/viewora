@@ -129,8 +129,9 @@ export const WithdrawalPage: React.FC<WithdrawalProps> = () => {
     if (isManual) setRefreshing(true);
     else if (!isSilent) setLoading(true);
     try {
-      const [res, methodsRes, limitsRes] = await Promise.all([
+      const [res, wdChannelsRes, methodsRes, limitsRes] = await Promise.all([
         api.getMyWithdrawals(),
+        api.getWithdrawChannels().catch(() => ({ success: false, data: [] })),
         api.getPaymentMethods(),
         api.getWithdrawalLimits().catch(() => ({ success: false, data: null })),
       ]);
@@ -141,7 +142,31 @@ export const WithdrawalPage: React.FC<WithdrawalProps> = () => {
       if (res.success && res.data) {
         setWithdrawals(res.data);
       }
-      if (methodsRes.success && Array.isArray(methodsRes.data)) {
+      // Use dedicated W.D Payment Channels if Super Admin configured them; otherwise fall back to active deposit channels
+      const dedicatedWd =
+        wdChannelsRes.success && Array.isArray(wdChannelsRes.data) && wdChannelsRes.data.length > 0
+          ? wdChannelsRes.data
+              .filter((c: any) => c && c.isActive !== false)
+              .map((c: any) => ({
+                id: c.id,
+                name: c.name,
+                code: c.payoutMethod || c.id,
+                currency: c.currency || 'USD',
+                exchangeRate: Number(c.exchangeRate) || 1,
+                country: c.country || 'International (USD)',
+                iconUrl: c.iconUrl || null,
+                accountLabel: c.accountLabel || 'Account Number / IBAN / Wallet Address',
+                instructions: c.instructions || '',
+                isActive: true,
+              }))
+          : null;
+
+      if (dedicatedWd && dedicatedWd.length > 0) {
+        setChannels(dedicatedWd as any);
+        setSelectedChannel((prev) =>
+          prev ? (dedicatedWd.find((c: any) => c.id === prev.id) as any) || null : null
+        );
+      } else if (methodsRes.success && Array.isArray(methodsRes.data)) {
         const active = methodsRes.data.filter((m: PaymentMethod) => m.isActive);
         setChannels(active);
         setSelectedChannel((prev) =>
