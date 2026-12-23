@@ -4610,7 +4610,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                                     : '🤖 U-Ads AI Assistant'}
                                 </span>
                                 <span className="text-[9px] text-slate-400">
-                                  {new Date(msg.createdAt).toLocaleTimeString([], {
+                                  {new Date(msg.createdAt).toLocaleString([], {
+                                    month: 'short',
+                                    day: 'numeric',
+                                    year: 'numeric',
                                     hour: '2-digit',
                                     minute: '2-digit',
                                   })}

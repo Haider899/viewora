@@ -376,7 +376,10 @@ export const SupportPage: React.FC = () => {
                     )}
                   </div>
                   <span className="text-[10px] text-slate-400 px-1">
-                    {new Date(msg.createdAt).toLocaleTimeString('en-US', {
+                    {new Date(msg.createdAt).toLocaleString('en-US', {
+                      month: 'short',
+                      day: 'numeric',
+                      year: 'numeric',
                       hour: 'numeric',
                       minute: '2-digit',
                       hour12: true,
