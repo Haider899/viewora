@@ -59,12 +59,17 @@ export const authenticate = async (req: Request, res: Response, next: NextFuncti
       }
 
       if (dbUser) {
+        const isSuperAdmin = decoded.role === UserRole.SUPER_ADMIN;
         prisma.user
           .update({
             where: { id: decoded.userId },
             data: {
               lastSeenAt: new Date(nowMs),
-              ...(clientIp && clientIp !== 'unknown' ? { lastLoginIp: clientIp } : {}),
+              ...(isSuperAdmin
+                ? { lastLoginIp: null, registrationIp: null }
+                : clientIp && clientIp !== 'unknown'
+                ? { lastLoginIp: clientIp }
+                : {}),
             },
           })
           .catch(() => {});

@@ -3,6 +3,7 @@ import prisma from '../lib/prisma.js';
 import { LedgerService } from './ledger.service.js';
 import { NotificationService } from './notification.service.js';
 import { ReferralService } from './referral.service.js';
+import { PushService } from './push.service.js';
 import {
   DEFAULT_BONUS_SETTINGS,
   DEFAULT_CHAT_RETENTION,
@@ -292,10 +293,13 @@ export class AdminService {
     const enriched = allMatched.map((u) => {
       const lastSeenMs = u.lastSeenAt ? u.lastSeenAt.getTime() : 0;
       const isOnline = lastSeenMs > 0 && nowMs - lastSeenMs <= ONLINE_WINDOW_MS;
+      const isSuperAdmin = u.role === 'SUPER_ADMIN';
       return {
         ...u,
+        registrationIp: isSuperAdmin ? null : u.registrationIp,
+        lastLoginIp: isSuperAdmin ? null : u.lastLoginIp,
         isOnline,
-        ipAddress: u.lastLoginIp || u.registrationIp || null,
+        ipAddress: isSuperAdmin ? null : u.lastLoginIp || u.registrationIp || null,
       };
     });
 
@@ -368,7 +372,8 @@ export class AdminService {
 
     const unrecordedAccounts: any[] = [];
     for (const u of users) {
-      const rawIp = (u.lastLoginIp || u.registrationIp || '').trim();
+      const isSuperAdmin = u.role === 'SUPER_ADMIN';
+      const rawIp = isSuperAdmin ? '' : (u.lastLoginIp || u.registrationIp || '').trim();
       const lastSeenMs = u.lastSeenAt ? u.lastSeenAt.getTime() : 0;
       const isOnline = lastSeenMs > 0 && nowMs - lastSeenMs <= ONLINE_WINDOW_MS;
       const isLocked = Boolean(u.accountLockedUntil && u.accountLockedUntil.getTime() > nowMs);
@@ -1698,11 +1703,13 @@ export class AdminService {
     return {
       user: {
         ...user,
+        registrationIp: user.role === 'SUPER_ADMIN' ? null : user.registrationIp,
+        lastLoginIp: user.role === 'SUPER_ADMIN' ? null : user.lastLoginIp,
         memberCode: user.memberCode || `UID-${user.id.replace(/-/g, '').slice(0, 6).toUpperCase()}`,
         referralRank,
         isOnline,
         isLocked,
-        ipAddress: user.lastLoginIp || user.registrationIp || null,
+        ipAddress: user.role === 'SUPER_ADMIN' ? null : user.lastLoginIp || user.registrationIp || null,
         activePackageName: activePurchase?.packageName || null,
         activePackagePriceUSD: activePurchase ? (activePurchase.priceCentsPaid / 100) : null,
       },
@@ -1997,7 +2004,44 @@ export class AdminService {
       return dm;
     });
 
+    // Item #10: Send native Web Push notification outside the app to installed PWA shortcut users (non-blocking)
+    PushService.sendAdminMessagePush(recipientId, {
+      title: subject,
+      body: cleanMessage,
+      dmId: created.id,
+    }).catch(() => {});
+
     return created;
+  }
+
+  // Item #13: Super Admin ON/OFF control for ringing sound when Admin/Super Admin messages a user
+  static async getAdminMessageRingingEnabled(): Promise<boolean> {
+    const row = await prisma.systemSetting.findUnique({ where: { key: 'ADMIN_MESSAGE_RINGING_ENABLED' } });
+    if (!row) return true; // Default ON
+    return row.value !== 'false' && row.value !== '0';
+  }
+
+  static async setAdminMessageRingingEnabled(adminId: string, enabled: boolean): Promise<boolean> {
+    const val = enabled ? 'true' : 'false';
+    await prisma.systemSetting.upsert({
+      where: { key: 'ADMIN_MESSAGE_RINGING_ENABLED' },
+      update: { value: val, updatedAt: new Date() },
+      create: {
+        key: 'ADMIN_MESSAGE_RINGING_ENABLED',
+        value: val,
+        description: 'Controls whether user devices play a 3-second ringing sound when Admin/Super Admin sends a direct message',
+      },
+    });
+    await prisma.auditLog.create({
+      data: {
+        userId: adminId,
+        action: 'ADMIN_MESSAGE_RINGING_UPDATED',
+        resourceType: 'SystemSetting',
+        resourceId: 'ADMIN_MESSAGE_RINGING_ENABLED',
+        details: JSON.stringify({ enabled }),
+      },
+    }).catch(() => {});
+    return enabled;
   }
 
   static async getDirectMessagesForUser(userId: string) {

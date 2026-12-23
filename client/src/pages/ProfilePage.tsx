@@ -20,6 +20,8 @@ import {
   Settings,
   Users,
   KeyRound,
+  LogOut,
+  Headphones,
 } from 'lucide-react';
 
 interface ProfilePageProps {
@@ -33,7 +35,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   referralRank = 'New',
   qualifiedReferrals = 0,
 }) => {
-  const { user, wallet, refreshUser } = useAuth();
+  const { user, wallet, refreshUser, logout } = useAuth();
   const { showToast } = useToast();
 
   const [fullName, setFullName] = useState(user?.fullName || '');
@@ -141,10 +143,20 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
           </div>
         </div>
 
-        <button type="button" onClick={() => navigate('settings')} className="btn-secondary">
-          <Settings className="w-4 h-4" />
-          <span>Password &amp; Settings</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" onClick={() => navigate('support')} className="btn-secondary">
+            <Headphones className="w-4 h-4" />
+            <span>Support</span>
+          </button>
+          <button type="button" onClick={() => navigate('settings')} className="btn-secondary">
+            <Settings className="w-4 h-4" />
+            <span>Settings</span>
+          </button>
+          <button type="button" onClick={logout} className="btn-destructive">
+            <LogOut className="w-4 h-4" />
+            <span>Sign Out</span>
+          </button>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">

@@ -13,6 +13,7 @@ import notificationRoutes from './notification.routes.js';
 import { CompanyDocumentService } from '../services/companyDocument.service.js';
 import { AdminService } from '../services/admin.service.js';
 import { ReferralService } from '../services/referral.service.js';
+import { PushService } from '../services/push.service.js';
 import { authenticate } from '../middleware/auth.js';
 
 const router = Router();
@@ -161,6 +162,52 @@ router.get('/messages', authenticate, async (req, res, next) => {
   try {
     const msgs = await AdminService.getDirectMessagesForUser(req.user!.userId);
     res.json({ success: true, data: msgs });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/messages/ringing-config', authenticate, async (_req, res, next) => {
+  try {
+    const enabled = await AdminService.getAdminMessageRingingEnabled();
+    res.json({ success: true, data: { enabled } });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// W3C Web Push Notifications for Installed PWA App Shortcut Users (Item #10)
+router.get('/push/vapid-public-key', authenticate, async (_req, res, next) => {
+  try {
+    const publicKey = await PushService.getPublicKey();
+    res.json({ success: true, data: { publicKey } });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/push/subscribe', authenticate, async (req, res, next) => {
+  try {
+    const { subscription, isInstalledApp } = req.body || {};
+    const result = await PushService.subscribe(
+      req.user!.userId,
+      subscription,
+      Boolean(isInstalledApp),
+      String(req.headers['user-agent'] || '')
+    );
+    res.json({ success: true, data: result });
+  } catch (err: any) {
+    res.status(err.statusCode || 400).json({
+      success: false,
+      error: { message: err.message || 'Failed to subscribe to push notifications.' },
+    });
+  }
+});
+
+router.post('/push/unsubscribe', authenticate, async (req, res, next) => {
+  try {
+    const result = await PushService.unsubscribe(req.user!.userId, req.body?.endpoint);
+    res.json({ success: true, data: result });
   } catch (err) {
     next(err);
   }

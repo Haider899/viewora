@@ -95,6 +95,37 @@ router.get(
   }
 );
 router.get(
+  '/direct-message-ringing',
+  requireRole(UserRole.SUPER_ADMIN, UserRole.ADMIN),
+  async (_req, res, next) => {
+    try {
+      const enabled = await AdminService.getAdminMessageRingingEnabled();
+      res.json({ success: true, data: { enabled } });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+router.put(
+  '/direct-message-ringing',
+  requireRole(UserRole.SUPER_ADMIN),
+  async (req, res, next) => {
+    try {
+      const enabled = Boolean(req.body?.enabled);
+      const saved = await AdminService.setAdminMessageRingingEnabled(req.user!.userId, enabled);
+      res.json({
+        success: true,
+        data: { enabled: saved },
+        message: saved
+          ? 'Admin message ringing turned ON for users.'
+          : 'Admin message ringing turned OFF (messages will arrive silently).',
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+router.get(
   '/users/:userId/financial-dossier',
   requireRole(UserRole.SUPER_ADMIN, UserRole.ADMIN),
   AdminController.getUserFinancialDossier

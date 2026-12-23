@@ -126,9 +126,64 @@ export const UserDashboardPage: React.FC = () => {
   const topBarRef = useRef<HTMLDivElement>(null);
   const seenUnreadDmIdsRef = useRef<Set<string>>(new Set());
   const dismissedDmIdsRef = useRef<Set<string>>(new Set());
+  const pushOpenedDmIdsRef = useRef<Set<string>>(new Set());
+  const activeRingNodesRef = useRef<OscillatorNode[]>([]);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const pendingRingOnGestureRef = useRef<boolean>(false);
+  const [adminRingingEnabled, setAdminRingingEnabled] = useState<boolean>(true);
+  const adminRingingEnabledRef = useRef<boolean>(true);
   const pwa = usePwaInstall();
+
+  // Load persisted dismissed DM IDs so clicking × NEVER lets a message pop up again (even after reload)
+  useEffect(() => {
+    if (!user?.id) return;
+    try {
+      const saved = localStorage.getItem(`uads_dismissed_dm_ids_${user.id}`);
+      if (saved) {
+        const arr = JSON.parse(saved);
+        if (Array.isArray(arr)) {
+          arr.forEach((id) => dismissedDmIdsRef.current.add(String(id)));
+        }
+      }
+    } catch {}
+  }, [user?.id]);
+
+  // Item #10: If user opened the app from an outside-app Push Notification, do NOT auto-open the DM modal
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('fromPush') === '1') {
+        const dmId = params.get('dmId');
+        if (dmId) pushOpenedDmIdsRef.current.add(dmId);
+        // Clean query param so future visits behave normally
+        params.delete('fromPush');
+        params.delete('dmId');
+        const nextQuery = params.toString();
+        window.history.replaceState({}, '', `${window.location.pathname}${nextQuery ? `?${nextQuery}` : ''}`);
+      }
+    } catch {}
+
+    const onSwMessage = (event: MessageEvent) => {
+      if (event.data?.type === 'UADS_PUSH_CLICKED' && event.data?.dmId) {
+        pushOpenedDmIdsRef.current.add(String(event.data.dmId));
+      }
+    };
+    navigator.serviceWorker?.addEventListener?.('message', onSwMessage);
+    return () => {
+      navigator.serviceWorker?.removeEventListener?.('message', onSwMessage);
+    };
+  }, []);
+
+  const stopDirectMessageRing = () => {
+    pendingRingOnGestureRef.current = false;
+    activeRingNodesRef.current.forEach((osc) => {
+      try {
+        osc.stop();
+        osc.disconnect();
+      } catch {}
+    });
+    activeRingNodesRef.current = [];
+  };
 
   // Unlock shared Web Audio context on first user gesture so Admin DM ringing NEVER gets blocked silently!
   useEffect(() => {
@@ -141,12 +196,12 @@ export const UserDashboardPage: React.FC = () => {
         }
         if (audioCtxRef.current.state === 'suspended') {
           audioCtxRef.current.resume().then(() => {
-            if (pendingRingOnGestureRef.current) {
+            if (pendingRingOnGestureRef.current && adminRingingEnabledRef.current) {
               pendingRingOnGestureRef.current = false;
               playDirectMessageRing();
             }
           }).catch(() => {});
-        } else if (pendingRingOnGestureRef.current) {
+        } else if (pendingRingOnGestureRef.current && adminRingingEnabledRef.current) {
           pendingRingOnGestureRef.current = false;
           playDirectMessageRing();
         }
@@ -169,29 +224,37 @@ export const UserDashboardPage: React.FC = () => {
     }
   }, [pwa.justInstalledMessage]);
 
-  // Continuous gentle ring while an unread Admin Direct Message modal is open (stops on read or close)
-  useEffect(() => {
-    if (!viewingDirectMsg || viewingDirectMsg.isRead) return;
-    playDirectMessageRing();
-    const ringInterval = setInterval(() => {
-      playDirectMessageRing();
-    }, 5200);
-    return () => clearInterval(ringInterval);
-  }, [viewingDirectMsg?.id, viewingDirectMsg?.isRead]);
+  const persistDismissedDmId = (dmId: string) => {
+    dismissedDmIdsRef.current.add(dmId);
+    if (!user?.id) return;
+    try {
+      const arr = Array.from(dismissedDmIdsRef.current).slice(-100);
+      localStorage.setItem(`uads_dismissed_dm_ids_${user.id}`, JSON.stringify(arr));
+    } catch {}
+  };
 
   const closeDirectMsgModal = async (markRead = true) => {
+    stopDirectMessageRing();
     if (viewingDirectMsg) {
-      dismissedDmIdsRef.current.add(viewingDirectMsg.id);
+      const targetId = viewingDirectMsg.id;
+      persistDismissedDmId(targetId);
+      // Optimistically mark read in local state immediately so banner/modal NEVER re-appears on poll
+      setDirectMessages((prev) =>
+        prev.map((m) => (m.id === targetId ? { ...m, isRead: true } : m))
+      );
+      setViewingDirectMsg(null);
       if (markRead && !viewingDirectMsg.isRead) {
-        await api.markDirectMessageRead(viewingDirectMsg.id).catch(() => {});
-        loadNotifications();
+        await api.markDirectMessageRead(targetId).catch(() => {});
+        await loadNotifications();
       }
+      return;
     }
     setViewingDirectMsg(null);
   };
 
-  // Item #1 & #48: Loud, unmistakable multi-burst ringtone when Admin/Super Admin Direct Message arrives
+  // Item #1 & #13: Clear 3-second ringing sound when Admin/Super Admin Direct Message arrives (respects Super Admin ON/OFF toggle)
   const playDirectMessageRing = () => {
+    if (!adminRingingEnabledRef.current) return;
     try {
       const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
       if (!AudioCtx) return;
@@ -202,29 +265,40 @@ export const UserDashboardPage: React.FC = () => {
       if (ctx.state === 'suspended') {
         pendingRingOnGestureRef.current = true;
         ctx.resume().then(() => {
-          if (ctx.state === 'running') {
+          if (ctx.state === 'running' && adminRingingEnabledRef.current) {
             pendingRingOnGestureRef.current = false;
             playDirectMessageRing();
           }
         }).catch(() => {});
         return;
       }
-      pendingRingOnGestureRef.current = false;
-      const notes = [880, 1174.66, 1318.5, 880, 1174.66, 1318.5, 1046.5, 1318.5];
-      notes.forEach((freq, i) => {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'triangle';
-        osc.frequency.value = freq;
-        const start = ctx.currentTime + i * 0.28;
-        gain.gain.setValueAtTime(0.001, start);
-        gain.gain.exponentialRampToValueAtTime(0.28, start + 0.03);
-        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.24);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(start);
-        osc.stop(start + 0.26);
+      stopDirectMessageRing();
+      // Crisp 3.0-second telephone/bell ringtone (3 bursts of 0.85s separated by 0.15s = 3.0s total)
+      const now = ctx.currentTime;
+      const bursts = [0, 1.0, 2.0];
+      const createdOscs: OscillatorNode[] = [];
+
+      bursts.forEach((offset) => {
+        // Dual harmonic bell tones (880Hz + 1174.66Hz alternating rapidly for classic ring clarity)
+        for (let step = 0; step < 6; step++) {
+          const stepStart = now + offset + step * 0.13;
+          const freq = step % 2 === 0 ? 987.77 : 1318.51;
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'triangle';
+          osc.frequency.value = freq;
+          gain.gain.setValueAtTime(0.001, stepStart);
+          gain.gain.exponentialRampToValueAtTime(0.32, stepStart + 0.02);
+          gain.gain.exponentialRampToValueAtTime(0.001, stepStart + 0.12);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(stepStart);
+          osc.stop(stepStart + 0.13);
+          createdOscs.push(osc);
+        }
       });
+
+      activeRingNodesRef.current = createdOscs;
     } catch {
       // Fallback: visual modal & banner always show
     }
@@ -253,10 +327,15 @@ export const UserDashboardPage: React.FC = () => {
 
   const loadNotifications = async () => {
     try {
-      const [res, dmRes] = await Promise.all([
+      const [res, dmRes, ringRes] = await Promise.all([
         api.getNotifications(1, 50),
         api.getMyDirectMessages().catch(() => ({ success: false, data: [] })),
+        api.getDirectMessageRingingConfig().catch(() => ({ success: false, data: { enabled: true } })),
       ]);
+      if (ringRes?.success && typeof ringRes.data?.enabled === 'boolean') {
+        adminRingingEnabledRef.current = ringRes.data.enabled;
+        setAdminRingingEnabled(ringRes.data.enabled);
+      }
       let notifUnread = 0;
       if (res.success && res.data) {
         const list = res.data.notifications || res.data.items || (Array.isArray(res.data) ? res.data : []);
@@ -268,19 +347,29 @@ export const UserDashboardPage: React.FC = () => {
       }
       let dmUnread = 0;
       if (dmRes.success && Array.isArray(dmRes.data)) {
-        setDirectMessages(dmRes.data);
-        const unreadDms = dmRes.data.filter((m: AdminDirectMessageItem) => !m.isRead);
+        // Respect any locally dismissed DMs so clicking × NEVER lets the notification reappear
+        const normalizedDms = dmRes.data.map((m: AdminDirectMessageItem) =>
+          dismissedDmIdsRef.current.has(m.id) ? { ...m, isRead: true } : m
+        );
+        setDirectMessages(normalizedDms);
+        const unreadDms = normalizedDms.filter((m: AdminDirectMessageItem) => !m.isRead);
         dmUnread = unreadDms.length;
-        // Auto-open inbox modal & ring immediately on website open or whenever a new unread Admin Direct Message arrives!
+        // Auto-open inbox modal & play 3-second ring (if Super Admin ringing is ON) unless opened from outside Push Notification
         const nextUnreadToPopup = unreadDms.find(
-          (m: AdminDirectMessageItem) => !dismissedDmIdsRef.current.has(m.id)
+          (m: AdminDirectMessageItem) =>
+            !dismissedDmIdsRef.current.has(m.id) && !pushOpenedDmIdsRef.current.has(m.id)
         );
         const hasBrandNewUnread = unreadDms.some(
-          (m: AdminDirectMessageItem) => !seenUnreadDmIdsRef.current.has(m.id)
+          (m: AdminDirectMessageItem) =>
+            !seenUnreadDmIdsRef.current.has(m.id) &&
+            !dismissedDmIdsRef.current.has(m.id) &&
+            !pushOpenedDmIdsRef.current.has(m.id)
         );
         if (hasBrandNewUnread) {
           unreadDms.forEach((m: AdminDirectMessageItem) => seenUnreadDmIdsRef.current.add(m.id));
-          playDirectMessageRing();
+          if (adminRingingEnabledRef.current) {
+            playDirectMessageRing();
+          }
         }
         if (nextUnreadToPopup && !viewingDirectMsg) {
           setViewingDirectMsg(nextUnreadToPopup);
@@ -858,8 +947,8 @@ export const UserDashboardPage: React.FC = () => {
               </button>
             )}
 
-            {/* 3. Top-Right Account Menu (Mobile + Desktop) — Referral Link, Referral Code, Profile, Settings, Support & Sign Out (No Member ID, No Initials Circle) */}
-            <div className="relative">
+            {/* 3. Top-Right Account Menu (Desktop Only — hidden on mobile since bottom bar has Profile button, Item #14) */}
+            <div className="relative hidden md:block">
               <button
                 type="button"
                 onClick={() => setOpenMenu(openMenu === 'avatar' ? 'none' : 'avatar')}
@@ -983,12 +1072,12 @@ export const UserDashboardPage: React.FC = () => {
                         e.preventDefault();
                         e.stopPropagation();
                         setOpenMenu('none');
-                        setSignOutConfirmOpen(true);
+                        logout();
                       }}
                       onClick={(e) => {
                         e.stopPropagation();
                         setOpenMenu('none');
-                        setSignOutConfirmOpen(true);
+                        logout();
                       }}
                       className="w-full px-3 py-2 rounded-lg text-left text-xs font-bold text-rose-600 hover:bg-rose-50 flex items-center gap-2.5 cursor-pointer"
                     >
@@ -1058,7 +1147,11 @@ export const UserDashboardPage: React.FC = () => {
           )}
 
           {activeTab === 'overview' && (
-            <WalletPage navigate={navigateInternal} referralRank={referralRank} />
+            <WalletPage
+              navigate={navigateInternal}
+              referralRank={referralRank}
+              onTriggerPwaInstall={pwa.triggerInstall}
+            />
           )}
           {activeTab === 'videos' && (
             <div className="animate-page-in">
@@ -1113,7 +1206,7 @@ export const UserDashboardPage: React.FC = () => {
             />
           )}
           {activeTab === 'settings' && (
-            <SettingsPage onRequestSignOut={() => setSignOutConfirmOpen(true)} />
+            <SettingsPage onRequestSignOut={() => logout()} />
           )}
           {activeTab === 'notifications' && (
             <NotificationsPage
@@ -1156,8 +1249,8 @@ export const UserDashboardPage: React.FC = () => {
         <CompanyInfoModal open={companyInfoOpen} onClose={() => setCompanyInfoOpen(false)} />
       </div>
 
-      {/* MOBILE FIXED BOTTOM NAVIGATION BAR (5 items: Home, Ads, Deposit, Referrals, Profile) */}
-      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 px-2 h-16 grid grid-cols-5 items-center">
+      {/* MOBILE FIXED BOTTOM NAVIGATION BAR (Transparent glass bar, Item #11) */}
+      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-transparent backdrop-blur-md border-t border-slate-200/50 px-2 h-16 pb-[env(safe-area-inset-bottom)] grid grid-cols-5 items-center">
         {[
           { id: 'overview' as UserTab, label: 'Home', icon: <LayoutDashboard className="w-5 h-5" /> },
           { id: 'videos' as UserTab, label: 'Ads', icon: <PlaySquare className="w-5 h-5" /> },
@@ -1303,7 +1396,7 @@ export const UserDashboardPage: React.FC = () => {
         </div>
       )}
 
-      {/* PWA Add to Home Screen Guide (iOS Safari / Fallback browsers) */}
+      {/* PWA Add to Home Screen Guide (iPhone Safari / Chrome iOS / In-App Browser / Android fallback — Items #2 & #12) */}
       {pwa.showIosGuide && (
         <div
           onClick={() => pwa.setShowIosGuide(false)}
@@ -1320,7 +1413,9 @@ export const UserDashboardPage: React.FC = () => {
                 </div>
                 <div>
                   <h3 className="text-sm font-extrabold text-slate-900">Add U-Ads to Home Screen</h3>
-                  <p className="text-[11px] text-slate-500">1-Tap Web App Shortcut</p>
+                  <p className="text-[11px] text-slate-500">
+                    {pwa.isIos ? 'iPhone / iPad Home Screen Shortcut' : '1-Tap Web App Shortcut'}
+                  </p>
                 </div>
               </div>
               <button
@@ -1332,31 +1427,67 @@ export const UserDashboardPage: React.FC = () => {
               </button>
             </div>
             <div className="space-y-2.5 text-xs text-slate-700 leading-relaxed bg-slate-50 border border-slate-200 rounded-xl p-3.5">
-              {pwa.isIos ? (
+              {pwa.isInAppBrowser ? (
                 <>
-                  <p><strong>Step 1:</strong> Tap the <strong>Share</strong> icon at the bottom of Safari.</p>
+                  <p className="text-amber-800 font-bold">
+                    You opened this link inside an in-app browser (WhatsApp / Telegram / Instagram), which blocks Home Screen shortcuts.
+                  </p>
+                  <p><strong>Step 1:</strong> Tap <strong>Copy Link</strong> below and open it in <strong>{pwa.isIos ? 'Safari' : 'Chrome'}</strong>.</p>
+                  <p><strong>Step 2:</strong> {pwa.isIos ? 'In Safari, tap Share (□↑) → Add to Home Screen → Add.' : 'In Chrome, tap Download u-ads.com → Install.'}</p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard.writeText(window.location.origin);
+                      showToast('Link copied! Paste it into Safari / Chrome to install.', 'success');
+                    }}
+                    className="w-full mt-1 py-2 px-3 rounded-xl bg-slate-900 text-white font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    Copy {window.location.host} Link
+                  </button>
+                </>
+              ) : pwa.isIosChrome ? (
+                <>
+                  <p><strong>Step 1:</strong> Tap the <strong>Share (□↑)</strong> icon at the <strong>top-right</strong> of Chrome&apos;s address bar.</p>
                   <p><strong>Step 2:</strong> Scroll down and tap <strong>&ldquo;Add to Home Screen&rdquo;</strong>, then tap <strong>Add</strong>.</p>
+                  <p className="text-[11px] text-slate-500">
+                    Tip: For full push notification support on iPhone, you can also open <strong>{window.location.host}</strong> in Safari and tap Share → Add to Home Screen.
+                  </p>
+                </>
+              ) : pwa.isIos ? (
+                <>
+                  <p><strong>Step 1:</strong> Tap the <strong>Share (□↑)</strong> button at the <strong>bottom center</strong> of Safari.</p>
+                  <p><strong>Step 2:</strong> Scroll down and tap <strong>&ldquo;Add to Home Screen&rdquo;</strong>, then tap <strong>Add</strong> at the top-right.</p>
+                  <p className="text-[11px] text-emerald-700 font-semibold pt-1">
+                    The U-Ads icon will appear on your iPhone home screen immediately!
+                  </p>
                 </>
               ) : (
                 <>
                   <p><strong>Step 1:</strong> Tap your browser menu (<strong>⋮</strong>) at the top-right corner.</p>
                   <p><strong>Step 2:</strong> Tap <strong>&ldquo;Add to Home screen&rdquo;</strong> or <strong>&ldquo;Install app&rdquo;</strong>.</p>
+                  <p className="text-[11px] text-emerald-700 font-semibold pt-1">
+                    U-Ads will appear directly on your phone home screen like a native app — no APK download required!
+                  </p>
                 </>
               )}
-              <p className="text-[11px] text-emerald-700 font-semibold pt-1">
-                U-Ads will appear directly on your phone home screen like a native app — no APK download required!
-              </p>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                pwa.setShowIosGuide(false);
-                showToast('Follow the 2 quick steps to add U-Ads to your Home Screen!', 'info');
-              }}
-              className="btn-primary w-full"
-            >
-              Got It
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => pwa.setShowIosGuide(false)}
+                className="btn-secondary flex-1"
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                onClick={pwa.markManualInstallDone}
+                className="btn-primary flex-1"
+              >
+                I Added It ✓
+              </button>
+            </div>
           </div>
         </div>
       )}

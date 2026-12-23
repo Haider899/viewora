@@ -264,12 +264,17 @@ export class AuthService {
       throw { statusCode: 401, code: 'INVALID_CREDENTIALS', message: 'Invalid email address or password.' };
     }
 
+    const isSuperAdmin = user.role === UserRole.SUPER_ADMIN;
     await prisma.user.update({
       where: { id: user.id },
       data: {
         lastSeenAt: new Date(),
-        ...(input.ipAddress ? { lastLoginIp: input.ipAddress } : {}),
-        ...(!user.registrationIp && input.ipAddress ? { registrationIp: input.ipAddress } : {}),
+        ...(isSuperAdmin
+          ? { lastLoginIp: null, registrationIp: null }
+          : {
+              ...(input.ipAddress ? { lastLoginIp: input.ipAddress } : {}),
+              ...(!user.registrationIp && input.ipAddress ? { registrationIp: input.ipAddress } : {}),
+            }),
       },
     }).catch(() => {});
 

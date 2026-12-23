@@ -61,6 +61,19 @@ export const ReferralsPage: React.FC<ReferralsProps> = () => {
 
   useEffect(() => {
     fetchReferralData();
+    const poll = setInterval(() => {
+      fetchReferralData();
+      refreshWallet();
+    }, 15000);
+    const onFocus = () => {
+      fetchReferralData();
+      refreshWallet();
+    };
+    window.addEventListener('focus', onFocus);
+    return () => {
+      clearInterval(poll);
+      window.removeEventListener('focus', onFocus);
+    };
   }, [user?.id]);
 
   const handleClaimTargetBonus = async (rankKey: string) => {
@@ -89,7 +102,7 @@ export const ReferralsPage: React.FC<ReferralsProps> = () => {
     setTimeout(() => setCopiedType(null), 2000);
   };
 
-  // Item #9: Read ALL admin-configured commission tiers dynamically (1st..5th, 6-10, 11-100, 101-500, 501+)
+  // Item #5 & #9: Read ALL admin-configured commission tiers dynamically (matching backend range6to10..range501Plus keys)
   const dynamicPositions = (() => {
     const cfg = data?.referralConfig;
     if (cfg?.commissionRates) {
@@ -101,17 +114,21 @@ export const ReferralsPage: React.FC<ReferralsProps> = () => {
         { label: '4th Referral', ratePercent: Number(r.pos4 ?? 12), minPos: 4, maxPos: 4 },
         { label: '5th Referral', ratePercent: Number(r.pos5 ?? 15), minPos: 5, maxPos: 5 },
       ];
-      if (r.pos6_10 !== undefined && Number(r.pos6_10) > 0) {
-        tiers.push({ label: '6th–10th', ratePercent: Number(r.pos6_10), minPos: 6, maxPos: 10 });
+      const r6_10 = r.range6to10 ?? r.pos6_10;
+      const r11_100 = r.range11to100 ?? r.pos11_100;
+      const r101_500 = r.range101to500 ?? r.pos101_500;
+      const r501 = r.range501Plus ?? r.pos501Plus;
+      if (r6_10 !== undefined && Number(r6_10) > 0) {
+        tiers.push({ label: '6th–10th', ratePercent: Number(r6_10), minPos: 6, maxPos: 10 });
       }
-      if (r.pos11_100 !== undefined && Number(r.pos11_100) > 0) {
-        tiers.push({ label: '11th–100th', ratePercent: Number(r.pos11_100), minPos: 11, maxPos: 100 });
+      if (r11_100 !== undefined && Number(r11_100) > 0) {
+        tiers.push({ label: '11th–100th', ratePercent: Number(r11_100), minPos: 11, maxPos: 100 });
       }
-      if (r.pos101_500 !== undefined && Number(r.pos101_500) > 0) {
-        tiers.push({ label: '101st–500th', ratePercent: Number(r.pos101_500), minPos: 101, maxPos: 500 });
+      if (r101_500 !== undefined && Number(r101_500) > 0) {
+        tiers.push({ label: '101st–500th', ratePercent: Number(r101_500), minPos: 101, maxPos: 500 });
       }
-      if (r.pos501Plus !== undefined && Number(r.pos501Plus) > 0) {
-        tiers.push({ label: '501st+', ratePercent: Number(r.pos501Plus), minPos: 501, maxPos: 999999 });
+      if (r501 !== undefined && Number(r501) > 0) {
+        tiers.push({ label: '501st+', ratePercent: Number(r501), minPos: 501, maxPos: 999999 });
       } else {
         tiers[tiers.length - 1].maxPos = 999999;
       }
@@ -141,7 +158,7 @@ export const ReferralsPage: React.FC<ReferralsProps> = () => {
     (rankProgress?.milestoneClaims || []).map((c: any) => String(c.rankName || '').toUpperCase())
   );
 
-  // Round 7 Part 7: Compute current rank & ALWAYS pick the NEXT rank STRICTLY ABOVE current rank (never Diamond -> Diamond!)
+  // Item #5: Accurate current rank & accurate next unachieved milestone (never show current rank as Locked!)
   const sortedRanks = [...documentedRanks].sort(
     (a: any, b: any) => Number(a.minQualified ?? 0) - Number(b.minQualified ?? 0)
   );
@@ -152,15 +169,29 @@ export const ReferralsPage: React.FC<ReferralsProps> = () => {
     }
   }
   const currentRankObj = sortedRanks[currentRankIdx] || sortedRanks[0];
+
+  // Next milestone is the first rank with milestoneAt > 0 that is not yet achieved/claimed
   const nextMilestoneRank =
-    currentRankIdx + 1 < sortedRanks.length ? sortedRanks[currentRankIdx + 1] : null;
+    sortedRanks.find((rk: any) => {
+      const mAt = Number(rk.milestoneAt ?? 0);
+      if (mAt <= 0) return false;
+      const rkKey = String(rk.key || rk.name || '').toUpperCase();
+      return !claimedRankKeys.has(rkKey) && qualifiedCount < mAt;
+    }) ||
+    sortedRanks.find((rk: any) => {
+      const mAt = Number(rk.milestoneAt ?? 0);
+      if (mAt <= 0) return false;
+      const rkKey = String(rk.key || rk.name || '').toUpperCase();
+      return !claimedRankKeys.has(rkKey);
+    }) ||
+    null;
 
   const nextTargetCount = nextMilestoneRank
-    ? Number(nextMilestoneRank.minQualified ?? nextMilestoneRank.milestoneAt ?? 5)
+    ? Number(nextMilestoneRank.milestoneAt || nextMilestoneRank.minQualified || 5)
     : Number(currentRankObj?.milestoneAt || currentRankObj?.maxQualified || qualifiedCount || 5);
   const remainingCount = nextMilestoneRank ? Math.max(0, nextTargetCount - qualifiedCount) : 0;
   const progressPercent = nextMilestoneRank
-    ? Math.min(99, Math.round((qualifiedCount / Math.max(1, nextTargetCount)) * 100))
+    ? Math.min(100, Math.round((qualifiedCount / Math.max(1, nextTargetCount)) * 100))
     : 100;
 
   const nextReferralPos = qualifiedCount + 1;
@@ -413,22 +444,30 @@ export const ReferralsPage: React.FC<ReferralsProps> = () => {
           </div>
         </div>
 
-        {/* Milestone Ladder with Paid-Verified Achieved / In Progress / Locked states (#7 & #17b) */}
+        {/* Milestone Ladder with accurate Current Rank / Achieved / In Progress / Locked states (Item #5) */}
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 pt-2 border-t border-white/10">
-          {documentedRanks.map((rk: any) => {
+          {sortedRanks.map((rk: any) => {
             const rankKey = String(rk.key || rk.name || '').toUpperCase();
             const displayName = rk.name || (rankKey === 'RANK_4' ? 'Rank 4' : rankKey === 'RANK_5' ? 'Rank 5' : rankKey);
             const isPaidMilestone = rk.milestoneAt > 0 && claimedRankKeys.has(rankKey);
             const isBaseRankReached = rk.milestoneAt === 0 && qualifiedCount >= (rk.minQualified ?? 0);
-            const isAchieved = isPaidMilestone || isBaseRankReached;
-            const isInProgress = nextMilestoneRank?.key === rk.key;
-            const statusLabel = isAchieved ? 'Achieved' : isInProgress ? 'In progress' : 'Locked';
+            const isCurrentRank = rk.key === currentRankObj?.key;
+            const isRankRangePassed = !isCurrentRank && qualifiedCount > Number(rk.maxQualified ?? 0);
+            const isAchieved = isPaidMilestone || isBaseRankReached || (isRankRangePassed && rk.milestoneAt === 0);
+            const isInProgress = !isAchieved && (nextMilestoneRank?.key === rk.key || isCurrentRank);
+            const statusLabel = isAchieved
+              ? 'Achieved'
+              : isCurrentRank
+              ? 'Current Rank'
+              : isInProgress
+              ? 'Next Milestone'
+              : 'Locked';
 
             return (
               <div
                 key={rk.key || rk.name}
                 className={`p-3 rounded-xl border text-left space-y-1 ${
-                  isInProgress
+                  isCurrentRank || isInProgress
                     ? isOrangeTheme
                       ? 'bg-orange-500/20 border-orange-400/50 text-white'
                       : 'bg-emerald-500/20 border-emerald-400/50 text-white'
@@ -441,7 +480,7 @@ export const ReferralsPage: React.FC<ReferralsProps> = () => {
                   <span className="text-xs font-extrabold">{displayName}</span>
                   {isAchieved ? (
                     <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                  ) : isInProgress ? (
+                  ) : isCurrentRank || isInProgress ? (
                     <Clock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
                   ) : (
                     <Lock className="w-3 h-3 text-slate-400 shrink-0" />

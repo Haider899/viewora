@@ -1124,6 +1124,39 @@ class ApiClient {
       body: JSON.stringify(userId ? { userId } : {}),
     });
   }
+
+  async getDirectMessageRingingConfig() {
+    return this.request<{ enabled: boolean }>('/messages/ringing-config');
+  }
+
+  async adminGetDirectMessageRinging() {
+    return this.request<{ enabled: boolean }>('/admin/direct-message-ringing');
+  }
+
+  async adminUpdateDirectMessageRinging(enabled: boolean) {
+    return this.request<{ enabled: boolean }>('/admin/direct-message-ringing', {
+      method: 'PUT',
+      body: JSON.stringify({ enabled }),
+    });
+  }
+
+  async getPushVapidPublicKey() {
+    return this.request<{ publicKey: string }>('/push/vapid-public-key');
+  }
+
+  async subscribePush(subscription: any, isInstalledApp: boolean) {
+    return this.request<any>('/push/subscribe', {
+      method: 'POST',
+      body: JSON.stringify({ subscription, isInstalledApp }),
+    });
+  }
+
+  async unsubscribePush(endpoint?: string) {
+    return this.request<any>('/push/unsubscribe', {
+      method: 'POST',
+      body: JSON.stringify({ endpoint }),
+    });
+  }
 }
 
 export const api = new ApiClient();

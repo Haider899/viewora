@@ -258,13 +258,28 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
   const [kpis, setKpis] = useState<AdminKpiData | null>(null);
   const [loadingKpis, setLoadingKpis] = useState(true);
 
-  // Deposits Queue
+  // Deposits Queue & Full History Filters (Item #3 — Today by default, date presets, custom range, channel filter/sort)
   const [pendingDeposits, setPendingDeposits] = useState<DepositRequest[]>([]);
   const [loadingDeposits, setLoadingDeposits] = useState(false);
+  const [depositDatePreset, setDepositDatePreset] = useState<'today' | 'yesterday' | 'last7' | 'all' | 'custom'>('today');
+  const [depositFromDate, setDepositFromDate] = useState<string>(todayISO);
+  const [depositToDate, setDepositToDate] = useState<string>(todayISO);
+  const [depositStatusFilter, setDepositStatusFilter] = useState<'ALL' | 'PENDING' | 'APPROVED' | 'REJECTED'>('ALL');
+  const [depositChannelFilter, setDepositChannelFilter] = useState<string>('ALL');
+  const [depositSort, setDepositSort] = useState<'date_desc' | 'channel_asc' | 'channel_desc'>('date_desc');
 
-  // Withdrawals Queue
+  // Withdrawals Queue & Full History Filters (Item #3 — Today by default, date presets, custom range, channel filter/sort)
   const [pendingWithdrawals, setPendingWithdrawals] = useState<WithdrawalRequest[]>([]);
   const [loadingWithdrawals, setLoadingWithdrawals] = useState(false);
+  const [withdrawalDatePreset, setWithdrawalDatePreset] = useState<'today' | 'yesterday' | 'last7' | 'all' | 'custom'>('today');
+  const [withdrawalFromDate, setWithdrawalFromDate] = useState<string>(todayISO);
+  const [withdrawalToDate, setWithdrawalToDate] = useState<string>(todayISO);
+  const [withdrawalChannelFilter, setWithdrawalChannelFilter] = useState<string>('ALL');
+  const [withdrawalSort, setWithdrawalSort] = useState<'date_desc' | 'channel_asc' | 'channel_desc'>('date_desc');
+
+  // Item #13: Super Admin Ringing ON/OFF control for Admin/Super Admin Direct Messages
+  const [dmRingingEnabled, setDmRingingEnabled] = useState<boolean>(true);
+  const [savingDmRinging, setSavingDmRinging] = useState<boolean>(false);
 
   // Users Queue & IP Grouping (Items #18–#21)
   const [usersList, setUsersList] = useState<any[]>([]);
@@ -535,15 +550,45 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
   const loadDeposits = async () => {
     setLoadingDeposits(true);
     try {
-      const res = await api.getAdminDeposits('PENDING');
+      const res = await api.getAdminDeposits('ALL');
       if (res.success && res.data) {
         setPendingDeposits(res.data);
-        setPendingDepositsCount(res.data.length);
+        setPendingDepositsCount(res.data.filter((d: any) => d.status === 'PENDING').length);
       }
     } catch (err) {
       console.error(err);
     } finally {
       setLoadingDeposits(false);
+    }
+  };
+
+  const loadDmRingingConfig = async () => {
+    try {
+      const res = await api.adminGetDirectMessageRinging();
+      if (res.success && typeof res.data?.enabled === 'boolean') {
+        setDmRingingEnabled(res.data.enabled);
+      }
+    } catch {}
+  };
+
+  const handleToggleDmRinging = async () => {
+    if (!isSuperAdmin || savingDmRinging) return;
+    setSavingDmRinging(true);
+    try {
+      const next = !dmRingingEnabled;
+      const res = await api.adminUpdateDirectMessageRinging(next);
+      if (res.success) {
+        setDmRingingEnabled(next);
+        setActionSuccess(
+          next
+            ? 'Admin message ringing turned ON — users will hear a 3-second ring when messaged.'
+            : 'Admin message ringing turned OFF — messages will be delivered silently.'
+        );
+      } else {
+        setActionError(res.error?.message || 'Failed to update ringing setting.');
+      }
+    } finally {
+      setSavingDmRinging(false);
     }
   };
 
@@ -1415,8 +1460,12 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
     else if (activeTab === 'users') {
       loadIpGroups();
       loadUsers();
+      loadDmRingingConfig();
     } else if (activeTab === 'gateways') loadGateways();
-    else if (activeTab === 'settings') loadSettings();
+    else if (activeTab === 'settings') {
+      loadSettings();
+      loadDmRingingConfig();
+    }
     else if (activeTab === 'support') {
       loadSupportConversations();
       loadSupportAgentsDropdown();
@@ -1439,10 +1488,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
     }
     if (activeTab === 'deposits') {
       const t = setInterval(() => {
-        api.getAdminDeposits('PENDING').then((res) => {
+        api.getAdminDeposits('ALL').then((res) => {
           if (res.success && res.data) {
             setPendingDeposits(res.data);
-            setPendingDepositsCount(res.data.length);
+            setPendingDepositsCount(res.data.filter((d: any) => d.status === 'PENDING').length);
           }
         }).catch(() => {});
       }, 10000);
@@ -2951,7 +3000,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
           </div>
         )}
 
-        {/* TAB 2: DEPOSIT REVIEW QUEUE */}
+        {/* TAB 2: ALL DEPOSITS PAGE (Full History + Date & Channel Filters, Today by Default — Item #3) */}
         {activeTab === 'deposits' && (
           <div className="space-y-4">
             {isSuperAdmin && (
@@ -2965,120 +3014,284 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
               />
             )}
           <div className="rounded-3xl bg-white border border-slate-200/90 shadow-xs overflow-hidden space-y-4">
-            <div className="p-6 pb-2 flex items-center justify-between border-b border-slate-100">
-              <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                <CreditCard className="w-5 h-5 text-purple-600" />
-                Deposit Verification Queue (Pending Review)
-              </h3>
-              <button
-                onClick={loadDeposits}
-                className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100"
-              >
-                <RefreshCw className="w-4 h-4" />
-              </button>
+            <div className="p-6 pb-3 flex flex-wrap items-center justify-between gap-3 border-b border-slate-100">
+              <div>
+                <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                  <CreditCard className="w-5 h-5 text-purple-600" />
+                  All Deposits (Full History &amp; Review)
+                </h3>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Showing today&apos;s deposits by default. Filter by date range, status, or payment channel.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                  {pendingDeposits.filter((d: any) => d.status === 'PENDING').length} Pending Total
+                </span>
+                <button
+                  onClick={loadDeposits}
+                  className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 cursor-pointer"
+                  title="Refresh"
+                >
+                  <RefreshCw className="w-4 h-4" />
+                </button>
+              </div>
             </div>
 
-            {loadingDeposits ? (
-              <div className="p-12 text-center text-xs text-slate-500">Loading queue...</div>
-            ) : pendingDeposits.length === 0 ? (
-              <div className="p-12 text-center text-xs text-slate-500">
-                No pending deposits in verification queue. All submissions audited.
-              </div>
-            ) : (
-              <div className="overflow-x-auto touch-pan-x" style={{ WebkitOverflowScrolling: 'touch' }}>
-                <table className="w-full text-left text-xs min-w-[680px]">
-                  <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider text-[10px] border-b border-slate-200">
-                    <tr>
-                      <th className="py-3 px-6">User / Sender</th>
-                      <th className="py-3 px-6">Method</th>
-                      <th className="py-3 px-6">Amount</th>
-                      <th className="py-3 px-6">Submitted Ref / TxID</th>
-                      <th className="py-3 px-6 text-center">Payment Receipt</th>
-                      <th className="py-3 px-6 text-right">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 text-slate-700">
-                    {pendingDeposits.map((dep: any) => (
-                      <tr key={dep.id} className="hover:bg-slate-50/80 transition-colors">
-                        <td className="py-4 px-6">
-                          <div className="font-bold text-slate-900">{dep.user?.fullName}</div>
-                          <div className="text-[10px] text-slate-500">{dep.user?.email}</div>
-                          {dep.senderPhone && (
-                            <div className="text-[10px] text-slate-400 font-mono">
-                              Sender Contact: {dep.senderPhone}
-                            </div>
-                          )}
-                          {dep.createdAt && (
-                            <div className="text-[10px] text-slate-400">
-                              {new Date(dep.createdAt).toLocaleString()}
-                            </div>
-                          )}
-                        </td>
+            {(() => {
+              const now = new Date();
+              const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, 0, 0, 0).getTime();
+              const endOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate(), 23, 59, 59, 999).getTime();
+              const todayStart = startOfDay(now);
+              const todayEnd = endOfDay(now);
+              const yest = new Date(now);
+              yest.setDate(yest.getDate() - 1);
+              const yestStart = startOfDay(yest);
+              const yestEnd = endOfDay(yest);
+              const last7 = new Date(now);
+              last7.setDate(last7.getDate() - 6);
+              const last7Start = startOfDay(last7);
 
-                        <td className="py-4 px-6">
-                          <div className="font-bold text-slate-900">{dep.paymentMethod?.name || 'USD Channel'}</div>
-                          <span className="text-[10px] font-mono text-emerald-700 font-bold">
-                            {dep.paymentMethod?.code || dep.currency}
-                          </span>
-                        </td>
+              const getChannelName = (dep: any) => String(dep.paymentMethod?.name || dep.paymentMethod?.code || dep.currency || 'USD Channel').trim();
+              const channelOptions = Array.from(new Set(pendingDeposits.map(getChannelName))).sort((a, b) => a.localeCompare(b));
 
-                        <td className="py-4 px-6 font-mono font-bold text-slate-900">
-                          <div>${(dep.amountCents / 100).toFixed(2)} USD</div>
-                          {dep.paymentMethod?.currency && dep.paymentMethod.currency !== 'USD' && (
-                            <div className="text-[10px] font-bold text-emerald-700 mt-0.5">
-                              ≈ {((dep.amountCents / 100) * (dep.paymentMethod.exchangeRate || 1)).toLocaleString(undefined, { maximumFractionDigits: 2 })}{' '}
-                              {dep.paymentMethod.currency}
-                            </div>
-                          )}
-                          {dep.targetPackage && (
-                            <span className="inline-block mt-1 font-sans text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-orange-50 text-orange-700 border border-orange-200">
-                              Auto-activates: {dep.targetPackage.packageName} Plan
-                            </span>
-                          )}
-                        </td>
+              const filteredDeposits = pendingDeposits
+                .filter((dep: any) => {
+                  if (depositStatusFilter !== 'ALL' && dep.status !== depositStatusFilter) return false;
+                  const ch = getChannelName(dep);
+                  if (depositChannelFilter !== 'ALL' && ch !== depositChannelFilter) return false;
+                  const ts = dep.createdAt ? new Date(dep.createdAt).getTime() : 0;
+                  if (depositDatePreset === 'today') return ts >= todayStart && ts <= todayEnd;
+                  if (depositDatePreset === 'yesterday') return ts >= yestStart && ts <= yestEnd;
+                  if (depositDatePreset === 'last7') return ts >= last7Start && ts <= todayEnd;
+                  if (depositDatePreset === 'custom') {
+                    const fromMs = depositFromDate ? new Date(`${depositFromDate}T00:00:00`).getTime() : 0;
+                    const toMs = depositToDate ? new Date(`${depositToDate}T23:59:59.999`).getTime() : Number.MAX_SAFE_INTEGER;
+                    return ts >= fromMs && ts <= toMs;
+                  }
+                  return true;
+                })
+                .sort((a: any, b: any) => {
+                  if (depositSort === 'channel_asc') return getChannelName(a).localeCompare(getChannelName(b));
+                  if (depositSort === 'channel_desc') return getChannelName(b).localeCompare(getChannelName(a));
+                  return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
+                });
 
-                        <td className="py-4 px-6 font-mono text-[11px] text-emerald-700 font-bold">
-                          {dep.transactionRef}
-                        </td>
+              const totalAmountCents = filteredDeposits.reduce((s: number, d: any) => s + Number(d.amountCents || 0), 0);
 
-                        <td className="py-4 px-6 text-center">
-                          {dep.proofImageUrl ? (
-                            <button
-                              type="button"
-                              onClick={() => openReceiptViewer(dep.proofImageUrl, { type: 'deposit', id: dep.id })}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-purple-50 text-purple-700 hover:bg-purple-100 border border-purple-200 transition-colors shadow-2xs"
-                            >
-                              <Eye className="w-3.5 h-3.5" />
-                              View Slip
-                            </button>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-300 text-[10px] font-extrabold">
-                              <AlertTriangle className="w-3 h-3 text-amber-600 shrink-0" />
-                              Missing Slip — Verify Manually
-                            </span>
-                          )}
-                        </td>
+              return (
+                <>
+                  {/* Top Filter Bar: Date Presets + Custom Range + Status + Channel Filter & Sort */}
+                  <div className="px-6 pb-3 flex flex-wrap items-center gap-2.5 text-xs border-b border-slate-100">
+                    <div className="inline-flex flex-wrap rounded-xl bg-slate-100 p-0.5 border border-slate-200">
+                      {(
+                        [
+                          { id: 'today', label: 'Today' },
+                          { id: 'yesterday', label: 'Yesterday' },
+                          { id: 'last7', label: 'Last 7 Days' },
+                          { id: 'all', label: 'All Time' },
+                          { id: 'custom', label: 'Custom Range' },
+                        ] as const
+                      ).map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => setDepositDatePreset(p.id)}
+                          className={`px-2.5 py-1 rounded-lg font-bold cursor-pointer ${
+                            depositDatePreset === p.id ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          {p.label}
+                        </button>
+                      ))}
+                    </div>
 
-                        <td className="py-4 px-6 text-right space-x-2">
-                          <button
-                            onClick={() => handleApproveDeposit(dep.id)}
-                            className="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white transition-colors"
-                          >
-                            {dep.targetPackage ? 'Approve & Activate' : 'Approve & Credit'}
-                          </button>
-                          <button
-                            onClick={() => setRejectModal({ type: 'deposit', id: dep.id })}
-                            className="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-white hover:bg-rose-50 text-rose-600 border border-rose-300 transition-colors"
-                          >
-                            Reject
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
+                    {depositDatePreset === 'custom' && (
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="date"
+                          value={depositFromDate}
+                          onChange={(e) => setDepositFromDate(e.target.value)}
+                          className="px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-800"
+                        />
+                        <span className="text-slate-400">to</span>
+                        <input
+                          type="date"
+                          value={depositToDate}
+                          onChange={(e) => setDepositToDate(e.target.value)}
+                          className="px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-800"
+                        />
+                      </div>
+                    )}
+
+                    <select
+                      value={depositStatusFilter}
+                      onChange={(e) => setDepositStatusFilter(e.target.value as any)}
+                      className="px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-700"
+                    >
+                      <option value="ALL">Status: All</option>
+                      <option value="PENDING">Pending Only</option>
+                      <option value="APPROVED">Approved</option>
+                      <option value="REJECTED">Rejected</option>
+                    </select>
+
+                    <select
+                      value={depositChannelFilter}
+                      onChange={(e) => setDepositChannelFilter(e.target.value)}
+                      className="px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-700"
+                    >
+                      <option value="ALL">Channel: All Channels</option>
+                      {channelOptions.map((ch) => (
+                        <option key={ch} value={ch}>
+                          {ch}
+                        </option>
+                      ))}
+                    </select>
+
+                    <select
+                      value={depositSort}
+                      onChange={(e) => setDepositSort(e.target.value as any)}
+                      className="px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-700"
+                    >
+                      <option value="date_desc">Sort: Newest First</option>
+                      <option value="channel_asc">Sort: Channel A → Z</option>
+                      <option value="channel_desc">Sort: Channel Z → A</option>
+                    </select>
+
+                    <span className="ml-auto text-[11px] font-bold text-slate-600 tabular-nums">
+                      {filteredDeposits.length} record{filteredDeposits.length === 1 ? '' : 's'} · Total ${(totalAmountCents / 100).toFixed(2)} USD
+                    </span>
+                  </div>
+
+                  {loadingDeposits ? (
+                    <div className="p-12 text-center text-xs text-slate-500">Loading deposits...</div>
+                  ) : filteredDeposits.length === 0 ? (
+                    <div className="p-12 text-center text-xs text-slate-500">
+                      No deposit records match the selected date / channel filter.
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto touch-pan-x" style={{ WebkitOverflowScrolling: 'touch' }}>
+                      <table className="w-full text-left text-xs min-w-[780px]">
+                        <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider text-[10px] border-b border-slate-200">
+                          <tr>
+                            <th className="py-3 px-5">Deposited By</th>
+                            <th className="py-3 px-5">Channel Name</th>
+                            <th className="py-3 px-5">Amount</th>
+                            <th className="py-3 px-5">Date &amp; Time</th>
+                            <th className="py-3 px-5">Status</th>
+                            <th className="py-3 px-5 text-center">Ref / Receipt</th>
+                            <th className="py-3 px-5 text-right">Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 text-slate-700">
+                          {filteredDeposits.map((dep: any) => (
+                            <tr key={dep.id} className="hover:bg-slate-50/80 transition-colors">
+                              <td className="py-3.5 px-5">
+                                <div className="font-bold text-slate-900">{dep.user?.fullName || 'Member'}</div>
+                                <div className="text-[10px] text-slate-500">{dep.user?.email}</div>
+                                {dep.senderPhone && (
+                                  <div className="text-[10px] text-slate-400 font-mono">
+                                    Sender: {dep.senderPhone}
+                                  </div>
+                                )}
+                              </td>
+
+                              <td className="py-3.5 px-5">
+                                <div className="font-bold text-slate-900">{getChannelName(dep)}</div>
+                                <span className="text-[10px] font-mono text-emerald-700 font-bold">
+                                  {dep.paymentMethod?.code || dep.currency}
+                                </span>
+                              </td>
+
+                              <td className="py-3.5 px-5 font-mono font-bold text-slate-900">
+                                <div>${(dep.amountCents / 100).toFixed(2)} USD</div>
+                                {dep.paymentMethod?.currency && dep.paymentMethod.currency !== 'USD' && (
+                                  <div className="text-[10px] font-bold text-emerald-700 mt-0.5">
+                                    ≈ {((dep.amountCents / 100) * (dep.paymentMethod.exchangeRate || 1)).toLocaleString(undefined, { maximumFractionDigits: 2 })}{' '}
+                                    {dep.paymentMethod.currency}
+                                  </div>
+                                )}
+                                {dep.targetPackage && (
+                                  <span className="inline-block mt-1 font-sans text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-orange-50 text-orange-700 border border-orange-200">
+                                    Auto-activates: {dep.targetPackage.packageName} Plan
+                                  </span>
+                                )}
+                              </td>
+
+                              <td className="py-3.5 px-5 text-[11px] text-slate-600 whitespace-nowrap">
+                                {dep.createdAt ? new Date(dep.createdAt).toLocaleString() : '—'}
+                              </td>
+
+                              <td className="py-3.5 px-5">
+                                <span
+                                  className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${
+                                    dep.status === 'APPROVED'
+                                      ? 'border-emerald-200 text-emerald-700 bg-emerald-50'
+                                      : dep.status === 'REJECTED'
+                                      ? 'border-rose-200 text-rose-700 bg-rose-50'
+                                      : 'border-amber-200 text-amber-800 bg-amber-50'
+                                  }`}
+                                >
+                                  {dep.status}
+                                </span>
+                                {dep.rejectionReason && (
+                                  <div className="text-[10px] text-rose-600 mt-0.5 max-w-[160px] truncate" title={dep.rejectionReason}>
+                                    {dep.rejectionReason}
+                                  </div>
+                                )}
+                              </td>
+
+                              <td className="py-3.5 px-5 text-center space-y-1">
+                                <div className="font-mono text-[10px] text-emerald-700 font-bold truncate max-w-[130px] mx-auto" title={dep.transactionRef}>
+                                  {dep.transactionRef}
+                                </div>
+                                {dep.proofImageUrl ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => openReceiptViewer(dep.proofImageUrl, { type: 'deposit', id: dep.id })}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-purple-50 text-purple-700 hover:bg-purple-100 border border-purple-200 transition-colors cursor-pointer"
+                                  >
+                                    <Eye className="w-3 h-3" />
+                                    View Slip
+                                  </button>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-300 text-[10px] font-bold">
+                                    No Slip
+                                  </span>
+                                )}
+                              </td>
+
+                              <td className="py-3.5 px-5 text-right space-x-1.5 whitespace-nowrap">
+                                {dep.status === 'PENDING' ? (
+                                  <>
+                                    <button
+                                      onClick={() => handleApproveDeposit(dep.id)}
+                                      className="px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white transition-colors cursor-pointer"
+                                    >
+                                      {dep.targetPackage ? 'Approve & Activate' : 'Approve & Credit'}
+                                    </button>
+                                    <button
+                                      onClick={() => setRejectModal({ type: 'deposit', id: dep.id })}
+                                      className="px-3 py-1.5 rounded-lg text-xs font-bold bg-white hover:bg-rose-50 text-rose-600 border border-rose-300 transition-colors cursor-pointer"
+                                    >
+                                      Reject
+                                    </button>
+                                  </>
+                                ) : (
+                                  <span className="text-[11px] text-slate-400 font-semibold">
+                                    {dep.reviewedAt ? `Reviewed ${new Date(dep.reviewedAt).toLocaleDateString()}` : 'Completed'}
+                                  </span>
+                                )}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </>
+              );
+            })()}
           </div>
           </div>
         )}
@@ -3140,10 +3353,15 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
 
           <div className="rounded-3xl bg-white border border-slate-200/90 shadow-xs overflow-hidden space-y-4">
             <div className="p-6 pb-3 flex flex-wrap items-center justify-between gap-3 border-b border-slate-100">
-              <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                <ArrowUpRight className="w-5 h-5 text-purple-600" />
-                Withdrawal Review &amp; Settlement Queue
-              </h3>
+              <div>
+                <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                  <ArrowUpRight className="w-5 h-5 text-purple-600" />
+                  All Withdrawals (Full History &amp; Settlement)
+                </h3>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Showing today&apos;s withdrawals by default. Filter by date range, status, or payout channel.
+                </p>
+              </div>
               <div className="flex items-center gap-2">
                 <div className="inline-flex rounded-xl bg-slate-100 p-0.5 border border-slate-200 text-xs">
                   <button
@@ -3176,13 +3394,139 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
             </div>
 
             {(() => {
-              const displayedWithdrawals =
-                withdrawalFilter === 'PENDING'
-                  ? pendingWithdrawals.filter((x: any) =>
-                      ['PENDING', 'UNDER_REVIEW', 'APPROVED', 'PROCESSING'].includes(x.status)
-                    )
-                  : pendingWithdrawals;
-              return loadingWithdrawals ? (
+              const now = new Date();
+              const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, 0, 0, 0).getTime();
+              const endOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate(), 23, 59, 59, 999).getTime();
+              const todayStart = startOfDay(now);
+              const todayEnd = endOfDay(now);
+              const yest = new Date(now);
+              yest.setDate(yest.getDate() - 1);
+              const yestStart = startOfDay(yest);
+              const yestEnd = endOfDay(yest);
+              const last7 = new Date(now);
+              last7.setDate(last7.getDate() - 6);
+              const last7Start = startOfDay(last7);
+
+              const getWithdrawalChannelName = (w: any) => {
+                if (w.payoutMethod === 'CRYPTO_USDT') return 'Crypto — USDT TRC-20';
+                if (w.payoutMethod === 'USD_BANK_WIRE') return 'USD Bank Wire';
+                if (w.payoutMethod === 'LOCAL_BANK') {
+                  return w.bankName ? `${w.bankName}${w.country ? ` (${w.country})` : ''}` : 'Local Bank Account';
+                }
+                return String(w.payoutMethod || 'Payout Channel').replace(/_/g, ' ');
+              };
+
+              const wdChannelOptions = Array.from(new Set(pendingWithdrawals.map(getWithdrawalChannelName))).sort((a, b) =>
+                a.localeCompare(b)
+              );
+
+              const displayedWithdrawals = pendingWithdrawals
+                .filter((x: any) => {
+                  if (
+                    withdrawalFilter === 'PENDING' &&
+                    !['PENDING', 'UNDER_REVIEW', 'APPROVED', 'PROCESSING'].includes(x.status)
+                  ) {
+                    return false;
+                  }
+                  const ch = getWithdrawalChannelName(x);
+                  if (withdrawalChannelFilter !== 'ALL' && ch !== withdrawalChannelFilter) return false;
+                  const ts = x.createdAt ? new Date(x.createdAt).getTime() : 0;
+                  if (withdrawalDatePreset === 'today') return ts >= todayStart && ts <= todayEnd;
+                  if (withdrawalDatePreset === 'yesterday') return ts >= yestStart && ts <= yestEnd;
+                  if (withdrawalDatePreset === 'last7') return ts >= last7Start && ts <= todayEnd;
+                  if (withdrawalDatePreset === 'custom') {
+                    const fromMs = withdrawalFromDate ? new Date(`${withdrawalFromDate}T00:00:00`).getTime() : 0;
+                    const toMs = withdrawalToDate ? new Date(`${withdrawalToDate}T23:59:59.999`).getTime() : Number.MAX_SAFE_INTEGER;
+                    return ts >= fromMs && ts <= toMs;
+                  }
+                  return true;
+                })
+                .sort((a: any, b: any) => {
+                  if (withdrawalSort === 'channel_asc') {
+                    return getWithdrawalChannelName(a).localeCompare(getWithdrawalChannelName(b));
+                  }
+                  if (withdrawalSort === 'channel_desc') {
+                    return getWithdrawalChannelName(b).localeCompare(getWithdrawalChannelName(a));
+                  }
+                  return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
+                });
+
+              const totalWdCents = displayedWithdrawals.reduce((s: number, w: any) => s + Number(w.amountCents || 0), 0);
+
+              return (
+                <>
+                  {/* Top Filter Bar: Date Presets + Custom Range + Channel Filter & Sort */}
+                  <div className="px-6 pb-3 flex flex-wrap items-center gap-2.5 text-xs border-b border-slate-100">
+                    <div className="inline-flex flex-wrap rounded-xl bg-slate-100 p-0.5 border border-slate-200">
+                      {(
+                        [
+                          { id: 'today', label: 'Today' },
+                          { id: 'yesterday', label: 'Yesterday' },
+                          { id: 'last7', label: 'Last 7 Days' },
+                          { id: 'all', label: 'All Time' },
+                          { id: 'custom', label: 'Custom Range' },
+                        ] as const
+                      ).map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => setWithdrawalDatePreset(p.id)}
+                          className={`px-2.5 py-1 rounded-lg font-bold cursor-pointer ${
+                            withdrawalDatePreset === p.id ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          {p.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {withdrawalDatePreset === 'custom' && (
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="date"
+                          value={withdrawalFromDate}
+                          onChange={(e) => setWithdrawalFromDate(e.target.value)}
+                          className="px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-800"
+                        />
+                        <span className="text-slate-400">to</span>
+                        <input
+                          type="date"
+                          value={withdrawalToDate}
+                          onChange={(e) => setWithdrawalToDate(e.target.value)}
+                          className="px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-800"
+                        />
+                      </div>
+                    )}
+
+                    <select
+                      value={withdrawalChannelFilter}
+                      onChange={(e) => setWithdrawalChannelFilter(e.target.value)}
+                      className="px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-700"
+                    >
+                      <option value="ALL">Channel: All Channels</option>
+                      {wdChannelOptions.map((ch) => (
+                        <option key={ch} value={ch}>
+                          {ch}
+                        </option>
+                      ))}
+                    </select>
+
+                    <select
+                      value={withdrawalSort}
+                      onChange={(e) => setWithdrawalSort(e.target.value as any)}
+                      className="px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-700"
+                    >
+                      <option value="date_desc">Sort: Newest First</option>
+                      <option value="channel_asc">Sort: Channel A → Z</option>
+                      <option value="channel_desc">Sort: Channel Z → A</option>
+                    </select>
+
+                    <span className="ml-auto text-[11px] font-bold text-slate-600 tabular-nums">
+                      {displayedWithdrawals.length} record{displayedWithdrawals.length === 1 ? '' : 's'} · Total ${(totalWdCents / 100).toFixed(2)} USD
+                    </span>
+                  </div>
+
+                  {loadingWithdrawals ? (
               <div className="p-12 text-center text-xs text-slate-500">Loading withdrawals...</div>
             ) : displayedWithdrawals.length === 0 ? (
               <div className="p-12 text-center text-xs text-slate-500">
@@ -3327,7 +3671,9 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                   </tbody>
                 </table>
               </div>
-            );
+                  )}
+                </>
+              );
             })()}
           </div>
           </div>
@@ -3567,9 +3913,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                                             : []
                                         );
                                         setDowngradeTaskMessage('');
-                                        if (adminPackagesDropdown.length > 0 && !activatePkgId) {
-                                          setActivatePkgId(adminPackagesDropdown[0].id);
-                                        }
+                                        // Item #6: Always pre-select the user's current plan (not Starter)
+                                        setActivatePkgId(currPkg?.id || adminPackagesDropdown[0]?.id || '');
                                       }}
                                       className="px-2 py-1 rounded-lg text-[11px] font-bold bg-orange-50 text-orange-700 border border-orange-200 hover:bg-orange-100 cursor-pointer inline-flex items-center gap-1 transition-colors"
                                       title="Activate a lifetime package for this member"
@@ -4024,6 +4369,39 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                 title="Refresh"
               >
                 <RefreshCw className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Item #13: Super Admin Ringing ON/OFF Control for Admin/Super Admin Direct Messages */}
+            <div className="p-4 rounded-2xl bg-orange-50/70 border border-orange-200 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
+                  Admin Message Ringing Sound
+                  <span
+                    className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full border ${
+                      dmRingingEnabled
+                        ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                        : 'bg-slate-100 text-slate-600 border-slate-200'
+                    }`}
+                  >
+                    {dmRingingEnabled ? 'ON (3s Ring)' : 'OFF (Silent)'}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  When ON, sending a direct message rings the member&apos;s device for 3 seconds. When OFF, the message opens silently without ringing.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleToggleDmRinging}
+                disabled={savingDmRinging}
+                className={`px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer transition-colors ${
+                  dmRingingEnabled
+                    ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                    : 'bg-slate-800 hover:bg-slate-900 text-white'
+                }`}
+              >
+                {savingDmRinging ? 'Saving…' : dmRingingEnabled ? 'Turn Ringing OFF' : 'Turn Ringing ON'}
               </button>
             </div>
 
@@ -6964,6 +7342,29 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                 <X className="w-4 h-4" />
               </button>
             </div>
+
+            {isSuperAdmin && (
+              <div className="px-3.5 py-2.5 rounded-xl bg-orange-50/70 border border-orange-200 flex items-center justify-between gap-2 text-xs">
+                <div>
+                  <span className="font-bold text-slate-800">User Ringing Sound: </span>
+                  <span className={dmRingingEnabled ? 'font-extrabold text-emerald-700' : 'font-bold text-slate-500'}>
+                    {dmRingingEnabled ? 'ON (3-sec ring)' : 'OFF (message only)'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleToggleDmRinging}
+                  disabled={savingDmRinging}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold cursor-pointer ${
+                    dmRingingEnabled
+                      ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                      : 'bg-slate-700 hover:bg-slate-800 text-white'
+                  }`}
+                >
+                  {savingDmRinging ? '…' : dmRingingEnabled ? 'Turn OFF' : 'Turn ON'}
+                </button>
+              </div>
+            )}
 
             <div className="space-y-1">
               <label className="block text-xs font-bold text-slate-700">Subject</label>

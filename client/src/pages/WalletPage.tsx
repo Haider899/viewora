@@ -42,6 +42,7 @@ import {
 interface WalletPageProps {
   navigate: (route: string, state?: any) => void;
   referralRank?: string;
+  onTriggerPwaInstall?: () => void;
 }
 
 interface CommunityButtonItem {
@@ -52,7 +53,7 @@ interface CommunityButtonItem {
   enabled: boolean;
 }
 
-export const WalletPage: React.FC<WalletPageProps> = ({ navigate, referralRank = 'New Member' }) => {
+export const WalletPage: React.FC<WalletPageProps> = ({ navigate, referralRank = 'New Member', onTriggerPwaInstall }) => {
   const { user, wallet, walletLoaded, refreshWallet } = useAuth();
   const { rewardCycleText, hideVideoCardRewards, hideUnlockedVideoRewards, hideLockedVideoRewards } = useTheme();
   const hideUnlocked = hideVideoCardRewards || hideUnlockedVideoRewards;
@@ -84,7 +85,8 @@ export const WalletPage: React.FC<WalletPageProps> = ({ navigate, referralRank =
     setEntries([]);
     setRefSummary(null);
     setLoading(true);
-    const loadAll = async () => {
+    const loadAll = async (silent = false) => {
+      if (!silent) setLoading(true);
       try {
         const [vidRes, pkgRes, actRes, txRes, refRes, commRes] = await Promise.all([
           api.getVideos(),
@@ -108,13 +110,25 @@ export const WalletPage: React.FC<WalletPageProps> = ({ navigate, referralRank =
       } catch {
         // silent
       } finally {
-        if (mounted) setLoading(false);
+        if (mounted && !silent) setLoading(false);
       }
     };
     refreshWallet();
-    loadAll();
+    loadAll(false);
+    // Item #4: Keep balances, quota, and commissions live without reload or page change
+    const poll = setInterval(() => {
+      refreshWallet();
+      loadAll(true);
+    }, 10000);
+    const onFocus = () => {
+      refreshWallet();
+      loadAll(true);
+    };
+    window.addEventListener('focus', onFocus);
     return () => {
       mounted = false;
+      clearInterval(poll);
+      window.removeEventListener('focus', onFocus);
     };
   }, [user?.id]);
 
@@ -129,9 +143,17 @@ export const WalletPage: React.FC<WalletPageProps> = ({ navigate, referralRank =
   const recentFive = useMemo(() => groupLedgerEntries(entries).slice(0, 5), [entries]);
   const unlockedCount = videos.filter((v) => v.hasAccess).length;
   const claimedInCatalog = videos.filter((v) => v.hasAccess && v.hasClaimedReward).length;
-  // Part 11: Include all earned ads in the current 24h cycle (including Special Assignment videos)
-  const claimedTodayCount = Math.max(claimedInCatalog, wallet?.USD?.todayAdsCompletedCount ?? 0);
-  const effectiveUnlockedTotal = Math.max(unlockedCount, claimedTodayCount);
+  // Item #4: Match VideoCatalogPage's exact daily quota source so figures are identical across every page!
+  const apiDailyUsed = videos[0]?.dailyClaimsUsed;
+  const apiDailyLimit = videos[0]?.dailyClaimsLimit;
+  const claimedTodayCount =
+    typeof apiDailyUsed === 'number'
+      ? apiDailyUsed
+      : Math.max(claimedInCatalog, wallet?.USD?.todayAdsCompletedCount ?? 0);
+  const effectiveUnlockedTotal =
+    typeof apiDailyLimit === 'number' && apiDailyLimit > 0
+      ? apiDailyLimit
+      : Math.max(unlockedCount, claimedTodayCount);
 
   return (
     <div className="space-y-6">
@@ -286,7 +308,7 @@ export const WalletPage: React.FC<WalletPageProps> = ({ navigate, referralRank =
               <span>Total Commissions</span>
             </div>
             <div className="text-lg font-black text-emerald-700 tabular-nums">
-              {loading && !walletLoaded ? (
+              {loading && !refSummary ? (
                 <span className="inline-block w-20 h-6 rounded-lg skeleton-shimmer align-middle" />
               ) : (
                 formatUSD(refSummary?.totalCommissionCents ?? referralCents)
@@ -349,7 +371,7 @@ export const WalletPage: React.FC<WalletPageProps> = ({ navigate, referralRank =
           </div>
           <button
             type="button"
-            onClick={pwa.triggerInstall}
+            onClick={() => (onTriggerPwaInstall ? onTriggerPwaInstall() : pwa.triggerInstall())}
             className="shrink-0 px-4 py-2 rounded-xl bg-gradient-to-r from-orange-500 to-orange-600 hover:from-orange-600 hover:to-amber-600 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-sm cursor-pointer"
           >
             <Download className="w-4 h-4" />
@@ -534,8 +556,8 @@ export const WalletPage: React.FC<WalletPageProps> = ({ navigate, referralRank =
             </h2>
             <p className="text-[11px] text-slate-500">
               <strong>{rewardCycleText}</strong> ·{' '}
-              <strong className="text-orange-700">
-                {claimedTodayCount}/{effectiveUnlockedTotal}
+              <strong className="text-orange-700 tabular-nums">
+                {loading ? '…' : `${claimedTodayCount}/${effectiveUnlockedTotal}`}
               </strong>{' '}
               unlocked ads claimed
             </p>

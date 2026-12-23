@@ -107,6 +107,26 @@ server {
 
     client_max_body_size 25M;
 
+    # Explicit PWA manifest & Service Worker MIME types (never fall back to index.html)
+    location = /manifest.json {
+        default_type application/manifest+json;
+        add_header Cache-Control "no-cache";
+        try_files $uri =404;
+    }
+
+    location = /manifest.webmanifest {
+        default_type application/manifest+json;
+        add_header Cache-Control "no-cache";
+        try_files $uri =404;
+    }
+
+    location = /sw.js {
+        default_type application/javascript;
+        add_header Cache-Control "no-cache, no-store, must-revalidate";
+        add_header Service-Worker-Allowed "/";
+        try_files $uri =404;
+    }
+
     # Frontend Single Page App routing
     location / {
         try_files $uri $uri/ /index.html;

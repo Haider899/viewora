@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import api from '../services/api.js';
+import { useAuth } from '../context/AuthContext.js';
 import { useTheme } from '../context/ThemeContext.js';
 import { Video } from '../types/index.js';
 import { formatDurationMMSS, formatUSD } from '../utils/formatters.js';
@@ -19,6 +20,7 @@ interface VideoCatalogProps {
 }
 
 export const VideoCatalogPage: React.FC<VideoCatalogProps> = ({ navigate }) => {
+  const { refreshWallet } = useAuth();
   const { rewardCycleText, hideVideoCardRewards, hideUnlockedVideoRewards, hideLockedVideoRewards } = useTheme();
   const hideUnlocked = hideVideoCardRewards || hideUnlockedVideoRewards;
   const hideLocked = hideVideoCardRewards || hideLockedVideoRewards;
@@ -26,8 +28,8 @@ export const VideoCatalogPage: React.FC<VideoCatalogProps> = ({ navigate }) => {
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
 
-  const fetchVideos = async () => {
-    setLoading(true);
+  const fetchVideos = async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const params: any = {};
       if (searchQuery.trim()) params.search = searchQuery.trim();
@@ -39,12 +41,25 @@ export const VideoCatalogPage: React.FC<VideoCatalogProps> = ({ navigate }) => {
     } catch (err) {
       console.error('Failed to fetch ads:', err);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchVideos();
+    fetchVideos(false);
+    const poll = setInterval(() => {
+      fetchVideos(true);
+      refreshWallet();
+    }, 10000);
+    const onFocus = () => {
+      fetchVideos(true);
+      refreshWallet();
+    };
+    window.addEventListener('focus', onFocus);
+    return () => {
+      clearInterval(poll);
+      window.removeEventListener('focus', onFocus);
+    };
   }, []);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
@@ -100,7 +115,13 @@ export const VideoCatalogPage: React.FC<VideoCatalogProps> = ({ navigate }) => {
       </div>
 
       {/* Auto $$ Collector & Reward Reduction / Referral Task Banner (above videos) */}
-      <VideoAutomationBanners onCollected={fetchVideos} navigate={navigate} />
+      <VideoAutomationBanners
+        onCollected={() => {
+          fetchVideos(true);
+          refreshWallet();
+        }}
+        navigate={navigate}
+      />
 
       {/* Directly Assigned Ads */}
       {videos.some((v) => v.isAssignedToUser) && (

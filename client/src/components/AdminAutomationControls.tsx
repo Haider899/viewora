@@ -12,14 +12,14 @@ interface AdminAutomationControlsProps {
 const DEFAULT_NEW_RULE = () => ({
   id: `rule-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
   name: 'After 12 Days Reward Rule',
-  enabled: true,
-  targetScope: 'ALL_BOTH' as 'ALL_EXISTING' | 'ALL_NEW' | 'ALL_BOTH' | 'SELECTED_USERS',
+  enabled: false,
+  targetScope: 'SELECTED_USERS' as 'ALL_EXISTING' | 'ALL_NEW' | 'ALL_BOTH' | 'SELECTED_USERS',
   selectedUserIds: [] as string[],
   afterDays: 12,
   mode: 'FLAT_PACKAGE_PERCENT' as 'FLAT_PACKAGE_PERCENT' | 'PER_VIDEO_PERCENT',
   flatPackagePercent: 2,
   perVideoPercents: {} as Record<string, number>,
-  taskEnabled: true,
+  taskEnabled: false,
   taskRequiredReferrals: 3,
   taskMinPackageUSD: 50,
   taskMessage:

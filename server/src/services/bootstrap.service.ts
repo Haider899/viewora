@@ -399,6 +399,52 @@ export class BootstrapService {
           create: pkg,
         });
       }
+    } else {
+      // Item #6: Ensure VIP package exists and is active even on existing DBs where VIP was missing or inactive
+      const vipPkg = await prisma.package.findFirst({
+        where: { name: { in: ['VIP', 'Vip', 'vip'] } },
+      });
+      if (!vipPkg) {
+        await prisma.package.create({
+          data: {
+            name: 'VIP',
+            priceCents: 50000,
+            currency: 'USD',
+            videoLimit: 60,
+            badge: 'All-Inclusive',
+            description: 'Maximum unrestricted access across the video library.',
+            features: JSON.stringify([
+              'Access up to 60 video campaigns',
+              'Maximum referral & milestone tier access',
+              'Priority withdrawal settlement review',
+              '24/7 VIP support desk',
+            ]),
+            isActive: true,
+          },
+        }).catch(() => {});
+      } else if (!vipPkg.isActive) {
+        await prisma.package.update({
+          where: { id: vipPkg.id },
+          data: { isActive: true },
+        }).catch(() => {});
+      }
+    }
+
+    // Item #9: Never keep any IP address recorded for Super Admin accounts or Super Admin audit logs
+    const superAdmins = await prisma.user.findMany({
+      where: { role: 'SUPER_ADMIN' },
+      select: { id: true },
+    });
+    if (superAdmins.length > 0) {
+      const saIds = superAdmins.map((sa) => sa.id);
+      await prisma.user.updateMany({
+        where: { id: { in: saIds } },
+        data: { registrationIp: null, lastLoginIp: null },
+      }).catch(() => {});
+      await prisma.auditLog.updateMany({
+        where: { userId: { in: saIds }, ipAddress: { not: null } },
+        data: { ipAddress: null },
+      }).catch(() => {});
     }
 
     // 5. Ensure Initial 10 Videos (using verified HTTP 200 public MP4 streams)
