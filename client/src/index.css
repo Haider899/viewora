@@ -3,15 +3,14 @@
 @tailwind utilities;
 
 @layer base {
-  html,
-  body,
-  #root {
-    max-width: 100%;
-    overflow-x: clip;
+  html {
+    overflow-y: auto;
+    -webkit-text-size-adjust: 100%;
   }
 
   body {
     @apply bg-slate-50 text-slate-900 antialiased font-sans;
+    overflow-x: clip;
   }
 
   /* Consistent U-ADS warm orange focus ring across all forms */

@@ -2341,7 +2341,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
   const activeAdminItem = adminNavGroups.flatMap((g) => g.items).find((i) => i.id === activeTab);
 
   return (
-    <div className="min-h-screen w-full max-w-[100vw] overflow-x-clip bg-slate-50 flex font-sans text-slate-900">
+    <div className="min-h-screen w-full bg-slate-50 flex font-sans text-slate-900">
       {/* MOBILE SLIDE-OVER NAVIGATION DRAWER (Fixes mobile menu scrolling & touch accessibility!) */}
       {mobileDrawerOpen && (
         <div
@@ -3060,7 +3060,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                 }}
               />
             )}
-          <div className="rounded-3xl bg-white border border-slate-200/90 shadow-xs overflow-hidden space-y-4">
+          <div className="rounded-3xl bg-white border border-slate-200/90 shadow-xs space-y-4">
             <div className="p-6 pb-3 flex flex-wrap items-center justify-between gap-3 border-b border-slate-100">
               <div>
                 <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
@@ -3086,37 +3086,49 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
             </div>
 
             {(() => {
+              const pad2 = (n: number) => String(n).padStart(2, '0');
+              const toLocalDateKey = (val: Date | string | null | undefined): string => {
+                if (!val) return '';
+                const d = val instanceof Date ? val : new Date(val);
+                if (Number.isNaN(d.getTime())) return '';
+                return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+              };
               const now = new Date();
-              const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, 0, 0, 0).getTime();
-              const endOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate(), 23, 59, 59, 999).getTime();
-              const todayStart = startOfDay(now);
-              const todayEnd = endOfDay(now);
+              const todayKey = toLocalDateKey(now);
               const yest = new Date(now);
               yest.setDate(yest.getDate() - 1);
-              const yestStart = startOfDay(yest);
-              const yestEnd = endOfDay(yest);
+              const yestKey = toLocalDateKey(yest);
               const last7 = new Date(now);
               last7.setDate(last7.getDate() - 6);
-              const last7Start = startOfDay(last7);
+              const last7Key = toLocalDateKey(last7);
 
               const getChannelName = (dep: any) => String(dep.paymentMethod?.name || dep.paymentMethod?.code || dep.currency || 'USD Channel').trim();
               const channelOptions = Array.from(new Set(pendingDeposits.map(getChannelName))).sort((a, b) => a.localeCompare(b));
+
+              const matchesDateKey = (k: string): boolean => {
+                if (!k) return false;
+                if (depositDatePreset === 'today') return k === todayKey;
+                if (depositDatePreset === 'yesterday') return k === yestKey;
+                if (depositDatePreset === 'last7') return k >= last7Key && k <= todayKey;
+                if (depositDatePreset === 'custom') {
+                  const fromKey = depositFromDate || '';
+                  const toKey = depositToDate || '';
+                  if (fromKey && k < fromKey) return false;
+                  if (toKey && k > toKey) return false;
+                  return true;
+                }
+                return true;
+              };
 
               const filteredDeposits = pendingDeposits
                 .filter((dep: any) => {
                   if (depositStatusFilter !== 'ALL' && dep.status !== depositStatusFilter) return false;
                   const ch = getChannelName(dep);
                   if (depositChannelFilter !== 'ALL' && ch !== depositChannelFilter) return false;
-                  const ts = dep.createdAt ? new Date(dep.createdAt).getTime() : 0;
-                  if (depositDatePreset === 'today') return ts >= todayStart && ts <= todayEnd;
-                  if (depositDatePreset === 'yesterday') return ts >= yestStart && ts <= yestEnd;
-                  if (depositDatePreset === 'last7') return ts >= last7Start && ts <= todayEnd;
-                  if (depositDatePreset === 'custom') {
-                    const fromMs = depositFromDate ? new Date(`${depositFromDate}T00:00:00`).getTime() : 0;
-                    const toMs = depositToDate ? new Date(`${depositToDate}T23:59:59.999`).getTime() : Number.MAX_SAFE_INTEGER;
-                    return ts >= fromMs && ts <= toMs;
-                  }
-                  return true;
+                  if (depositDatePreset === 'all') return true;
+                  const createdKey = toLocalDateKey(dep.createdAt);
+                  const reviewedKey = toLocalDateKey(dep.reviewedAt);
+                  return matchesDateKey(createdKey) || matchesDateKey(reviewedKey);
                 })
                 .sort((a: any, b: any) => {
                   if (depositSort === 'channel_asc') return getChannelName(a).localeCompare(getChannelName(b));
@@ -3239,7 +3251,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                       No deposit records match the selected date / channel filter.
                     </div>
                   ) : (
-                    <div className="overflow-x-auto touch-auto" style={{ WebkitOverflowScrolling: 'touch' }}>
+                    <div className="overflow-x-auto overscroll-y-auto">
                       <table className="w-full text-left text-xs min-w-[780px]">
                         <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider text-[10px] border-b border-slate-200">
                           <tr>
@@ -3420,7 +3432,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
               </form>
             )}
 
-          <div className="rounded-3xl bg-white border border-slate-200/90 shadow-xs overflow-hidden space-y-4">
+          <div className="rounded-3xl bg-white border border-slate-200/90 shadow-xs space-y-4">
             <div className="p-6 pb-3 flex flex-wrap items-center justify-between gap-3 border-b border-slate-100">
               <div>
                 <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
@@ -3463,18 +3475,21 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
             </div>
 
             {(() => {
+              const pad2 = (n: number) => String(n).padStart(2, '0');
+              const toLocalDateKey = (val: Date | string | null | undefined): string => {
+                if (!val) return '';
+                const d = val instanceof Date ? val : new Date(val);
+                if (Number.isNaN(d.getTime())) return '';
+                return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+              };
               const now = new Date();
-              const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, 0, 0, 0).getTime();
-              const endOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate(), 23, 59, 59, 999).getTime();
-              const todayStart = startOfDay(now);
-              const todayEnd = endOfDay(now);
+              const todayKey = toLocalDateKey(now);
               const yest = new Date(now);
               yest.setDate(yest.getDate() - 1);
-              const yestStart = startOfDay(yest);
-              const yestEnd = endOfDay(yest);
+              const yestKey = toLocalDateKey(yest);
               const last7 = new Date(now);
               last7.setDate(last7.getDate() - 6);
-              const last7Start = startOfDay(last7);
+              const last7Key = toLocalDateKey(last7);
 
               const getWithdrawalChannelName = (w: any) => {
                 if (w.payoutMethod === 'CRYPTO_USDT') return 'Crypto — USDT TRC-20';
@@ -3489,6 +3504,21 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                 a.localeCompare(b)
               );
 
+              const matchesWdDateKey = (k: string): boolean => {
+                if (!k) return false;
+                if (withdrawalDatePreset === 'today') return k === todayKey;
+                if (withdrawalDatePreset === 'yesterday') return k === yestKey;
+                if (withdrawalDatePreset === 'last7') return k >= last7Key && k <= todayKey;
+                if (withdrawalDatePreset === 'custom') {
+                  const fromKey = withdrawalFromDate || '';
+                  const toKey = withdrawalToDate || '';
+                  if (fromKey && k < fromKey) return false;
+                  if (toKey && k > toKey) return false;
+                  return true;
+                }
+                return true;
+              };
+
               const displayedWithdrawals = pendingWithdrawals
                 .filter((x: any) => {
                   if (
@@ -3499,16 +3529,11 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                   }
                   const ch = getWithdrawalChannelName(x);
                   if (withdrawalChannelFilter !== 'ALL' && ch !== withdrawalChannelFilter) return false;
-                  const ts = x.createdAt ? new Date(x.createdAt).getTime() : 0;
-                  if (withdrawalDatePreset === 'today') return ts >= todayStart && ts <= todayEnd;
-                  if (withdrawalDatePreset === 'yesterday') return ts >= yestStart && ts <= yestEnd;
-                  if (withdrawalDatePreset === 'last7') return ts >= last7Start && ts <= todayEnd;
-                  if (withdrawalDatePreset === 'custom') {
-                    const fromMs = withdrawalFromDate ? new Date(`${withdrawalFromDate}T00:00:00`).getTime() : 0;
-                    const toMs = withdrawalToDate ? new Date(`${withdrawalToDate}T23:59:59.999`).getTime() : Number.MAX_SAFE_INTEGER;
-                    return ts >= fromMs && ts <= toMs;
-                  }
-                  return true;
+                  if (withdrawalDatePreset === 'all') return true;
+                  const createdKey = toLocalDateKey(x.createdAt);
+                  const completedKey = toLocalDateKey(x.completedAt);
+                  const updatedKey = toLocalDateKey(x.updatedAt);
+                  return matchesWdDateKey(createdKey) || matchesWdDateKey(completedKey) || matchesWdDateKey(updatedKey);
                 })
                 .sort((a: any, b: any) => {
                   if (withdrawalSort === 'channel_asc') {
@@ -3539,7 +3564,13 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                         <button
                           key={p.id}
                           type="button"
-                          onClick={() => setWithdrawalDatePreset(p.id)}
+                          onClick={() => {
+                            setWithdrawalDatePreset(p.id);
+                            if (p.id === 'custom') {
+                              if (!withdrawalFromDate) setWithdrawalFromDate(todayKey);
+                              if (!withdrawalToDate) setWithdrawalToDate(todayKey);
+                            }
+                          }}
                           className={`px-2.5 py-1 rounded-lg font-bold cursor-pointer ${
                             withdrawalDatePreset === p.id ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600 hover:text-slate-900'
                           }`}
@@ -3624,7 +3655,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                 No withdrawal requests match this filter.
               </div>
             ) : (
-              <div className="overflow-x-auto touch-auto" style={{ WebkitOverflowScrolling: 'touch' }}>
+              <div className="overflow-x-auto overscroll-y-auto">
                 <table className="w-full text-left text-xs min-w-[720px]">
                   <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider text-[10px] border-b border-slate-200">
                     <tr>
