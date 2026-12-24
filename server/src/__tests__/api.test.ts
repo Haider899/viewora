@@ -2443,4 +2443,96 @@ describe('U-Ads API & RBAC Integration Tests', () => {
       await request(app).delete(`/api/v1/admin/users/${uId}`).set('Authorization', `Bearer ${adminToken}`);
     }
   });
+
+  it('41. Remaining 15 Fixes: Broadcast DM to All Users, Per-Admin Permissions, Welcome Bonus (Credit vs Withdrawable Bonus), and Push Test', async () => {
+    const uniq = Date.now();
+    const origAutoCredit = await request(app)
+      .get('/api/v1/admin/settings/new-user-auto-credit')
+      .set('Authorization', `Bearer ${adminToken}`);
+
+    const createdIds: string[] = [];
+    try {
+      // 1. Welcome Bonus with walletType: 'BONUS' credits USER_OTHER_REWARDS (withdrawable!)
+      const setBonus = await request(app)
+        .put('/api/v1/admin/settings/new-user-auto-credit')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ enabled: true, amountUSD: 3, walletType: 'BONUS' });
+      expect(setBonus.status).toBe(200);
+      expect(setBonus.body.data.walletType).toBe('BONUS');
+
+      const regBonus = await request(app).post('/api/v1/auth/register').send({
+        fullName: 'Welcome Bonus User',
+        email: `wbonus_${uniq}@example.com`,
+        password: 'Password123!',
+      });
+      expect(regBonus.status).toBe(201);
+      const bonusUserId = regBonus.body.data.user.id;
+      const bonusUserToken = regBonus.body.data.token;
+      createdIds.push(bonusUserId);
+
+      const bonusWallet = await request(app)
+        .get('/api/v1/wallet/summary')
+        .set('Authorization', `Bearer ${bonusUserToken}`);
+      expect(bonusWallet.status).toBe(200);
+      expect(bonusWallet.body.data?.USD?.otherRewardsCents).toBe(300);
+
+      // 2. Super Admin Broadcast Direct Message to ALL Active Users
+      const bcRes = await request(app)
+        .post('/api/v1/admin/messages/broadcast')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ subject: `Broadcast ${uniq}`, message: 'Hello everyone on u-ads.com!' });
+      expect(bcRes.status).toBe(201);
+      expect(bcRes.body.data.sentCount).toBeGreaterThanOrEqual(1);
+
+      const userDms = await request(app)
+        .get('/api/v1/messages')
+        .set('Authorization', `Bearer ${bonusUserToken}`);
+      expect(userDms.status).toBe(200);
+      expect((userDms.body.data || []).some((m: any) => m.subject === `Broadcast ${uniq}`)).toBe(true);
+
+      // 3. Per-Admin Granular Permissions (Super Admin grants promoPopups & withdrawChannels to an Admin)
+      const admReg = await request(app).post('/api/v1/auth/register').send({
+        fullName: 'Perm Admin',
+        email: `permadm_${uniq}@example.com`,
+        password: 'Password123!',
+      });
+      const admId = admReg.body.data.user.id;
+      createdIds.push(admId);
+      await prisma.user.update({ where: { id: admId }, data: { role: 'ADMIN' } });
+      const admLogin = await request(app).post('/api/v1/auth/login').send({
+        email: `permadm_${uniq}@example.com`,
+        password: 'Password123!',
+      });
+      const admToken = admLogin.body.data.token;
+
+      // Before permission -> 403 on /promo-popups
+      const deniedBefore = await request(app).get('/api/v1/admin/promo-popups').set('Authorization', `Bearer ${admToken}`);
+      expect(deniedBefore.status).toBe(403);
+
+      // Super Admin grants promoPopups + withdrawChannels
+      const grantRes = await request(app)
+        .put(`/api/v1/admin/admins/${admId}/permissions`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ permissions: { promoPopups: true, withdrawChannels: true } });
+      expect(grantRes.status).toBe(200);
+      expect(grantRes.body.data.promoPopups).toBe(true);
+
+      const allowedAfter = await request(app).get('/api/v1/admin/promo-popups').set('Authorization', `Bearer ${admToken}`);
+      expect(allowedAfter.status).toBe(200);
+
+      // 4. Push Test Endpoint returns 200
+      const pushTest = await request(app).post('/api/v1/push/test').set('Authorization', `Bearer ${bonusUserToken}`);
+      expect(pushTest.status).toBe(200);
+    } finally {
+      if (origAutoCredit.body?.data) {
+        await request(app)
+          .put('/api/v1/admin/settings/new-user-auto-credit')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send(origAutoCredit.body.data);
+      }
+      for (const id of createdIds.reverse()) {
+        await request(app).delete(`/api/v1/admin/users/${id}`).set('Authorization', `Bearer ${adminToken}`);
+      }
+    }
+  });
 });

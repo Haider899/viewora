@@ -5,6 +5,7 @@ import { CompanyDocumentService } from './companyDocument.service.js';
 export const DEFAULT_NEW_USER_AUTO_CREDIT = {
   enabled: false,
   amountUSD: 0,
+  walletType: 'CREDIT' as 'CREDIT' | 'BONUS',
 };
 
 export const DEFAULT_CHAT_RETENTION = {
@@ -399,36 +400,9 @@ export class BootstrapService {
           create: pkg,
         });
       }
-    } else {
-      // Item #6: Ensure VIP package exists and is active even on existing DBs where VIP was missing or inactive
-      const vipPkg = await prisma.package.findFirst({
-        where: { name: { in: ['VIP', 'Vip', 'vip'] } },
-      });
-      if (!vipPkg) {
-        await prisma.package.create({
-          data: {
-            name: 'VIP',
-            priceCents: 50000,
-            currency: 'USD',
-            videoLimit: 60,
-            badge: 'All-Inclusive',
-            description: 'Maximum unrestricted access across the video library.',
-            features: JSON.stringify([
-              'Access up to 60 video campaigns',
-              'Maximum referral & milestone tier access',
-              'Priority withdrawal settlement review',
-              '24/7 VIP support desk',
-            ]),
-            isActive: true,
-          },
-        }).catch(() => {});
-      } else if (!vipPkg.isActive) {
-        await prisma.package.update({
-          where: { id: vipPkg.id },
-          data: { isActive: true },
-        }).catch(() => {});
-      }
     }
+    // Item #10: Never auto-recreate or force-activate removed/inactive packages (e.g. legacy VIP $500) on existing DBs!
+    // Only Super Admin-approved active packages are shown to users.
 
     // Item #9: Never keep any IP address recorded for Super Admin accounts or Super Admin audit logs
     const superAdmins = await prisma.user.findMany({

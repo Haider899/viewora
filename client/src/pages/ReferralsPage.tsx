@@ -170,20 +170,17 @@ export const ReferralsPage: React.FC<ReferralsProps> = () => {
   }
   const currentRankObj = sortedRanks[currentRankIdx] || sortedRanks[0];
 
-  // Next milestone is the first rank with milestoneAt > 0 that is not yet achieved/claimed
+  // Item #9: Pick the next UNACHIEVED milestone with a real reward > 0 (or strictly higher rank than currentRankObj)
+  // so an already-Platinum member NEVER sees "Next milestone: Platinum ($0 bonus)"!
   const nextMilestoneRank =
-    sortedRanks.find((rk: any) => {
+    sortedRanks.find((rk: any, idx: number) => {
       const mAt = Number(rk.milestoneAt ?? 0);
-      if (mAt <= 0) return false;
+      const reward = Number(rk.milestoneRewardUSD ?? 0);
+      if (mAt <= 0 || reward <= 0) return false;
       const rkKey = String(rk.key || rk.name || '').toUpperCase();
-      return !claimedRankKeys.has(rkKey) && qualifiedCount < mAt;
+      return !claimedRankKeys.has(rkKey) && (qualifiedCount < mAt || idx > currentRankIdx);
     }) ||
-    sortedRanks.find((rk: any) => {
-      const mAt = Number(rk.milestoneAt ?? 0);
-      if (mAt <= 0) return false;
-      const rkKey = String(rk.key || rk.name || '').toUpperCase();
-      return !claimedRankKeys.has(rkKey);
-    }) ||
+    sortedRanks.find((rk: any, idx: number) => idx > currentRankIdx && Number(rk.minQualified ?? 0) > qualifiedCount) ||
     null;
 
   const nextTargetCount = nextMilestoneRank
@@ -421,10 +418,14 @@ export const ReferralsPage: React.FC<ReferralsProps> = () => {
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold">
             <span className="text-slate-200">
               {nextMilestoneRank
-                ? `Next milestone: ${nextMilestoneRank.name} ($${nextMilestoneRank.milestoneRewardUSD} bonus) — ${remainingCount} more qualified referral${
-                    remainingCount === 1 ? '' : 's'
-                  } needed`
-                : 'All rank milestones achieved!'}
+                ? Number(nextMilestoneRank.milestoneRewardUSD || 0) > 0
+                  ? `${nextMilestoneRank.key === currentRankObj?.key ? 'Current Rank Milestone' : 'Next Milestone'}: ${nextMilestoneRank.name} ($${nextMilestoneRank.milestoneRewardUSD} bonus) — ${remainingCount} more qualified referral${
+                      remainingCount === 1 ? '' : 's'
+                    } needed`
+                  : `Next Rank: ${nextMilestoneRank.name} — ${remainingCount} more qualified referral${
+                      remainingCount === 1 ? '' : 's'
+                    } needed`
+                : 'Highest rank & milestones achieved!'}
             </span>
             <span
               className={`tabular-nums ${

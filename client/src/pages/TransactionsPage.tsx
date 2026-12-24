@@ -151,89 +151,23 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({ navigate }) 
 
   return (
     <div className="space-y-6 animate-page-in">
-      {/* Toolbar & Filters */}
-      <div className="card-white p-4 sm:p-5 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="relative flex-1 max-w-md">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search by description, wallet, or reference..."
-              className="w-full h-10 pl-10 pr-4 rounded-[10px] bg-slate-50 border border-slate-200 text-xs text-slate-900 placeholder-slate-400 focus:border-emerald-500"
-            />
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => fetchHistory(page, true)}
-              disabled={refreshing}
-              className="btn-secondary"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-              <span>{refreshing ? 'Refreshing…' : 'Refresh'}</span>
-            </button>
-            <button type="button" onClick={handleExportCSV} className="btn-secondary">
-              <Download className="w-3.5 h-3.5" />
-              <span>Export CSV</span>
-            </button>
-          </div>
+      {/* Item #6: Clean, Simple User Transaction History Header (No Export CSV, No Filters) */}
+      <div className="card-white p-4 flex items-center justify-between gap-3">
+        <div>
+          <h2 className="text-sm font-extrabold text-slate-900">Transaction History</h2>
+          <p className="text-xs text-slate-500 tabular-nums">
+            Showing <strong className="text-slate-900">{filtered.length}</strong> recent transaction{filtered.length === 1 ? '' : 's'}
+          </p>
         </div>
-
-        <div className="flex flex-wrap items-center gap-2.5 pt-2 border-t border-slate-100">
-          <select
-            value={walletFilter}
-            onChange={(e) => setWalletFilter(e.target.value)}
-            className="h-9 px-3 rounded-[10px] bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-700"
-          >
-            <option value="ALL">All Wallets</option>
-            <option value="USER_VIDEO_REWARDS">Video Ad Rewards</option>
-            <option value="USER_REFERRAL">Referral Wallet</option>
-            <option value="USER_OTHER_REWARDS">Bonuses Wallet</option>
-            <option value="USER_AVAILABLE">Credit Balance</option>
-          </select>
-
-          <select
-            value={typeFilter}
-            onChange={(e) => setTypeFilter(e.target.value)}
-            className="h-9 px-3 rounded-[10px] bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-700"
-          >
-            <option value="ALL">All Types</option>
-            <option value="deposit">Deposits</option>
-            <option value="withdrawal">Withdrawals</option>
-            <option value="reward">Video &amp; Daily Rewards</option>
-            <option value="referral">Referral Rewards</option>
-            <option value="package">Plan Purchases</option>
-            <option value="transfer">Wallet Transfers</option>
-          </select>
-
-          <div className="inline-flex rounded-[10px] bg-slate-100 p-0.5 border border-slate-200">
-            {([
-              { id: 'ALL', label: 'All Time' },
-              { id: '7D', label: '7 Days' },
-              { id: '30D', label: '30 Days' },
-            ] as const).map((d) => (
-              <button
-                key={d.id}
-                type="button"
-                onClick={() => setDateFilter(d.id)}
-                className={`px-3 py-1 rounded-[8px] text-xs font-bold transition-all cursor-pointer ${
-                  dateFilter === d.id
-                    ? 'bg-white text-slate-900 shadow-2xs'
-                    : 'text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                {d.label}
-              </button>
-            ))}
-          </div>
-
-          <span className="ml-auto text-xs text-slate-500 tabular-nums">
-            Showing <strong className="text-slate-900">{filtered.length}</strong> event{filtered.length === 1 ? '' : 's'}
-          </span>
-        </div>
+        <button
+          type="button"
+          onClick={() => fetchHistory(page, true)}
+          disabled={refreshing}
+          className="btn-secondary"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+          <span>{refreshing ? 'Refreshing…' : 'Refresh'}</span>
+        </button>
       </div>
 
       {/* Transactions List */}

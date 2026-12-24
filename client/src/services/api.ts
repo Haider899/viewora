@@ -47,11 +47,15 @@ class ApiClient {
       if (!response.ok) {
         return {
           success: false,
-          error: data.error || {
-            code: `HTTP_${response.status}`,
-            message: data.message || `Request failed with status ${response.status}`,
+          httpStatus: response.status,
+          error: {
+            ...(data.error || {
+              code: `HTTP_${response.status}`,
+              message: data.message || `Request failed with status ${response.status}`,
+            }),
+            httpStatus: response.status,
           },
-        };
+        } as any;
       }
 
       return data;
@@ -939,11 +943,11 @@ class ApiClient {
   }
 
   async getNewUserAutoCredit() {
-    return this.request<{ enabled: boolean; amountUSD: number }>('/admin/settings/new-user-auto-credit');
+    return this.request<{ enabled: boolean; amountUSD: number; walletType?: 'CREDIT' | 'BONUS' }>('/admin/settings/new-user-auto-credit');
   }
 
-  async updateNewUserAutoCredit(data: { enabled: boolean; amountUSD: number }) {
-    return this.request<{ enabled: boolean; amountUSD: number }>('/admin/settings/new-user-auto-credit', {
+  async updateNewUserAutoCredit(data: { enabled: boolean; amountUSD: number; walletType?: 'CREDIT' | 'BONUS' }) {
+    return this.request<{ enabled: boolean; amountUSD: number; walletType?: 'CREDIT' | 'BONUS' }>('/admin/settings/new-user-auto-credit', {
       method: 'PUT',
       body: JSON.stringify(data),
     });
@@ -1155,6 +1159,35 @@ class ApiClient {
     return this.request<any>('/push/unsubscribe', {
       method: 'POST',
       body: JSON.stringify({ endpoint }),
+    });
+  }
+
+  async adminBroadcastDirectMessage(data: {
+    subject?: string;
+    message: string;
+    attachmentUrl?: string;
+    attachmentName?: string;
+  }) {
+    return this.request<{ sentCount: number }>('/admin/messages/broadcast', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async adminGetAdminPermissions(adminId: string) {
+    return this.request<Record<string, boolean>>(`/admin/admins/${adminId}/permissions`);
+  }
+
+  async adminUpdateAdminPermissions(adminId: string, permissions: Record<string, boolean>) {
+    return this.request<Record<string, boolean>>(`/admin/admins/${adminId}/permissions`, {
+      method: 'PUT',
+      body: JSON.stringify({ permissions }),
+    });
+  }
+
+  async sendTestPush() {
+    return this.request<{ sent: number; removed: number }>('/push/test', {
+      method: 'POST',
     });
   }
 }

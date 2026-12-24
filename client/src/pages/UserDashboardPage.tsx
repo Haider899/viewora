@@ -354,11 +354,7 @@ export const UserDashboardPage: React.FC = () => {
         setDirectMessages(normalizedDms);
         const unreadDms = normalizedDms.filter((m: AdminDirectMessageItem) => !m.isRead);
         dmUnread = unreadDms.length;
-        // Auto-open inbox modal & play 3-second ring (if Super Admin ringing is ON) unless opened from outside Push Notification
-        const nextUnreadToPopup = unreadDms.find(
-          (m: AdminDirectMessageItem) =>
-            !dismissedDmIdsRef.current.has(m.id) && !pushOpenedDmIdsRef.current.has(m.id)
-        );
+        // Item #4: Play short ring if Super Admin ringing is ON, keep message in Message Box, NEVER auto-open modal!
         const hasBrandNewUnread = unreadDms.some(
           (m: AdminDirectMessageItem) =>
             !seenUnreadDmIdsRef.current.has(m.id) &&
@@ -370,9 +366,6 @@ export const UserDashboardPage: React.FC = () => {
           if (adminRingingEnabledRef.current) {
             playDirectMessageRing();
           }
-        }
-        if (nextUnreadToPopup && !viewingDirectMsg) {
-          setViewingDirectMsg(nextUnreadToPopup);
         }
       }
       setUnreadCount(notifUnread + dmUnread);
@@ -954,7 +947,7 @@ export const UserDashboardPage: React.FC = () => {
                 onClick={() => setOpenMenu(openMenu === 'avatar' ? 'none' : 'avatar')}
                 aria-label="Account Menu"
                 title="Account, Referral Link & Settings"
-                className={`h-8 sm:h-9 px-2 sm:px-2.5 rounded-[10px] border flex items-center gap-1.5 transition-colors cursor-pointer ${
+                className={`hidden md:flex h-8 sm:h-9 px-2 sm:px-2.5 rounded-[10px] border items-center gap-1.5 transition-colors cursor-pointer ${
                   openMenu === 'avatar'
                     ? 'bg-orange-50 border-orange-300 text-orange-700'
                     : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-700'
@@ -1091,39 +1084,7 @@ export const UserDashboardPage: React.FC = () => {
           </div>
         </header>
 
-        {/* Item #48: Persistent Unread Admin Direct Message Alert Banner (NEVER auto-dismisses until member opens it!) */}
-        {directMessages.some((m) => !m.isRead) && (
-          <div className="w-full max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 pt-4 space-y-2">
-            {directMessages
-              .filter((m) => !m.isRead)
-              .map((dm) => (
-                <div
-                  key={dm.id}
-                  className="p-4 rounded-2xl bg-orange-50 border-2 border-orange-400 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                >
-                  <div className="min-w-0 space-y-0.5">
-                    <div className="flex items-center gap-2 text-xs font-extrabold text-orange-800 uppercase tracking-wider">
-                      <span className="w-2.5 h-2.5 rounded-full bg-orange-600 animate-pulse shrink-0" />
-                      <span>New Direct Message from U-Ads Administration</span>
-                    </div>
-                    <div className="text-sm font-black text-slate-900 truncate">{dm.subject}</div>
-                    <p className="text-xs text-slate-700 line-clamp-2">{dm.message}</p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      setViewingDirectMsg(dm);
-                      await api.markDirectMessageRead(dm.id).catch(() => {});
-                      loadNotifications();
-                    }}
-                    className="btn-primary !h-9 !px-4 shrink-0"
-                  >
-                    Open &amp; Read Message
-                  </button>
-                </div>
-              ))}
-          </div>
-        )}
+        {/* Item #4: Admin messages stay cleanly inside the Notifications / Message Box (no popup banner over website header/app screen!) */}
 
         {/* MAIN PAGE CONTENT (key={activeTab} ensures smooth 200ms fade/slide on every page transition #16) */}
         <main
@@ -1249,8 +1210,8 @@ export const UserDashboardPage: React.FC = () => {
         <CompanyInfoModal open={companyInfoOpen} onClose={() => setCompanyInfoOpen(false)} />
       </div>
 
-      {/* MOBILE FIXED BOTTOM NAVIGATION BAR (Transparent glass bar, Item #11) */}
-      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-transparent backdrop-blur-md border-t border-slate-200/50 px-2 h-16 pb-[env(safe-area-inset-bottom)] grid grid-cols-5 items-center">
+      {/* MOBILE FIXED BOTTOM NAVIGATION BAR (Item #2: Solid White Background — NO transparency, NO orange behind/below buttons!) */}
+      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white border-t border-slate-200 shadow-[0_-2px_10px_rgba(15,23,42,0.06)] px-2 h-16 pb-[env(safe-area-inset-bottom)] grid grid-cols-5 items-center">
         {[
           { id: 'overview' as UserTab, label: 'Home', icon: <LayoutDashboard className="w-5 h-5" /> },
           { id: 'videos' as UserTab, label: 'Ads', icon: <PlaySquare className="w-5 h-5" /> },
@@ -1266,12 +1227,14 @@ export const UserDashboardPage: React.FC = () => {
                 key={item.id}
                 type="button"
                 onClick={() => navigateInternal(item.id)}
-                className="flex flex-col items-center justify-center -mt-4 cursor-pointer"
+                className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition-colors cursor-pointer ${
+                  isActive ? 'text-slate-900' : 'text-slate-600'
+                }`}
               >
-                <span className="w-12 h-12 rounded-2xl bg-gradient-to-br from-orange-500 to-orange-600 hover:from-orange-600 hover:to-amber-600 text-white shadow-md shadow-orange-500/30 flex items-center justify-center transition-transform active:scale-95">
+                <span className={`w-9 h-9 rounded-xl flex items-center justify-center transition-colors ${isActive ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-800'}`}>
                   {item.icon}
                 </span>
-                <span className="text-[10px] font-bold text-orange-600 mt-0.5">{item.label}</span>
+                <span>{item.label}</span>
               </button>
             );
           }
@@ -1281,7 +1244,7 @@ export const UserDashboardPage: React.FC = () => {
               type="button"
               onClick={() => navigateInternal(item.id)}
               className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition-colors cursor-pointer ${
-                isActive ? 'text-orange-600' : 'text-slate-500'
+                isActive ? 'text-slate-900' : 'text-slate-500'
               }`}
             >
               {item.icon}

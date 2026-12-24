@@ -37,6 +37,23 @@ const router = Router();
 // Protect all admin routes with authentication
 router.use(authenticate);
 
+// Item #11: Allow SUPER_ADMIN always, OR an ADMIN individually granted this permission by Super Admin
+const requireSuperAdminOrPerm = (permKey: 'depositChannels' | 'withdrawChannels' | 'promoPopups' | 'deposits' | 'withdrawals' | 'filtersHistory' | 'users' | 'support') => {
+  return async (req: any, res: any, next: any) => {
+    if (req.user?.role === UserRole.SUPER_ADMIN) return next();
+    if (req.user?.role === UserRole.ADMIN) {
+      try {
+        const perms = await AdminService.getAdminPermissions(req.user.userId);
+        if (perms && (perms as any)[permKey]) return next();
+      } catch {}
+    }
+    return res.status(403).json({
+      success: false,
+      error: { code: 'FORBIDDEN', message: 'You do not have permission for this section.' },
+    });
+  };
+};
+
 // KPIs & Analytics (Super Admin & Admin)
 router.get(
   '/kpis',
@@ -1001,33 +1018,60 @@ router.delete('/deposits/history', requireRole(UserRole.SUPER_ADMIN), async (req
   } catch (err) { next(err); }
 });
 
-// Item #9: Promotional Popups (Up to 3) — Super Admin CRUD
-router.get('/promo-popups', requireRole(UserRole.SUPER_ADMIN), async (_req, res, next) => {
+// Item #9: Promotional Popups (Up to 3) — Super Admin or permitted Admin CRUD
+router.get('/promo-popups', requireSuperAdminOrPerm('promoPopups'), async (_req, res, next) => {
   try {
     const items = await AdminService.getPromoPopups(false);
     res.json({ success: true, data: items });
   } catch (err) { next(err); }
 });
 
-router.put('/promo-popups', requireRole(UserRole.SUPER_ADMIN), async (req, res, next) => {
+router.put('/promo-popups', requireSuperAdminOrPerm('promoPopups'), async (req, res, next) => {
   try {
     const items = await AdminService.savePromoPopups(req.user!.userId, req.body?.items || req.body || []);
     res.json({ success: true, data: items, message: 'Promotional popups saved!' });
   } catch (err) { next(err); }
 });
 
-// Dedicated W.D Payment Channels (Separate from Deposit Channels) — Super Admin CRUD
-router.get('/withdraw-channels', requireRole(UserRole.SUPER_ADMIN), async (_req, res, next) => {
+// Dedicated W.D Payment Channels (Separate from Deposit Channels) — Super Admin or permitted Admin CRUD
+router.get('/withdraw-channels', requireSuperAdminOrPerm('withdrawChannels'), async (_req, res, next) => {
   try {
     const channels = await AdminService.getWithdrawChannels(false);
     res.json({ success: true, data: channels });
   } catch (err) { next(err); }
 });
 
-router.put('/withdraw-channels', requireRole(UserRole.SUPER_ADMIN), async (req, res, next) => {
+router.put('/withdraw-channels', requireSuperAdminOrPerm('withdrawChannels'), async (req, res, next) => {
   try {
     const channels = await AdminService.saveWithdrawChannels(req.user!.userId, req.body?.channels || req.body || []);
     res.json({ success: true, data: channels, message: 'Withdrawal payment channels saved!' });
+  } catch (err) { next(err); }
+});
+
+// Item #5: Super Admin Broadcast Direct Message to ALL Active Users
+router.post('/messages/broadcast', requireRole(UserRole.SUPER_ADMIN), async (req, res, next) => {
+  try {
+    const result = await AdminService.broadcastDirectMessageToAllUsers(req.user!.userId, req.body);
+    res.status(201).json({
+      success: true,
+      data: result,
+      message: `Broadcast inbox message sent to ${result.sentCount} active user(s)!`,
+    });
+  } catch (err) { next(err); }
+});
+
+// Item #11: Per-Admin Granular Permissions (Super Admin assigns permissions to each Admin individually)
+router.get('/admins/:id/permissions', requireRole(UserRole.SUPER_ADMIN), async (req, res, next) => {
+  try {
+    const perms = await AdminService.getAdminPermissions(req.params.id);
+    res.json({ success: true, data: perms });
+  } catch (err) { next(err); }
+});
+
+router.put('/admins/:id/permissions', requireRole(UserRole.SUPER_ADMIN), async (req, res, next) => {
+  try {
+    const perms = await AdminService.updateAdminPermissions(req.user!.userId, req.params.id, req.body?.permissions || req.body || {});
+    res.json({ success: true, data: perms, message: 'Admin permissions updated!' });
   } catch (err) { next(err); }
 });
 

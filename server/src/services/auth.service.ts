@@ -77,14 +77,16 @@ export class AuthService {
     const userReferralCode = await BootstrapService.generateUniqueNumericReferralCode();
     const memberCode = 'UAD-' + randomSuffix;
 
-    // Item #3: Check Super Admin Automatic Welcome Credit setting
+    // Item #3 & #12: Check Super Admin Automatic Welcome Bonus setting (Credit Balance OR Withdrawable Bonus Balance)
     let autoCreditCents = 0;
+    let welcomeWalletType: 'CREDIT' | 'BONUS' = 'CREDIT';
     const autoCreditRow = await prisma.systemSetting.findUnique({ where: { key: 'NEW_USER_AUTO_CREDIT' } });
     if (autoCreditRow) {
       try {
         const cfg = JSON.parse(autoCreditRow.value);
         if (cfg?.enabled === true && Number(cfg.amountUSD) > 0) {
           autoCreditCents = Math.round(Number(cfg.amountUSD) * 100);
+          welcomeWalletType = String(cfg.walletType || 'CREDIT').toUpperCase() === 'BONUS' ? 'BONUS' : 'CREDIT';
         }
       } catch {}
     }
@@ -105,7 +107,8 @@ export class AuthService {
           registrationIp: input.ipAddress || null,
           lastLoginIp: input.ipAddress || null,
           lastSeenAt: new Date(),
-          adminCreditCents: autoCreditCents, // Item #8: Welcome credit is admin-given, excluded from referral commissions
+          adminCreditCents: welcomeWalletType === 'CREDIT' ? autoCreditCents : 0, // Item #8: Excluded from referral commissions
+          adminBonusCents: welcomeWalletType === 'BONUS' ? autoCreditCents : 0,
         },
       });
 
@@ -120,19 +123,24 @@ export class AuthService {
         ],
       });
 
-      // Item #3: Post double-entry credit into Credit Balance if New User Auto-Credit is ON
+      // Item #3 & #12: Post double-entry welcome bonus into Credit Balance (packages) OR Bonus Balance (withdrawable)
       if (autoCreditCents > 0) {
-        const creditAccount = await LedgerService.getOrCreateAccount(tx, AccountType.USER_AVAILABLE, Currency.USD, newUser.id);
+        const targetAccType =
+          welcomeWalletType === 'BONUS' ? AccountType.USER_OTHER_REWARDS : AccountType.USER_AVAILABLE;
+        const targetAccount = await LedgerService.getOrCreateAccount(tx, targetAccType, Currency.USD, newUser.id);
         const sysAdjAccount = await LedgerService.getOrCreateAccount(tx, AccountType.SYSTEM_ADJUSTMENT, Currency.USD, null);
         await LedgerService.postTransaction(
           {
-            reference: `WELCOME-CREDIT-${newUser.id.slice(0, 8)}-${Date.now()}`,
+            reference: `WELCOME-${welcomeWalletType}-${newUser.id.slice(0, 8)}-${Date.now()}`,
             transactionType: LedgerTransactionType.ADJUSTMENT,
             currency: Currency.USD,
-            description: `Welcome Credit Balance bonus ($${(autoCreditCents / 100).toFixed(2)} USD — usable for packages)`,
+            description:
+              welcomeWalletType === 'BONUS'
+                ? `Welcome Bonus ($${(autoCreditCents / 100).toFixed(2)} USD — withdrawable bonus balance)`
+                : `Welcome Credit Balance bonus ($${(autoCreditCents / 100).toFixed(2)} USD — usable for packages)`,
             entries: [
               { accountId: sysAdjAccount.id, entryType: EntryType.DEBIT, amountCents: autoCreditCents },
-              { accountId: creditAccount.id, entryType: EntryType.CREDIT, amountCents: autoCreditCents },
+              { accountId: targetAccount.id, entryType: EntryType.CREDIT, amountCents: autoCreditCents },
             ],
           },
           tx
@@ -345,10 +353,18 @@ export class AuthService {
     }
 
     const levelProgress = await AccountLevelService.getUserLevelProgress(userId).catch(() => null);
+    let adminPermissions: any = null;
+    if (user.role === 'ADMIN') {
+      try {
+        const { AdminService } = await import('./admin.service.js');
+        adminPermissions = await AdminService.getAdminPermissions(user.id);
+      } catch {}
+    }
 
     return {
       ...user,
       levelProgress,
+      ...(adminPermissions ? { adminPermissions } : {}),
     };
   }
 

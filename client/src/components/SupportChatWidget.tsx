@@ -28,6 +28,34 @@ interface SupportChatWidgetProps {
 export const SupportChatWidget: React.FC<SupportChatWidgetProps> = ({ navigate, hidden = false }) => {
   const { user } = useAuth();
   const [isOpen, setIsOpen] = useState(false);
+  const [mobileViewport, setMobileViewport] = useState<{ height: number; offsetTop: number } | null>(null);
+
+  // Item #13: Track iPhone Safari visualViewport when virtual keyboard opens so chat box sits cleanly above keyboard with zero overlap/blank gap!
+  useEffect(() => {
+    if (!isOpen || typeof window === 'undefined') return;
+    const isMobileScreen = window.innerWidth < 768;
+    if (!isMobileScreen) {
+      setMobileViewport(null);
+      return;
+    }
+    const vv = window.visualViewport;
+    const syncViewport = () => {
+      if (vv) {
+        setMobileViewport({ height: Math.round(vv.height), offsetTop: Math.round(vv.offsetTop) });
+      } else {
+        setMobileViewport({ height: window.innerHeight, offsetTop: 0 });
+      }
+    };
+    syncViewport();
+    vv?.addEventListener('resize', syncViewport);
+    vv?.addEventListener('scroll', syncViewport);
+    window.addEventListener('resize', syncViewport);
+    return () => {
+      vv?.removeEventListener('resize', syncViewport);
+      vv?.removeEventListener('scroll', syncViewport);
+      window.removeEventListener('resize', syncViewport);
+    };
+  }, [isOpen]);
   const [conversation, setConversation] = useState<SupportConversation | null>(null);
   const [messages, setMessages] = useState<SupportMessage[]>([]);
   const [faqs, setFaqs] = useState<SupportFaq[]>([]);
@@ -226,9 +254,23 @@ export const SupportChatWidget: React.FC<SupportChatWidgetProps> = ({ navigate, 
         </button>
       )}
 
-      {/* Support Drawer */}
+      {/* Support Drawer — Item #13: On mobile/iPhone uses live visualViewport height above keyboard & z-[60] above bottom bar */}
       {isOpen && (
-        <div className="fixed bottom-20 right-3 md:bottom-6 md:right-6 z-50 w-[calc(100vw-1.5rem)] sm:w-[400px] h-[560px] max-h-[82vh] bg-white rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden animate-modal-in">
+        <div
+          style={
+            mobileViewport
+              ? {
+                  top: `${mobileViewport.offsetTop}px`,
+                  height: `${mobileViewport.height}px`,
+                }
+              : undefined
+          }
+          className={
+            mobileViewport
+              ? 'fixed inset-x-0 z-[60] w-full bg-white flex flex-col overflow-hidden shadow-2xl'
+              : 'fixed bottom-20 right-3 md:bottom-6 md:right-6 z-[60] w-[calc(100vw-1.5rem)] sm:w-[400px] h-[560px] max-h-[82dvh] bg-white rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden animate-modal-in'
+          }
+        >
           {/* Unified Header — Single Brand: U-Ads Support */}
           <div className="px-4 py-3.5 bg-slate-900 text-white flex items-center justify-between border-b border-slate-800">
             <div className="flex items-center gap-3">

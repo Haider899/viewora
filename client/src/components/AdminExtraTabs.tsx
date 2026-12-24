@@ -2616,10 +2616,11 @@ export const AdminCmsAndNotificationsPanel: React.FC<ExtraTabProps> = ({ onSucce
   const [defaultTheme, setDefaultTheme] = useState<'orange' | 'green'>('orange');
   const [savingTheme, setSavingTheme] = useState(false);
 
-  // Item #3: Automatic Credit for All New Users (Super Admin only)
-  const [autoCredit, setAutoCredit] = useState<{ enabled: boolean; amountUSD: number }>({
+  // Item #3 & #12: Automatic Welcome Bonus for All New Users (Credit Balance OR Withdrawable Bonus)
+  const [autoCredit, setAutoCredit] = useState<{ enabled: boolean; amountUSD: number; walletType: 'CREDIT' | 'BONUS' }>({
     enabled: false,
     amountUSD: 0,
+    walletType: 'CREDIT',
   });
   const [savingAutoCredit, setSavingAutoCredit] = useState(false);
 
@@ -2663,6 +2664,7 @@ export const AdminCmsAndNotificationsPanel: React.FC<ExtraTabProps> = ({ onSucce
           setAutoCredit({
             enabled: Boolean(r.data.enabled),
             amountUSD: Number(r.data.amountUSD ?? 0),
+            walletType: r.data.walletType === 'BONUS' ? 'BONUS' : 'CREDIT',
           });
         }
       })
@@ -2694,9 +2696,10 @@ export const AdminCmsAndNotificationsPanel: React.FC<ExtraTabProps> = ({ onSucce
       const res = await api.updateNewUserAutoCredit({
         enabled: autoCredit.enabled,
         amountUSD: Math.max(0, Number(autoCredit.amountUSD) || 0),
+        walletType: autoCredit.walletType,
       });
-      if (res.success) onSuccess('Automatic credit for new users updated!');
-      else onError(res.error?.message || 'Failed to save auto-credit setting.');
+      if (res.success) onSuccess('Automatic welcome bonus setting for new users updated!');
+      else onError(res.error?.message || 'Failed to save welcome bonus setting.');
     } finally {
       setSavingAutoCredit(false);
     }
@@ -3341,7 +3344,7 @@ export const AdminCmsAndNotificationsPanel: React.FC<ExtraTabProps> = ({ onSucce
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
             <label className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between cursor-pointer">
-              <span className="font-bold text-slate-700">Enable Auto-Credit on Signup</span>
+              <span className="font-bold text-slate-700">Enable Welcome Bonus on Signup</span>
               <input
                 type="checkbox"
                 disabled={!isSuperAdmin}
@@ -3350,7 +3353,7 @@ export const AdminCmsAndNotificationsPanel: React.FC<ExtraTabProps> = ({ onSucce
               />
             </label>
             <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
-              <span className="font-bold text-slate-700">Credit Amount ($ USD)</span>
+              <span className="font-bold text-slate-700">Amount ($ USD)</span>
               <input
                 type="number"
                 step="0.5"
@@ -3362,6 +3365,41 @@ export const AdminCmsAndNotificationsPanel: React.FC<ExtraTabProps> = ({ onSucce
                 }
                 className="w-24 px-2 py-1 rounded-lg bg-white border border-slate-300 font-mono font-bold text-right"
               />
+            </div>
+            <div className="sm:col-span-2 p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+              <div className="font-bold text-slate-700">Destination Balance Type</div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={!isSuperAdmin}
+                  onClick={() => setAutoCredit({ ...autoCredit, walletType: 'CREDIT' })}
+                  className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                    autoCredit.walletType === 'CREDIT'
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  <div className="font-extrabold text-xs">Credit Balance (Packages Only)</div>
+                  <div className={`text-[10px] mt-0.5 ${autoCredit.walletType === 'CREDIT' ? 'text-slate-300' : 'text-slate-500'}`}>
+                    Usable for package purchases &amp; upgrades · Not withdrawable
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  disabled={!isSuperAdmin}
+                  onClick={() => setAutoCredit({ ...autoCredit, walletType: 'BONUS' })}
+                  className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                    autoCredit.walletType === 'BONUS'
+                      ? 'bg-emerald-600 text-white border-emerald-600'
+                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  <div className="font-extrabold text-xs">Bonus Balance (Withdrawable)</div>
+                  <div className={`text-[10px] mt-0.5 ${autoCredit.walletType === 'BONUS' ? 'text-emerald-100' : 'text-slate-500'}`}>
+                    Added to withdrawable Bonus balance · Member can withdraw
+                  </div>
+                </button>
+              </div>
             </div>
           </div>
         </div>

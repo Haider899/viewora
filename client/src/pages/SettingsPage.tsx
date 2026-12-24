@@ -61,6 +61,96 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onRequestSignOut }) 
   const [pwErrors, setPwErrors] = useState<{ current?: string; next?: string; confirm?: string }>({});
 
   const [prefs, setPrefs] = useState<NotifPrefs>(loadPrefs);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushStatus, setPushStatus] = useState<string>(() => {
+    if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
+    return Notification.permission;
+  });
+
+  const urlBase64ToUint8Array = (base64String: string) => {
+    const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+    const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+    const rawData = window.atob(base64);
+    const outputArray = new Uint8Array(rawData.length);
+    for (let i = 0; i < rawData.length; ++i) outputArray[i] = rawData.charCodeAt(i);
+    return outputArray;
+  };
+
+  const handleEnablePush = async () => {
+    if (typeof window === 'undefined' || !('Notification' in window) || !('serviceWorker' in navigator)) {
+      showToast('Push notifications are not supported on this browser.', 'error');
+      return;
+    }
+    setPushBusy(true);
+    try {
+      const perm = await Notification.requestPermission();
+      setPushStatus(perm);
+      if (perm !== 'granted') {
+        showToast('Notification permission was not granted. Please allow notifications in browser settings.', 'error');
+        return;
+      }
+      const keyRes = await api.getPushVapidPublicKey();
+      const pubKey = keyRes?.data?.publicKey;
+      if (!pubKey) {
+        showToast('Could not load push configuration from server.', 'error');
+        return;
+      }
+      const reg = await navigator.serviceWorker.ready;
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) {
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(pubKey),
+        });
+      }
+      const json = sub.toJSON();
+      const isInstalledApp =
+        window.matchMedia?.('(display-mode: standalone)')?.matches ||
+        (window.navigator as any)?.standalone === true;
+      const saveRes = await api.subscribePush(
+        {
+          endpoint: json.endpoint || sub.endpoint,
+          keys: { p256dh: json.keys?.p256dh || '', auth: json.keys?.auth || '' },
+        },
+        isInstalledApp
+      );
+      if (saveRes.success) {
+        showToast('Mobile push notifications enabled! Tap "Test Push" to verify.', 'success');
+      } else {
+        showToast(saveRes.error?.message || 'Failed to register push subscription.', 'error');
+      }
+    } catch (err: any) {
+      showToast(err?.message || 'Unable to enable push notifications.', 'error');
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const handleTestPush = async () => {
+    setPushBusy(true);
+    try {
+      const res = await api.sendTestPush();
+      if (res.success && (res.data?.sent || 0) > 0) {
+        showToast('Test push notification sent! Check your phone notification bar.', 'success');
+      } else if (typeof window !== 'undefined' && 'serviceWorker' in navigator && Notification.permission === 'granted') {
+        const reg = await navigator.serviceWorker.ready;
+        await reg.showNotification('u-ads.com — Push Notification Active', {
+          body: 'Notifications are working! Tap to open u-ads.com.',
+          icon: '/uads-icon-192.png',
+          badge: '/uads-icon-192.png',
+          tag: 'uads-push-test',
+          data: { url: '/?fromPush=1' },
+        });
+        showToast('Test notification shown! Check your notification bar.', 'success');
+      } else {
+        showToast(res.message || 'Please click "Enable Push Notifications" first.', 'info');
+      }
+    } catch {
+      showToast('Failed to send test push notification.', 'error');
+    } finally {
+      setPushBusy(false);
+    }
+  };
 
   const strength = getPasswordStrength(newPassword);
 
@@ -287,6 +377,48 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onRequestSignOut }) 
                 </button>
               </label>
             ))}
+          </div>
+        </div>
+
+        {/* Item #14: Mobile Push Notifications Enable & Test */}
+        <div className="card-white p-6 space-y-4 border-orange-200/80">
+          <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-orange-50 text-orange-600 flex items-center justify-center">
+                <Bell className="w-4 h-4" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">Mobile Push Notifications</h3>
+                <p className="text-[11px] text-slate-500">Receive u-ads.com alerts on your phone top bar.</p>
+              </div>
+            </div>
+            <span
+              className={`text-[10px] font-extrabold px-2.5 py-0.5 rounded-full uppercase ${
+                pushStatus === 'granted'
+                  ? 'bg-emerald-100 text-emerald-800'
+                  : 'bg-slate-100 text-slate-600'
+              }`}
+            >
+              {pushStatus === 'granted' ? 'Enabled' : pushStatus === 'denied' ? 'Blocked' : 'Off'}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={pushBusy}
+              onClick={handleEnablePush}
+              className="btn-primary flex-1"
+            >
+              {pushBusy ? 'Working…' : pushStatus === 'granted' ? 'Re-Sync Push' : 'Enable Push Notifications'}
+            </button>
+            <button
+              type="button"
+              disabled={pushBusy}
+              onClick={handleTestPush}
+              className="btn-secondary"
+            >
+              Send Test Push
+            </button>
           </div>
         </div>
 

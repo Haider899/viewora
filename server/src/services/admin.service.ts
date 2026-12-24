@@ -2091,22 +2091,36 @@ export class AdminService {
     return { defaultTheme: normalized };
   }
 
-  // Item #3: Automatic Credit for All New Users (Super Admin setting)
+  // Item #3 & #12: Automatic Welcome Bonus for All New Users (Credit Balance OR Withdrawable Bonus Balance)
   static async getNewUserAutoCredit() {
     const row = await prisma.systemSetting.findUnique({ where: { key: 'NEW_USER_AUTO_CREDIT' } });
     if (!row) return DEFAULT_NEW_USER_AUTO_CREDIT;
     try {
-      return { ...DEFAULT_NEW_USER_AUTO_CREDIT, ...JSON.parse(row.value) };
+      const parsed = JSON.parse(row.value);
+      return {
+        ...DEFAULT_NEW_USER_AUTO_CREDIT,
+        ...parsed,
+        walletType: String(parsed?.walletType || 'CREDIT').toUpperCase() === 'BONUS' ? 'BONUS' : 'CREDIT',
+      };
     } catch {
       return DEFAULT_NEW_USER_AUTO_CREDIT;
     }
   }
 
-  static async updateNewUserAutoCredit(adminId: string, data: { enabled?: boolean; amountUSD?: number }) {
+  static async updateNewUserAutoCredit(
+    adminId: string,
+    data: { enabled?: boolean; amountUSD?: number; walletType?: 'CREDIT' | 'BONUS' }
+  ) {
     const current = await this.getNewUserAutoCredit();
     const merged = {
       enabled: data.enabled !== undefined ? Boolean(data.enabled) : current.enabled,
       amountUSD: Math.max(0, Number(data.amountUSD ?? current.amountUSD) || 0),
+      walletType:
+        data.walletType !== undefined
+          ? String(data.walletType).toUpperCase() === 'BONUS'
+            ? 'BONUS'
+            : 'CREDIT'
+          : current.walletType || 'CREDIT',
     };
     await prisma.systemSetting.upsert({
       where: { key: 'NEW_USER_AUTO_CREDIT' },
@@ -2114,7 +2128,7 @@ export class AdminService {
       create: {
         key: 'NEW_USER_AUTO_CREDIT',
         value: JSON.stringify(merged),
-        description: 'Automatic Credit Balance granted to every new user upon registration (Item #3)',
+        description: 'Automatic Welcome Bonus granted to every new user (Credit Balance or Withdrawable Bonus)',
       },
     });
     await prisma.auditLog.create({
@@ -2126,6 +2140,140 @@ export class AdminService {
         details: JSON.stringify(merged),
       },
     }).catch(() => {});
+    return merged;
+  }
+
+  // Item #5: Super Admin Broadcast Direct Inbox Message to ALL active Users (heading, description, optional image + Push Notification)
+  static async broadcastDirectMessageToAllUsers(
+    senderId: string,
+    data: { subject?: string; message: string; attachmentUrl?: string; attachmentName?: string }
+  ) {
+    if (!data.message || !data.message.trim()) {
+      throw { statusCode: 400, code: 'MESSAGE_REQUIRED', message: 'Message text is required.' };
+    }
+    const subject = data.subject?.trim() || 'Announcement from u-ads.com Administration';
+    const body = data.message.trim();
+    const members = await prisma.user.findMany({
+      where: { role: 'USER', status: 'ACTIVE' },
+      select: { id: true },
+    });
+
+    if (members.length === 0) {
+      return { sentCount: 0 };
+    }
+
+    const attachmentUrl = data.attachmentUrl || null;
+    const attachmentName = data.attachmentName || null;
+
+    await prisma.adminDirectMessage.createMany({
+      data: members.map((m) => ({
+        senderId,
+        recipientId: m.id,
+        subject,
+        message: body,
+        attachmentUrl,
+        attachmentName,
+        isRead: false,
+      })),
+    });
+
+    await prisma.notification.createMany({
+      data: members.map((m) => ({
+        userId: m.id,
+        title: `📩 ${subject}`,
+        message: body.slice(0, 180),
+        type: 'INFO',
+      })),
+    }).catch(() => {});
+
+    // Fire Web Push notifications asynchronously so broadcast returns immediately
+    import('./push.service.js')
+      .then(({ PushService }) => {
+        for (const m of members) {
+          PushService.sendAdminMessagePush(m.id, {
+            title: subject,
+            body: body.slice(0, 140),
+            dmId: `broadcast-${Date.now()}`,
+          }).catch(() => {});
+        }
+      })
+      .catch(() => {});
+
+    await prisma.auditLog.create({
+      data: {
+        userId: senderId,
+        action: 'BROADCAST_DIRECT_MESSAGE_ALL_USERS',
+        resourceType: 'AdminDirectMessage',
+        resourceId: 'ALL_USERS',
+        details: JSON.stringify({ subject, sentCount: members.length, hasImage: Boolean(attachmentUrl) }),
+      },
+    }).catch(() => {});
+
+    return { sentCount: members.length };
+  }
+
+  // Item #11: Per-Admin Granular Permissions (Super Admin assigns individual permissions to each Admin)
+  static DEFAULT_ADMIN_PERMISSIONS = {
+    deposits: true,
+    withdrawals: true,
+    filtersHistory: true,
+    depositChannels: false,
+    withdrawChannels: false,
+    promoPopups: false,
+    users: true,
+    support: true,
+  };
+
+  static async getAllAdminPermissionsMap(): Promise<Record<string, any>> {
+    const row = await prisma.systemSetting.findUnique({ where: { key: 'ADMIN_PERMISSIONS' } });
+    if (!row?.value) return {};
+    try {
+      const parsed = JSON.parse(row.value);
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  static async getAdminPermissions(adminUserId: string) {
+    const map = await this.getAllAdminPermissionsMap();
+    const saved = map[adminUserId] || {};
+    return { ...this.DEFAULT_ADMIN_PERMISSIONS, ...saved };
+  }
+
+  static async updateAdminPermissions(superAdminId: string, adminUserId: string, perms: Record<string, boolean>) {
+    const map = await this.getAllAdminPermissionsMap();
+    const merged = {
+      ...this.DEFAULT_ADMIN_PERMISSIONS,
+      ...(map[adminUserId] || {}),
+    };
+    for (const key of Object.keys(this.DEFAULT_ADMIN_PERMISSIONS) as Array<keyof typeof this.DEFAULT_ADMIN_PERMISSIONS>) {
+      if (perms[key] !== undefined) {
+        (merged as any)[key] = Boolean(perms[key]);
+      }
+    }
+    map[adminUserId] = merged;
+
+    await prisma.systemSetting.upsert({
+      where: { key: 'ADMIN_PERMISSIONS' },
+      update: { value: JSON.stringify(map), updatedAt: new Date() },
+      create: {
+        key: 'ADMIN_PERMISSIONS',
+        value: JSON.stringify(map),
+        description: 'Individual per-Admin granular permissions assigned by Super Admin',
+      },
+    });
+
+    await prisma.auditLog.create({
+      data: {
+        userId: superAdminId,
+        action: 'UPDATE_ADMIN_PERMISSIONS',
+        resourceType: 'User',
+        resourceId: adminUserId,
+        details: JSON.stringify({ targetAdminId: adminUserId, permissions: merged }),
+      },
+    }).catch(() => {});
+
     return merged;
   }
 

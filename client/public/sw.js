@@ -7,9 +7,15 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(self.clients.claim());
 });
 
-// Always fetch live from network so balances, videos, and admin updates are never stale
+// Always let /api/ requests bypass SW completely so auth/login/me calls NEVER fail with SW 503 Offline!
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
+  try {
+    const url = new URL(event.request.url);
+    if (url.pathname.startsWith('/api/')) return;
+  } catch {
+    return;
+  }
   event.respondWith(
     fetch(event.request).catch(() => new Response('Offline', { status: 503, statusText: 'Offline' }))
   );

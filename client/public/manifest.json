@@ -1,9 +1,9 @@
 {
   "id": "/",
-  "name": "U-Ads — Digital Ad Rewards",
-  "short_name": "U-Ads",
-  "description": "Watch verified brand ads, earn daily rewards, and manage your U-Ads account directly from your home screen.",
-  "start_url": "/?source=pwa",
+  "name": "u-ads.com",
+  "short_name": "u-ads.com",
+  "description": "u-ads.com — Watch verified brand ads, earn daily USD rewards, and manage your account directly from your home screen.",
+  "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait-primary",

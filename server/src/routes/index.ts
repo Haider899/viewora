@@ -303,6 +303,28 @@ router.get('/withdraw-channels', authenticate, async (_req, res, next) => {
   }
 });
 
+// Item #14: Member Push Test Notification (sends a real Web Push with U-Ads "U" icon to user's subscribed phone/browser)
+router.post('/push/test', authenticate, async (req, res, next) => {
+  try {
+    const { PushService } = await import('../services/push.service.js');
+    const result = await PushService.sendAdminMessagePush(req.user!.userId, {
+      title: 'u-ads.com — Push Notification Active',
+      body: 'Great! You will receive u-ads.com alerts directly on your notification bar.',
+      dmId: `test-${Date.now()}`,
+    });
+    res.json({
+      success: true,
+      data: result,
+      message:
+        result.sent > 0
+          ? 'Test push notification sent to your device!'
+          : 'Push permission is enabled, but no active subscription was found yet. Click Enable Push first.',
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // Health check endpoint
 router.get('/health', (req, res) => {
   res.json({

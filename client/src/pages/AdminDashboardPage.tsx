@@ -194,6 +194,43 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
 
   // Admin Proactive Direct Message Modal (Part 6 #2)
   const [directMsgModal, setDirectMsgModal] = useState<{ userId: string; fullName: string; email: string } | null>(null);
+  const [adminPermModal, setAdminPermModal] = useState<{ userId: string; fullName: string; email: string; perms: Record<string, boolean> } | null>(null);
+  const [savingAdminPerms, setSavingAdminPerms] = useState(false);
+
+  const openAdminPermModal = async (u: any) => {
+    try {
+      const res = await api.adminGetAdminPermissions(u.id);
+      const perms = res.success && res.data ? res.data : {
+        deposits: true,
+        withdrawals: true,
+        filtersHistory: true,
+        depositChannels: false,
+        withdrawChannels: false,
+        promoPopups: false,
+        users: true,
+        support: true,
+      };
+      setAdminPermModal({ userId: u.id, fullName: u.fullName, email: u.email, perms });
+    } catch {
+      setActionError('Failed to load admin permissions.');
+    }
+  };
+
+  const handleSaveAdminPerms = async () => {
+    if (!adminPermModal) return;
+    setSavingAdminPerms(true);
+    try {
+      const res = await api.adminUpdateAdminPermissions(adminPermModal.userId, adminPermModal.perms);
+      if (res.success) {
+        setActionSuccess(`Permissions updated for ${adminPermModal.fullName}!`);
+        setAdminPermModal(null);
+      } else {
+        setActionError(res.error?.message || 'Failed to save admin permissions.');
+      }
+    } finally {
+      setSavingAdminPerms(false);
+    }
+  };
   const [directMsgSubject, setDirectMsgSubject] = useState('Important Message from U-Ads Administration');
   const [directMsgBody, setDirectMsgBody] = useState('');
   const [directMsgAttachment, setDirectMsgAttachment] = useState<string | null>(null);
@@ -721,14 +758,24 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
     setActionSuccess(null);
     setActionError(null);
     try {
-      const res = await api.sendDirectMessageToUser(targetUserId, {
-        subject: directMsgSubject.trim() || 'Message from U-Ads Administration',
-        message: directMsgBody.trim(),
-        attachmentUrl: directMsgAttachment || undefined,
-        attachmentName: directMsgAttachmentName || undefined,
-      });
+      const isBroadcastAll = targetUserId === 'ALL_USERS';
+      const res = isBroadcastAll
+        ? await api.adminBroadcastDirectMessage({
+            subject: directMsgSubject.trim() || 'Announcement from u-ads.com Administration',
+            message: directMsgBody.trim(),
+            attachmentUrl: directMsgAttachment || undefined,
+            attachmentName: directMsgAttachmentName || undefined,
+          })
+        : await api.sendDirectMessageToUser(targetUserId, {
+            subject: directMsgSubject.trim() || 'Message from u-ads.com Administration',
+            message: directMsgBody.trim(),
+            attachmentUrl: directMsgAttachment || undefined,
+            attachmentName: directMsgAttachmentName || undefined,
+          });
       if (res.success) {
-        const confirmMsg = `Message & push notification delivered to ${targetName}.`;
+        const confirmMsg = isBroadcastAll
+          ? res.message || 'Broadcast inbox message & push notification sent to all active users!'
+          : `Message & push notification delivered to ${targetName}.`;
         setActionSuccess(confirmMsg);
         showToast(confirmMsg, 'success');
         setDirectMsgModal(null);
@@ -736,7 +783,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
         setDirectMsgAttachment(null);
         setDirectMsgAttachmentName(null);
         setDirectMsgError(null);
-        if (dossierUserId === targetUserId) {
+        if (!isBroadcastAll && dossierUserId === targetUserId) {
           openUserDossier(targetUserId);
         }
       } else {
@@ -3158,9 +3205,31 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                       <option value="channel_desc">Sort: Channel Z → A</option>
                     </select>
 
-                    <span className="ml-auto text-[11px] font-bold text-slate-600 tabular-nums">
-                      {filteredDeposits.length} record{filteredDeposits.length === 1 ? '' : 's'} · Total ${(totalAmountCents / 100).toFixed(2)} USD
-                    </span>
+                  </div>
+
+                  {/* Item #3: Big, Bold Deposit Total Amount Summary Card */}
+                  <div className="mx-6 mt-1 mb-2 p-5 rounded-2xl bg-gradient-to-r from-emerald-600 via-emerald-600 to-teal-600 text-white shadow-md flex flex-wrap items-center justify-between gap-4">
+                    <div>
+                      <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-100">
+                        Total Deposits —{' '}
+                        {depositDatePreset === 'today'
+                          ? 'Today'
+                          : depositDatePreset === 'yesterday'
+                          ? 'Yesterday'
+                          : depositDatePreset === 'last7'
+                          ? 'Last 7 Days'
+                          : depositDatePreset === 'custom'
+                          ? 'Custom Range'
+                          : 'All Time'}
+                      </div>
+                      <div className="text-3xl sm:text-4xl font-black tracking-tight tabular-nums mt-1">
+                        ${(totalAmountCents / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} <span className="text-base font-bold text-emerald-100">USD</span>
+                      </div>
+                    </div>
+                    <div className="px-4 py-2.5 rounded-xl bg-white/15 border border-white/20 text-right">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-100">Records</div>
+                      <div className="text-2xl font-black tabular-nums">{filteredDeposits.length}</div>
+                    </div>
                   </div>
 
                   {loadingDeposits ? (
@@ -3521,9 +3590,31 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                       <option value="channel_desc">Sort: Channel Z → A</option>
                     </select>
 
-                    <span className="ml-auto text-[11px] font-bold text-slate-600 tabular-nums">
-                      {displayedWithdrawals.length} record{displayedWithdrawals.length === 1 ? '' : 's'} · Total ${(totalWdCents / 100).toFixed(2)} USD
-                    </span>
+                  </div>
+
+                  {/* Item #3: Big, Bold Withdrawal Total Amount Summary Card */}
+                  <div className="mx-6 mt-1 mb-2 p-5 rounded-2xl bg-gradient-to-r from-slate-900 via-indigo-950 to-purple-900 text-white shadow-md flex flex-wrap items-center justify-between gap-4">
+                    <div>
+                      <div className="text-[11px] font-bold uppercase tracking-wider text-indigo-200">
+                        Total Withdrawals —{' '}
+                        {withdrawalDatePreset === 'today'
+                          ? 'Today'
+                          : withdrawalDatePreset === 'yesterday'
+                          ? 'Yesterday'
+                          : withdrawalDatePreset === 'last7'
+                          ? 'Last 7 Days'
+                          : withdrawalDatePreset === 'custom'
+                          ? 'Custom Range'
+                          : 'All Time'}
+                      </div>
+                      <div className="text-3xl sm:text-4xl font-black tracking-tight tabular-nums mt-1">
+                        ${(totalWdCents / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} <span className="text-base font-bold text-indigo-200">USD</span>
+                      </div>
+                    </div>
+                    <div className="px-4 py-2.5 rounded-xl bg-white/10 border border-white/15 text-right">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-indigo-200">Requests</div>
+                      <div className="text-2xl font-black tabular-nums">{displayedWithdrawals.length}</div>
+                    </div>
                   </div>
 
                   {loadingWithdrawals ? (
@@ -3691,6 +3782,26 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
+                {isSuperAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDirectMsgModal({
+                        userId: 'ALL_USERS',
+                        fullName: 'All Active Users',
+                        email: 'Broadcast inbox message + push notification to every active member',
+                      });
+                      setDirectMsgSubject('Important Announcement from u-ads.com');
+                      setDirectMsgBody('');
+                      setDirectMsgAttachment(null);
+                      setDirectMsgAttachmentName(null);
+                    }}
+                    className="px-3.5 py-1.5 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-extrabold flex items-center gap-1.5 shadow-xs cursor-pointer"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    Message All Users
+                  </button>
+                )}
                 <input
                   type="text"
                   placeholder="Search name, email, ID, or IP..."
@@ -3874,6 +3985,18 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                                   <Send className="w-3 h-3 text-slate-500" />
                                   Message
                                 </button>
+                                {/* Item #11: Super Admin can assign individual permissions to each Admin */}
+                                {isSuperAdmin && u.role === 'ADMIN' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openAdminPermModal(u)}
+                                    className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 cursor-pointer inline-flex items-center gap-1 transition-colors"
+                                    title="Assign individual permissions to this Admin"
+                                  >
+                                    <ShieldCheck className="w-3 h-3" />
+                                    Permissions
+                                  </button>
+                                )}
                                 {/* Item #19: Admin & Super Admin quick Add Credit + Activate Package on regular members */}
                                 {u.role === 'USER' && (
                                   <>
@@ -8248,6 +8371,91 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Item #11: Per-Admin Granular Permissions Modal (Super Admin Only) */}
+      {adminPermModal && (
+        <div
+          onClick={() => !savingAdminPerms && setAdminPermModal(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-3xl bg-white border border-slate-200 p-6 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-extrabold text-slate-900">
+                  Admin Permissions — {adminPermModal.fullName}
+                </h3>
+                <p className="text-[11px] text-slate-500">{adminPermModal.email}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAdminPermModal(null)}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="space-y-2 text-xs">
+              {[
+                { key: 'deposits', label: 'Deposit Queue & Approvals' },
+                { key: 'withdrawals', label: 'Withdrawal Queue & Settlements' },
+                { key: 'filtersHistory', label: 'Deposit / Withdrawal Filters & History' },
+                { key: 'depositChannels', label: 'Deposit Payment Channels' },
+                { key: 'withdrawChannels', label: 'W.D Payment Channels' },
+                { key: 'promoPopups', label: 'Promotional Popups' },
+                { key: 'users', label: 'Users List, Credit & Change Plan' },
+                { key: 'support', label: 'Live Support & Chat Replies' },
+              ].map((item) => {
+                const enabled = Boolean(adminPermModal.perms[item.key]);
+                return (
+                  <div
+                    key={item.key}
+                    className="flex items-center justify-between px-3 py-2 rounded-xl bg-slate-50 border border-slate-200"
+                  >
+                    <span className="font-bold text-slate-800">{item.label}</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setAdminPermModal((prev) =>
+                          prev
+                            ? { ...prev, perms: { ...prev.perms, [item.key]: !prev.perms[item.key] } }
+                            : null
+                        )
+                      }
+                      className={`px-3 py-1 rounded-full text-[10px] font-extrabold border cursor-pointer ${
+                        enabled
+                          ? 'bg-emerald-600 text-white border-emerald-600'
+                          : 'bg-white text-slate-500 border-slate-300'
+                      }`}
+                    >
+                      {enabled ? 'ALLOWED' : 'DENIED'}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+            <div className="flex gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setAdminPermModal(null)}
+                className="btn-secondary flex-1"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={savingAdminPerms}
+                onClick={handleSaveAdminPerms}
+                className="btn-primary flex-1"
+              >
+                {savingAdminPerms ? 'Saving…' : 'Save Permissions'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
