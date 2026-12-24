@@ -2576,7 +2576,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
 
           {/* Mobile-only compact horizontal quick-tab strip (smooth touch-pan-x scrolling + Drawer button above!) */}
           <div
-            className="md:hidden w-full px-3 py-2 border-t border-slate-100 flex items-center gap-1.5 overflow-x-auto touch-pan-x"
+            className="md:hidden w-full px-3 py-2 border-t border-slate-100 flex items-center gap-1.5 overflow-x-auto touch-auto"
             style={{ WebkitOverflowScrolling: 'touch' }}
           >
             {adminNavGroups.flatMap((g) => g.items).map((item) => (
@@ -3239,7 +3239,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                       No deposit records match the selected date / channel filter.
                     </div>
                   ) : (
-                    <div className="overflow-x-auto touch-pan-x" style={{ WebkitOverflowScrolling: 'touch' }}>
+                    <div className="overflow-x-auto touch-auto" style={{ WebkitOverflowScrolling: 'touch' }}>
                       <table className="w-full text-left text-xs min-w-[780px]">
                         <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider text-[10px] border-b border-slate-200">
                           <tr>
@@ -3624,7 +3624,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardProps> = () => {
                 No withdrawal requests match this filter.
               </div>
             ) : (
-              <div className="overflow-x-auto touch-pan-x" style={{ WebkitOverflowScrolling: 'touch' }}>
+              <div className="overflow-x-auto touch-auto" style={{ WebkitOverflowScrolling: 'touch' }}>
                 <table className="w-full text-left text-xs min-w-[720px]">
                   <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider text-[10px] border-b border-slate-200">
                     <tr>
